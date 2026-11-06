@@ -148,13 +148,19 @@ generators with `ChaCha8Rng` and compare floats with `approx`. Import shared
 modules with `#[path = "common/runner.rs"] mod common;`; do not add `mod.rs` files.
 
 Select validation by the behavior affected. Run the smallest set of checks that
-covers the change, and expand only when failures or unresolved risks justify it:
+covers the change, and expand only when failures or unresolved risks justify it.
+
+Use focused local checks by default, and let CI run complete validation and
+backend matrices. Do not run `task ci`, `task test`, or the full backend matrix
+locally unless the user requests it or a specific investigation requires that
+coverage. Shared behavior and backend feature changes do not automatically
+require a full local matrix; select relevant backend configurations instead.
 
 - Instruction and prose changes: verify referenced paths, commands, links, and
   applicable formatting. Rust tests are unnecessary for these changes.
 - Rust changes: run the affected suites, formatting, Clippy, and documentation
   checks. `bash scripts/test-backends.sh version FEATURE` checks one backend
-  release. Run `task test` for shared behavior or backend feature changes.
+  release. Leave exhaustive backend release and feature combinations to CI.
 - Python bindings: run `task python:check`; add `task python:package` for changes
   that affect distributions or installation.
 - Website changes: run `task website:check`. For isolated scripts, focused Node
@@ -163,8 +169,8 @@ covers the change, and expand only when failures or unresolved risks justify it:
   matching toolchain for MSRV changes. Changes confined to CI orchestration or
   dependency overrides do not require unrelated Rust, Python, or website suites.
 - Broad changes spanning components or affecting dependencies, packaging, or
-  releases: run `task ci` before submitting. For narrowly scoped changes, run the
-  affected checks instead.
+  releases: run focused checks for each affected component. Let CI handle
+  complete cross-component validation.
 
 Use `task --list` and [Taskfile.yml](Taskfile.yml) for available checks. Read the
 active toolchains and compiler requirements from `rust-toolchain.toml`, Cargo
