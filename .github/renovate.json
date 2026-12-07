@@ -32,15 +32,10 @@
       "groupName": "Documentation npm dependencies"
     },
     {
-      "matchUpdateTypes": ["minor", "patch"],
-      "matchIsBreaking": false,
+      "matchUpdateTypes": ["major", "minor", "patch"],
       "automerge": true,
       "assignees": ["jolars"],
       "assignAutomerge": false
-    },
-    {
-      "matchIsBreaking": true,
-      "dependencyDashboardApproval": true
     },
     {
       "description": "Backend release lines require explicit features and compatibility tests.",
