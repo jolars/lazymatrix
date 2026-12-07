@@ -1,0 +1,58 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": ["config:recommended", "schedule:weekly"],
+  "enabledManagers": ["cargo", "github-actions", "npm"],
+  "includePaths": [".github/**", "Cargo.toml", "docs/package.json"],
+  "platformAutomerge": false,
+  "automergeType": "pr",
+  "automergeStrategy": "squash",
+  "rebaseWhen": "automerging",
+  "prConcurrentLimit": 3,
+  "semanticCommits": "enabled",
+  "semanticCommitType": "chore",
+  "vulnerabilityAlerts": {
+    "enabled": false
+  },
+  "packageRules": [
+    {
+      "matchManagers": ["github-actions"],
+      "semanticCommitType": "ci"
+    },
+    {
+      "matchManagers": ["github-actions"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "matchIsBreaking": false,
+      "groupName": "GitHub Actions dependencies"
+    },
+    {
+      "matchManagers": ["npm"],
+      "matchFileNames": ["docs/package.json"],
+      "matchUpdateTypes": ["minor", "patch"],
+      "matchIsBreaking": false,
+      "groupName": "Documentation npm dependencies"
+    },
+    {
+      "matchUpdateTypes": ["minor", "patch"],
+      "matchIsBreaking": false,
+      "automerge": true,
+      "assignees": ["jolars"],
+      "assignAutomerge": false
+    },
+    {
+      "matchIsBreaking": true,
+      "dependencyDashboardApproval": true
+    },
+    {
+      "description": "Backend release lines require explicit features and compatibility tests.",
+      "matchManagers": ["cargo"],
+      "matchPackageNames": [
+        "faer",
+        "faer-traits",
+        "nalgebra",
+        "nalgebra-sparse",
+        "ndarray"
+      ],
+      "enabled": false
+    }
+  ]
+}
