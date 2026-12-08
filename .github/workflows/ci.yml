@@ -262,7 +262,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-node@v7
         with:
-          node-version: "24"
+          node-version: "26"
       - run: npx --yes versionary@1.6.1 verify
       - run: npx --yes --package versionary@1.6.1 node scripts/check-releases.mjs
 
