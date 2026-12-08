@@ -14,7 +14,6 @@
     "Cargo.toml",
     "docs/package.json"
   ],
-  "platformAutomerge": false,
   "automergeType": "pr",
   "automergeStrategy": "squash",
   "rebaseWhen": "automerging",
@@ -28,7 +27,7 @@
     {
       "matchManagers": [
         "github-actions"
-      ],
+      ]
     },
     {
       "matchManagers": [
