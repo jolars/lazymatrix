@@ -1358,8 +1358,7 @@ dependencies = [
  "rayon",
  "sprs",
  "tempfile",
- "zarrs 0.22.10",
- "zarrs 0.23.14",
+ "zarrs",
 ]
 
 [[package]]
@@ -1492,35 +1491,13 @@ dependencies = [
 
 [[package]]
 name = "monostate"
-version = "0.1.18"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3341a273f6c9d5bef1908f17b7267bbab0e95c9bf69a0d4dcf8e9e1b2c76ef67"
-dependencies = [
- "monostate-impl 0.1.18",
- "serde",
- "serde_core",
-]
-
-[[package]]
-name = "monostate"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fdc4dfdf312bb1b22fce127237589f4ee31652bc479f3d208332f32132aaccc9"
 dependencies = [
- "monostate-impl 1.0.3",
+ "monostate-impl",
  "serde",
  "serde_core",
-]
-
-[[package]]
-name = "monostate-impl"
-version = "0.1.18"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e4db6d5580af57bf992f59068d4ea26fd518574ff48d7639b255a36f9de6e7e9"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
 ]
 
 [[package]]
@@ -3185,47 +3162,6 @@ checksum = "1ebf944e87a7c253233ad6766e082e3cd714b5d03812acc24c318f549614536e"
 
 [[package]]
 name = "zarrs"
-version = "0.22.10"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bfbcfd7f9ae28f00972fcc4ca97e88c161d98ff8fde6959dc4955bb223eb9205"
-dependencies = [
- "async-lock",
- "base64",
- "bytemuck",
- "bytes",
- "crc32c",
- "derive_more",
- "flate2",
- "getrandom 0.3.4",
- "half",
- "inventory",
- "itertools 0.14.0",
- "itoa",
- "log",
- "lru",
- "moka",
- "num",
- "num-complex",
- "quick_cache",
- "rayon",
- "rayon_iter_concurrent_limit",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "thread_local",
- "unsafe_cell_slice",
- "uuid",
- "zarrs_data_type 0.4.2",
- "zarrs_filesystem",
- "zarrs_metadata 0.6.2",
- "zarrs_metadata_ext 0.2.2",
- "zarrs_plugin 0.2.3",
- "zarrs_registry",
- "zarrs_storage",
-]
-
-[[package]]
-name = "zarrs"
 version = "0.23.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fbd6697e73e803a80f182036563038ccfaf7fca1b71fc510cce65daaa45478f8"
@@ -3261,11 +3197,11 @@ dependencies = [
  "zarrs_chunk_grid",
  "zarrs_chunk_key_encoding",
  "zarrs_codec",
- "zarrs_data_type 0.9.0",
+ "zarrs_data_type",
  "zarrs_filesystem",
- "zarrs_metadata 0.7.5",
- "zarrs_metadata_ext 0.4.4",
- "zarrs_plugin 0.4.1",
+ "zarrs_metadata",
+ "zarrs_metadata_ext",
+ "zarrs_plugin",
  "zarrs_storage",
 ]
 
@@ -3281,8 +3217,8 @@ dependencies = [
  "rayon",
  "thiserror 2.0.21",
  "tinyvec",
- "zarrs_metadata 0.7.5",
- "zarrs_plugin 0.4.1",
+ "zarrs_metadata",
+ "zarrs_plugin",
 ]
 
 [[package]]
@@ -3293,8 +3229,8 @@ checksum = "9040e7feaa92d1904d492acd0cd91b97214f1791c5b5738e6c05b2ca4145a382"
 dependencies = [
  "derive_more",
  "inventory",
- "zarrs_metadata 0.7.5",
- "zarrs_plugin 0.4.1",
+ "zarrs_metadata",
+ "zarrs_plugin",
  "zarrs_storage",
 ]
 
@@ -3314,25 +3250,10 @@ dependencies = [
  "thiserror 2.0.21",
  "unsafe_cell_slice",
  "zarrs_chunk_grid",
- "zarrs_data_type 0.9.0",
- "zarrs_metadata 0.7.5",
- "zarrs_plugin 0.4.1",
+ "zarrs_data_type",
+ "zarrs_metadata",
+ "zarrs_plugin",
  "zarrs_storage",
-]
-
-[[package]]
-name = "zarrs_data_type"
-version = "0.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ff78d0d99d9a9ab702460adf5f95f4a0538d0c100bbe34bddd238211e30ae3f4"
-dependencies = [
- "derive_more",
- "half",
- "inventory",
- "num",
- "thiserror 2.0.21",
- "zarrs_metadata 0.6.2",
- "zarrs_plugin 0.2.3",
 ]
 
 [[package]]
@@ -3349,8 +3270,8 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
- "zarrs_metadata 0.7.5",
- "zarrs_plugin 0.4.1",
+ "zarrs_metadata",
+ "zarrs_plugin",
 ]
 
 [[package]]
@@ -3374,49 +3295,16 @@ dependencies = [
 
 [[package]]
 name = "zarrs_metadata"
-version = "0.6.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "579803c6537c827b366fcd6cb0d78469f6a2978e6ab9768ce67526fdb85d7205"
-dependencies = [
- "derive_more",
- "half",
- "monostate 0.1.18",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "zarrs_metadata"
 version = "0.7.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d60c4c363a8a302d7babb3c29017850a7b4e0af6ca5f9ba2946263a185b62fea"
 dependencies = [
  "derive_more",
  "half",
- "monostate 1.0.3",
+ "monostate",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
-]
-
-[[package]]
-name = "zarrs_metadata_ext"
-version = "0.2.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5522075a04b3a6ea09c0fb1c98e34a1be7385e91d3d0ffe4fc621f8329f9cd79"
-dependencies = [
- "derive_more",
- "half",
- "log",
- "monostate 0.1.18",
- "num",
- "serde",
- "serde_json",
- "serde_repr",
- "thiserror 2.0.21",
- "zarrs_metadata 0.6.2",
- "zarrs_registry",
 ]
 
 [[package]]
@@ -3426,22 +3314,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2048e07848ca99c7450518e0584929300b1b6a3cf442f18b26ffd3520814bd5b"
 dependencies = [
  "derive_more",
- "monostate 1.0.3",
+ "monostate",
  "num",
  "serde",
  "serde_json",
  "serde_repr",
  "thiserror 2.0.21",
- "zarrs_metadata 0.7.5",
-]
-
-[[package]]
-name = "zarrs_plugin"
-version = "0.2.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "da996f69dd0f1a22486cc9a25081dbd382034bed2659e04fb4bb7a57da5da227"
-dependencies = [
- "thiserror 2.0.21",
+ "zarrs_metadata",
 ]
 
 [[package]]
@@ -3454,15 +3333,6 @@ dependencies = [
  "regex",
  "serde_json",
  "thiserror 2.0.21",
-]
-
-[[package]]
-name = "zarrs_registry"
-version = "0.1.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "82282c3a6b1be79662d92594319584c6efee313654fd6cee59d5b958497a4e1c"
-dependencies = [
- "regex",
 ]
 
 [[package]]
