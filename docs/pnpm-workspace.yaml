@@ -1,6 +1,6 @@
-onlyBuiltDependencies:
-  - esbuild
-  - workerd
+allowBuilds:
+  esbuild: true
+  workerd: true
 
 # Use patched transitive dependencies until upstream packages update.
 overrides:
