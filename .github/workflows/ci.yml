@@ -183,7 +183,7 @@ jobs:
       - uses: actions/checkout@v7
       - name: Install Rust tools
         run: rustup component add rustfmt clippy
-      - uses: astral-sh/setup-uv@v7
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: ${{ matrix.python }}
       - uses: Swatinem/rust-cache@v2
@@ -216,7 +216,7 @@ jobs:
       TORCH_RELEASE: ${{ matrix.torch }}
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v7
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: ${{ matrix.python }}
       - uses: Swatinem/rust-cache@v2
@@ -240,7 +240,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: astral-sh/setup-uv@v7
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: "3.11"
       - uses: Swatinem/rust-cache@v2
@@ -294,7 +294,7 @@ jobs:
         with:
           fetch-depth: 0
           token: ${{ secrets.RELEASE_TOKEN || github.token }}
-      - uses: astral-sh/setup-uv@v7
+      - uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: "3.11"
           # Versionary can skip runs before invoking uv.
