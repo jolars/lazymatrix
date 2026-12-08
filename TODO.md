@@ -418,6 +418,17 @@ with single-axis fitting and reuse before introducing fitted pipelines.
     hashes, and reproduction commands accompany the report. The dependency-light
     core remains unchanged.
 
+- [ ] Benchmark parallel centered dense faer matrix–vector products before
+  adding a production kernel.
+  - A prototype split forward products by rows and transpose products by
+    columns. It reduced one 8,192 × 512 solver run from 143 ms to 41 ms on four
+    Rayon workers.
+  - Compare whole-solve timings across matrix sizes, storage layouts, and
+    worker counts. Check numerical parity and identify where serial execution
+    is faster.
+  - Keep the existing product calls and use the Rayon pool sized by the
+    application.
+
 ## Lazy design matrices
 
 - [ ] Prototype a programmatic API for numeric column selection and
