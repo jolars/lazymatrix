@@ -33,7 +33,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: PyO3/maturin-action@v1
         with:
-          maturin-version: "1.15.0"
+          maturin-version: "1.16.0"
           rust-toolchain: "1.89.0"
           working-directory: python
           target: ${{ matrix.target }}
@@ -51,7 +51,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: PyO3/maturin-action@v1
         with:
-          maturin-version: "1.15.0"
+          maturin-version: "1.16.0"
           rust-toolchain: "1.89.0"
           working-directory: python
           command: sdist
@@ -83,7 +83,7 @@ jobs:
           path: dist
       - uses: actions/setup-python@v7
         with:
-          python-version: "3.11"
+          python-version: "3.15"
       - name: Install and test the built wheel
         shell: bash
         run: |
