@@ -1,8 +1,19 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": ["config:recommended", "schedule:weekly"],
-  "enabledManagers": ["cargo", "github-actions", "npm"],
-  "includePaths": [".github/**", "Cargo.toml", "docs/package.json"],
+  "extends": [
+    "config:recommended",
+    "schedule:weekly"
+  ],
+  "enabledManagers": [
+    "cargo",
+    "github-actions",
+    "npm"
+  ],
+  "includePaths": [
+    ".github/**",
+    "Cargo.toml",
+    "docs/package.json"
+  ],
   "platformAutomerge": false,
   "automergeType": "pr",
   "automergeStrategy": "squash",
@@ -15,37 +26,62 @@
   },
   "packageRules": [
     {
-      "matchManagers": ["github-actions"],
-      "semanticCommitType": "ci"
+      "matchManagers": [
+        "github-actions"
+      ],
     },
     {
-      "matchManagers": ["github-actions"],
-      "matchUpdateTypes": ["minor", "patch"],
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
       "matchIsBreaking": false,
       "groupName": "GitHub Actions dependencies"
     },
     {
-      "matchManagers": ["npm"],
-      "matchFileNames": ["docs/package.json"],
-      "matchUpdateTypes": ["minor", "patch"],
+      "matchManagers": [
+        "npm"
+      ],
+      "matchFileNames": [
+        "docs/package.json"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch"
+      ],
       "matchIsBreaking": false,
       "groupName": "Documentation npm dependencies"
     },
     {
-      "matchUpdateTypes": ["major", "minor", "patch"],
+      "matchUpdateTypes": [
+        "major",
+        "minor",
+        "patch"
+      ],
       "automerge": true,
-      "assignees": ["jolars"],
+      "assignees": [
+        "jolars"
+      ],
       "assignAutomerge": false
     },
     {
       "description": "Keep ndarray-npy compatible with the Rust 1.87 all-targets checks.",
-      "matchManagers": ["cargo"],
-      "matchPackageNames": ["ndarray-npy"],
+      "matchManagers": [
+        "cargo"
+      ],
+      "matchPackageNames": [
+        "ndarray-npy"
+      ],
       "allowedVersions": "<0.11.0"
     },
     {
       "description": "Backend release lines require explicit features and compatibility tests.",
-      "matchManagers": ["cargo"],
+      "matchManagers": [
+        "cargo"
+      ],
       "matchPackageNames": [
         "faer",
         "faer-traits",
