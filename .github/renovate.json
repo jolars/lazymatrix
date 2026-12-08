@@ -78,6 +78,16 @@
       "allowedVersions": "<0.11.0"
     },
     {
+      "description": "Keep the sprs_v0_11 backend on its supported release line.",
+      "matchManagers": [
+        "cargo"
+      ],
+      "matchPackageNames": [
+        "sprs"
+      ],
+      "allowedVersions": "<0.12.0"
+    },
+    {
       "description": "Keep the zarrs_v0_22 backend on its Rust 1.87-compatible release line.",
       "matchManagers": [
         "cargo"
