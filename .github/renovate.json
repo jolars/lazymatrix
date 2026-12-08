@@ -78,6 +78,26 @@
       "allowedVersions": "<0.11.0"
     },
     {
+      "description": "Keep the zarrs_v0_22 backend on its Rust 1.87-compatible release line.",
+      "matchManagers": [
+        "cargo"
+      ],
+      "matchDepNames": [
+        "zarrs_0_22"
+      ],
+      "allowedVersions": "<0.23.0"
+    },
+    {
+      "description": "Keep the zarrs_v0_23 backend on its supported release line.",
+      "matchManagers": [
+        "cargo"
+      ],
+      "matchDepNames": [
+        "zarrs"
+      ],
+      "allowedVersions": "<0.24.0"
+    },
+    {
       "description": "Backend release lines require explicit features and compatibility tests.",
       "matchManagers": [
         "cargo"
