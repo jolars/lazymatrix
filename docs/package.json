@@ -2,7 +2,7 @@
   "name": "lazymatrix-website",
   "private": true,
   "type": "module",
-  "packageManager": "pnpm@12.26.0",
+  "packageManager": "pnpm@12.28.0",
   "scripts": {
     "dev": "node scripts/prepare-reference.mjs && node scripts/prepare-benchmarks.mjs && vitepress dev . --host 127.0.0.1",
     "build": "node scripts/prepare-reference.mjs && node scripts/prepare-benchmarks.mjs && vitepress build . && node scripts/prepare-markdown.mjs && node scripts/check-site.mjs",
@@ -26,7 +26,7 @@
     "turndown": "^7.2.5",
     "turndown-plugin-gfm": "^1.0.2",
     "vitepress": "1.6.4",
-    "wrangler": "4.171.1",
+    "wrangler": "4.172.0",
     "yaml": "2.9.1"
   }
 }
