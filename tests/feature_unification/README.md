@@ -13,6 +13,10 @@ cargo test --manifest-path tests/feature_unification/Cargo.toml --locked \
   --features ndarray_v0_16,ndarray_v0_17
 ```
 
+The ndarray consumers include a function generic over storage that uses serial
+statistics and fitting. To check that API when only the other consumer requests
+Rayon, add `consumer_ndarray_v0_16/parallel` to the feature list above.
+
 `scripts/test-backends.sh coexistence` runs this consumer harness for every
 version pair, both with and without parallelism, and all supported releases
 together. It also checks each family's unversioned alias alongside all of its

@@ -108,8 +108,10 @@ these features:
 
 The short feature names select the newest supported release. Use a versioned
 feature such as `nalgebra_v0_34` for an older release, and match your direct
-backend dependency to it. Enable `parallel` alongside a backend for parallel
-column statistics where supported.
+backend dependency to it. The `parallel` feature makes
+`ColumnNormalization::fit_parallel` available for supported backends and
+enables Rayon for eligible dense faer matrix products. Regular normalization
+fitting runs serially.
 
 Optional BLAS acceleration is available for ndarray. See the [BLAS setup
 guide](https://lazymatrix.org/guide/installation#optional-blas-acceleration)

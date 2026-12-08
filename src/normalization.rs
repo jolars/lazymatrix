@@ -1,5 +1,15 @@
 mod min_max;
 mod normal;
+#[cfg(all(
+    feature = "parallel",
+    any(
+        feature = "faer_all",
+        feature = "nalgebra_all",
+        feature = "ndarray_all",
+        feature = "sprs_all"
+    )
+))]
+pub(crate) mod parallel;
 pub(crate) mod pipeline;
 pub(crate) mod row;
 
@@ -342,8 +352,42 @@ impl ColumnNormalization {
         M: crate::ColumnStats<F> + crate::MatrixShape + ?Sized,
         F: crate::Scalar,
     {
+        self.fit_with(data, M::normalization_stats)
+    }
+
+    /// Fit column parameters on the active Rayon pool.
+    ///
+    /// Available with the `parallel` feature for supported dense and CSC
+    /// backends. Column ranges use the same statistics as [`Self::fit`].
+    /// Recipes with quantiles use the serial fitting path and its usual
+    /// workspace. A sprs matrix in CSR orientation also fits serially.
+    /// Apply the returned parameters with [`ColumnNormalizationParams::apply`].
+    ///
+    /// # Errors
+    /// Returns the backend error if computing normalization statistics fails.
+    ///
+    /// # Panics
+    /// Panics under the same conditions as [`Self::fit`].
+    #[cfg(feature = "parallel")]
+    pub fn fit_parallel<M, F>(self, data: &M) -> Result<ColumnNormalizationParams<F>, M::Error>
+    where
+        M: crate::ParallelColumnStats<F> + ?Sized,
+        F: crate::Scalar,
+    {
+        self.fit_with(data, M::normalization_stats_parallel)
+    }
+
+    fn fit_with<M, F>(
+        self,
+        data: &M,
+        stats: impl FnOnce(&M, Self) -> Result<ColumnNormalizationStats<F>, M::Error>,
+    ) -> Result<ColumnNormalizationParams<F>, M::Error>
+    where
+        M: crate::MatrixShape + crate::MatrixErrorType + ?Sized,
+        F: crate::Scalar,
+    {
         self.scale.validate_quantile_range();
-        let (centers, scales) = data.normalization_stats(self)?;
+        let (centers, scales) = stats(data, self)?;
         Ok(ColumnNormalizationParams::from_parts(
             data.ncols(),
             centers,

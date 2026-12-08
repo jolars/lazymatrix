@@ -1,127 +1,12 @@
 use crate::traits::Scalar;
 
-/// `Send` when parallelism is enabled, and unconstrained otherwise.
-#[cfg(all(
-    feature = "parallel",
-    any(
-        feature = "faer_all",
-        feature = "nalgebra_all",
-        feature = "ndarray_all",
-        feature = "sprs_all"
-    )
+#[cfg(any(
+    feature = "faer_all",
+    feature = "nalgebra_all",
+    feature = "ndarray_all",
+    feature = "sprs_all"
 ))]
-pub(crate) trait MaybeSend: Send {}
-
-#[cfg(all(
-    feature = "parallel",
-    any(
-        feature = "faer_all",
-        feature = "nalgebra_all",
-        feature = "ndarray_all",
-        feature = "sprs_all"
-    )
-))]
-impl<T: Send + ?Sized> MaybeSend for T {}
-
-#[cfg(all(
-    not(feature = "parallel"),
-    any(
-        feature = "faer_all",
-        feature = "nalgebra_all",
-        feature = "ndarray_all",
-        feature = "sprs_all"
-    )
-))]
-pub(crate) trait MaybeSend {}
-
-#[cfg(all(
-    not(feature = "parallel"),
-    any(
-        feature = "faer_all",
-        feature = "nalgebra_all",
-        feature = "ndarray_all",
-        feature = "sprs_all"
-    )
-))]
-impl<T: ?Sized> MaybeSend for T {}
-
-/// `Sync` when parallelism is enabled, and unconstrained otherwise.
-#[cfg(all(
-    feature = "parallel",
-    any(
-        feature = "faer_all",
-        feature = "nalgebra_all",
-        feature = "ndarray_all",
-        feature = "sprs_all"
-    )
-))]
-pub(crate) trait MaybeSync: Sync {}
-
-#[cfg(all(
-    feature = "parallel",
-    any(
-        feature = "faer_all",
-        feature = "nalgebra_all",
-        feature = "ndarray_all",
-        feature = "sprs_all"
-    )
-))]
-impl<T: Sync + ?Sized> MaybeSync for T {}
-
-#[cfg(all(
-    not(feature = "parallel"),
-    any(
-        feature = "faer_all",
-        feature = "nalgebra_all",
-        feature = "ndarray_all",
-        feature = "sprs_all"
-    )
-))]
-pub(crate) trait MaybeSync {}
-
-#[cfg(all(
-    not(feature = "parallel"),
-    any(
-        feature = "faer_all",
-        feature = "nalgebra_all",
-        feature = "ndarray_all",
-        feature = "sprs_all"
-    )
-))]
-impl<T: ?Sized> MaybeSync for T {}
-
-#[cfg(all(
-    feature = "parallel",
-    any(
-        feature = "faer_all",
-        feature = "nalgebra_all",
-        feature = "ndarray_all",
-        feature = "sprs_all"
-    )
-))]
-pub(crate) fn collect_columns<T, Map>(ncols: usize, map: Map) -> Vec<T>
-where
-    T: MaybeSend,
-    Map: Fn(usize) -> T + MaybeSend + MaybeSync,
-{
-    use rayon::prelude::*;
-    (0..ncols).into_par_iter().map(map).collect()
-}
-
-#[cfg(all(
-    not(feature = "parallel"),
-    any(
-        feature = "faer_all",
-        feature = "nalgebra_all",
-        feature = "ndarray_all",
-        feature = "sprs_all"
-    )
-))]
-pub(crate) fn collect_columns<T, Map>(ncols: usize, map: Map) -> Vec<T>
-where
-    T: MaybeSend,
-    Map: Fn(usize) -> T + MaybeSend + MaybeSync,
-{
+pub(crate) fn collect_columns<T>(ncols: usize, map: impl Fn(usize) -> T) -> Vec<T> {
     (0..ncols).map(map).collect()
 }
 
@@ -131,7 +16,7 @@ impl<F> Scalar for F where
 }
 
 /// Borrows canonical CSC values or sums duplicate cells in one working column.
-#[cfg(feature = "faer_all")]
+#[cfg(any(feature = "faer_all", feature = "nalgebra_all"))]
 pub(crate) fn coalesced_column_values<'a, F: Scalar>(
     rows: &[usize],
     values: &'a [F],

@@ -254,8 +254,8 @@
 //!   CSR orientation for borrowed rows.
 //! * `zarrs` — synchronous chunked `ZarrMatrix` arrays over `Vec`, with
 //!   fallible products and statistics. Supports `f32` and `f64`.
-//! * `parallel` — parallel column statistics through Rayon; also enables the
-//!   enabled faer releases' Rayon support.
+//! * `parallel` — enables `ColumnNormalization::fit_parallel` and Rayon
+//!   support for eligible dense faer products.
 //!
 //! Unversioned features select the newest supported release. Use a versioned
 //! feature to stay on a particular release line:
@@ -273,6 +273,12 @@
 //! adapter does not remove support for existing types. Select a matching version
 //! feature for each direct backend dependency. The `*_all` features are internal
 //! markers and cannot be enabled without a version feature.
+//!
+//! With `parallel`, faer can use Rayon for dense batched products without lazy
+//! centering. Faer selects threading based on the kernel and workload. Centered
+//! lazy dense products and faer sparse products run serially. To set a Rayon
+//! worker budget, run the workload in an application-owned pool using
+//! `rayon::ThreadPool::install`.
 //!
 //! Enable `ndarray-blas` for BLAS acceleration with ndarray 0.17, or select
 //! `ndarray_v0_15-blas`, `ndarray_v0_16-blas`, or `ndarray_v0_17-blas` for a
@@ -330,10 +336,13 @@
 //! Dense and CSC fitting sort one working column at a time. CSR and Zarr fitting
 //! use O(ncols) selection state and a data-dependent number of scans. These
 //! streaming costs also apply to [`IndexedRows`] for every storage orientation.
-//! Quantile fitting remains serial when `parallel` is enabled. Custom
-//! quantile-range recipes can set `unit_variance: true` to divide the scale by
-//! the corresponding standard normal quantile range. This targets unit variance
-//! for normally distributed data and requires bounds strictly inside `(0, 1)`.
+//! Ordinary normalization fitting runs serially. With `parallel`, use
+//! `ColumnNormalization::fit_parallel` for explicitly threaded fitting on
+//! supported dense and CSC matrices. Recipes involving quantiles fit serially.
+//! Custom quantile-range recipes can set `unit_variance: true` to divide the
+//! scale by the corresponding standard normal quantile range. This targets unit
+//! variance for normally distributed data and requires bounds strictly inside
+//! `(0, 1)`.
 //! Calibration adds no storage scans; exact zero scales become one afterward.
 //! Custom [`ColumnStats`] implementations must provide [`ColumnStats::col_medians`]
 //! and [`ColumnStats::col_quantile_ranges`] alongside the existing reductions.
@@ -384,9 +393,10 @@
 //!
 //! sprs products and statistics work directly on either CSC or CSR storage.
 //! They visit stored entries without copying or materializing a normalized
-//! matrix. CSC statistics take O(ncols + nnz) time and support `parallel`;
-//! CSR statistics scan rows serially in O(nrows + ncols + nnz) time using
-//! O(ncols) workspace. `sprs` does not select an ndarray backend version.
+//! matrix. CSC reductions take O(ncols + nnz) time and support
+//! `ColumnNormalization::fit_parallel`. CSR statistics scan rows serially in
+//! O(nrows + ncols + nnz) time using O(ncols) workspace. `sprs` does not select an
+//! ndarray backend version.
 //!
 //! To borrow columns, pass CSC storage or a view to `SprsCsc::try_new` before
 //! constructing a `LazyMatrix`. The wrapper checks orientation in O(1) time
@@ -649,6 +659,8 @@ compile_error!("`zarrs_all` is internal; enable `zarrs` or a `zarrs_v*` feature"
 mod backends;
 mod column;
 #[cfg(any(feature = "faer_all", feature = "nalgebra_all"))]
+mod csc_stats;
+#[cfg(any(feature = "faer_all", feature = "nalgebra_all"))]
 mod csr_stats;
 #[cfg(any(
     feature = "faer_all",
@@ -709,6 +721,8 @@ pub use normalization::{
 };
 pub use row::LazyRow;
 pub use submatrix::{FilteredRawColumn, Submatrix, SubmatrixRow, SubmatrixSparseColumn};
+#[cfg(feature = "parallel")]
+pub use traits::ParallelColumnStats;
 pub use traits::{
     ColumnStats, Columns, DenseBlock, DenseNormalize, DotProduct, DotSlice, ElemDivAssign,
     IndexedRowSource, L2Norm, LogicalColumn, MatMat, MatMatInto, MatTransposeMat,

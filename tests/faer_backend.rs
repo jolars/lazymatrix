@@ -227,6 +227,8 @@ macro_rules! backend_suite {
                 let view = SparseColMatRef::new(symbolic, matrix.val());
                 let selected: Vec<Vec<_>> = dense.iter().map(|row| row[1..3].to_vec()).collect();
                 check_csc_view(&view, &selected);
+                #[cfg(feature = "parallel")]
+                common::check_parallel_column_fit(&view);
                 assert_eq!(view.sparse_column(0), (&[][..], &[][..]));
                 let (indices, values) = view.sparse_column(1);
                 assert_eq!(indices, &[2, 0, 2, 1]);
@@ -517,6 +519,14 @@ macro_rules! backend_suite {
 
             fn build_dense(tm: &TestMatrix) -> Mat<f64> {
                 Mat::from_fn(tm.nrows, tm.ncols, |i, j| tm.dense[i][j])
+            }
+
+            #[cfg(feature = "parallel")]
+            #[test]
+            fn parallel_column_fit() {
+                let tm = common::random_matrix(321, 13, 11, 0.3);
+                common::check_parallel_column_fit(&build_dense(&tm).as_ref().transpose());
+                common::check_parallel_column_fit(&build(&tm));
             }
 
             #[test]

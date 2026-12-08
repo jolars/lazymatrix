@@ -6,7 +6,7 @@ use faer::sparse::{
 };
 use faer::{Accum, Mat, MatMut, MatRef, Par};
 
-fn parallelism() -> Par {
+fn dense_parallelism() -> Par {
     #[cfg(feature = "parallel")]
     {
         Par::rayon(0)
@@ -105,12 +105,13 @@ where
                 left.as_ref().submatrix(0, 0, rows, depth),
                 right.as_ref().submatrix(0, 0, depth, responses),
                 F::one(),
-                parallelism(),
+                dense_parallelism(),
             );
         },
     );
 }
 
+// The supported faer releases run sparse-dense products serially.
 macro_rules! csc {
     ($matrix:ty) => {
         impl<F: Scalar + faer_traits::ComplexField> MatMatInto<F> for $matrix {
@@ -130,7 +131,7 @@ macro_rules! csc {
                             self.rb(),
                             input.as_ref().subcols(0, width),
                             F::one(),
-                            parallelism(),
+                            Par::Seq,
                         );
                     },
                 );
@@ -152,7 +153,7 @@ macro_rules! csc {
                             self.rb(),
                             input.as_ref().subcols(0, width),
                             output.as_mut().subcols_mut(0, width),
-                            parallelism(),
+                            Par::Seq,
                         );
                     },
                 );
@@ -182,7 +183,7 @@ macro_rules! csr {
                             self.rb(),
                             input.as_ref().subcols(0, width),
                             output.as_mut().subcols_mut(0, width),
-                            parallelism(),
+                            Par::Seq,
                         );
                     },
                 );
@@ -206,7 +207,7 @@ macro_rules! csr {
                             self.rb().transpose(),
                             input.as_ref().subcols(0, width),
                             F::one(),
-                            parallelism(),
+                            Par::Seq,
                         );
                     },
                 );

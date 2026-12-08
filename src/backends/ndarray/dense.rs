@@ -5,9 +5,7 @@ use super::ndarray;
 use ndarray::linalg::general_mat_vec_mul;
 use ndarray::{Array1, ArrayBase, ArrayView1, Data, DataMut, Ix1, Ix2};
 
-use crate::backends::support::{
-    MaybeSend, MaybeSync, collect_columns, max_or_nan, min_or_nan, range_or_nan,
-};
+use crate::backends::support::{collect_columns, max_or_nan, min_or_nan, range_or_nan};
 use crate::traits::{
     ColumnStats, MatTransposeVec, MatTransposeVecInto, MatTransposeVecScaledInto, MatVec,
     MatVecInto, MatVecScaledInto, MatrixShape, RawColumns, Scalar,
@@ -333,8 +331,8 @@ where
 
 impl<F, S> ColumnStats<F> for ArrayBase<S, Ix2>
 where
-    F: Scalar + MaybeSend + MaybeSync,
-    S: Data<Elem = F> + MaybeSync,
+    F: Scalar,
+    S: Data<Elem = F>,
 {
     crate::quantiles::buffered_stats_methods!(crate::quantiles::dense_columns);
 
@@ -437,6 +435,25 @@ where
                     .map(|&value| (value - centers[j]).abs()),
             )
         }))
+    }
+}
+
+#[cfg(feature = "parallel")]
+impl<F, S> crate::ParallelColumnStats<F> for ArrayBase<S, Ix2>
+where
+    F: Scalar + Send + Sync,
+    S: Data<Elem = F>,
+{
+    fn normalization_stats_parallel(
+        &self,
+        spec: crate::ColumnNormalization,
+    ) -> Result<crate::ColumnNormalizationStats<F>, Self::Error> {
+        let matrix = self.view();
+        crate::normalization::parallel::fit_ranges(&matrix, spec, |columns| {
+            matrix
+                .slice_axis(ndarray::Axis(1), ndarray::Slice::from(columns))
+                .normalization_stats(spec)
+        })
     }
 }
 

@@ -2,9 +2,7 @@ use std::ops::Deref;
 
 use sprs::{CsMatBase, CsMatViewI, SpIndex};
 
-use crate::backends::support::{
-    MaybeSend, MaybeSync, collect_columns, max_or_nan, min_or_nan, range_or_nan,
-};
+use crate::backends::support::{collect_columns, max_or_nan, min_or_nan, range_or_nan};
 use crate::{ColumnStats, Scalar};
 
 fn quantiles<F: Scalar, I: SpIndex, Iptr: SpIndex>(
@@ -31,15 +29,15 @@ fn quantiles<F: Scalar, I: SpIndex, Iptr: SpIndex>(
 }
 
 // CSR accumulates all columns in one scan; CSC reduces independent borrowed
-// slices and can parallelize without allocating a converted sparse matrix.
+// slices without allocating a converted sparse matrix.
 fn reduce_columns<F, I, Iptr, T>(
     matrix: CsMatViewI<'_, F, I, Iptr>,
-    init: impl Fn(usize) -> T + MaybeSend + MaybeSync,
-    fold: impl Fn(usize, T, F) -> T + MaybeSend + MaybeSync,
-    finish: impl Fn(usize, T, usize) -> F + MaybeSend + MaybeSync,
+    init: impl Fn(usize) -> T,
+    fold: impl Fn(usize, T, F) -> T,
+    finish: impl Fn(usize, T, usize) -> F,
 ) -> Vec<F>
 where
-    F: Scalar + MaybeSend + MaybeSync,
+    F: Scalar,
     I: SpIndex,
     Iptr: SpIndex,
     T: Copy,
@@ -68,9 +66,33 @@ where
     }
 }
 
+#[cfg(feature = "parallel")]
+impl<F, I, IP, IS, DS, Iptr> crate::ParallelColumnStats<F> for CsMatBase<F, I, IP, IS, DS, Iptr>
+where
+    F: Scalar + Send + Sync,
+    I: SpIndex,
+    Iptr: SpIndex,
+    IP: Deref<Target = [Iptr]>,
+    IS: Deref<Target = [I]>,
+    DS: Deref<Target = [F]>,
+{
+    fn normalization_stats_parallel(
+        &self,
+        spec: crate::ColumnNormalization,
+    ) -> Result<crate::ColumnNormalizationStats<F>, Self::Error> {
+        if self.is_csr() {
+            return self.normalization_stats(spec);
+        }
+        let matrix = self.view();
+        crate::normalization::parallel::fit_ranges(&matrix, spec, |columns| {
+            matrix.slice_outer_rbr(columns).normalization_stats(spec)
+        })
+    }
+}
+
 impl<F, I, IP, IS, DS, Iptr> ColumnStats<F> for CsMatBase<F, I, IP, IS, DS, Iptr>
 where
-    F: Scalar + MaybeSend + MaybeSync,
+    F: Scalar,
     I: SpIndex,
     Iptr: SpIndex,
     IP: Deref<Target = [Iptr]>,

@@ -150,15 +150,6 @@ impl<F: Scalar> crate::MaterializeDense<F> for SparseRowMatMut<'_, usize, F> {
     }
 }
 
-#[cfg(feature = "parallel")]
-fn parallelism() -> faer::Par {
-    faer::Par::rayon(0)
-}
-#[cfg(not(feature = "parallel"))]
-fn parallelism() -> faer::Par {
-    faer::Par::Seq
-}
-
 macro_rules! impl_products {
     ($matrix:ty) => {
         impl<F: Scalar + super::faer_traits::ComplexField> crate::MatVec<faer::Col<F>> for $matrix {
@@ -241,7 +232,7 @@ macro_rules! impl_products {
                     out,
                     alpha,
                     accumulation,
-                    parallelism(),
+                    faer::Par::Seq,
                 );
                 Ok(())
             }
@@ -282,7 +273,7 @@ macro_rules! impl_products {
                     self.rb().transpose(),
                     x.as_mat(),
                     alpha,
-                    parallelism(),
+                    faer::Par::Seq,
                 );
                 Ok(())
             }

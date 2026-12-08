@@ -30,6 +30,15 @@ macro_rules! backend_suite {
                 DVector::from_column_slice(v)
             }
 
+            #[cfg(feature = "parallel")]
+            #[test]
+            fn parallel_column_fit() {
+                let tm = common::random_matrix(321, 13, 11, 0.3);
+                let dense = build_dense(&tm);
+                common::check_parallel_column_fit(&dense.view_with_steps((0, 0), (7, 6), (1, 1)));
+                common::check_parallel_column_fit(&build(&tm));
+            }
+
             #[test]
             fn batched_products() {
                 use lazymatrix::{MatMat, MatrixRead};

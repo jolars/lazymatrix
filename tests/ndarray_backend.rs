@@ -61,6 +61,15 @@ macro_rules! backend_suite {
                 Array2::from_shape_fn((tm.nrows, tm.ncols).f(), |(i, j)| tm.dense[i][j])
             }
 
+            #[cfg(feature = "parallel")]
+            #[test]
+            fn parallel_column_fit() {
+                let tm = common::random_matrix(321, 13, 11, 0.3);
+                common::check_parallel_column_fit(&build(&tm).slice(s![..;-2, ..;-2]));
+                common::check_parallel_column_fit(&Array2::zeros((0, 4)));
+                common::check_parallel_column_fit(&Array2::zeros((4, 0)));
+            }
+
             #[test]
             fn batched_products() {
                 use lazymatrix::{MatMat, MatrixRead};

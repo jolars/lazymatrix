@@ -1,10 +1,23 @@
 #[path = "oracle.rs"]
 mod oracle;
 
+fn check_generic_stats<F, S>(matrix: &ndarray::ArrayBase<S, ndarray::Ix2>, means: &[F])
+where
+    F: lazymatrix::Scalar,
+    S: ndarray::Data<Elem = F>,
+{
+    use lazymatrix::{ColumnNormalization, ColumnStats};
+
+    assert_eq!(matrix.col_means().unwrap(), means);
+    let fitted = ColumnNormalization::standardize().fit(matrix).unwrap();
+    assert_eq!(fitted.centers(), Some(means));
+}
+
 /// Exercise this consumer's backend types after Cargo unifies features.
 pub fn check() {
     use ndarray::{Array1, array};
     let dense = array![[1.0, 0.0], [2.0, 3.0], [0.0, 6.0]];
+    check_generic_stats(&dense, &[1.0, 3.0]);
     {
         use lazymatrix::{Centering, ColumnNormalization, LazyMatrix, MatVec, Scaling};
         let lazy = LazyMatrix::new(

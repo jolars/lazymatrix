@@ -21,24 +21,10 @@ use faer::sparse::{SparseColMat, SparseColMatMut, SparseColMatRef};
 use faer::{Accum, Col, Par};
 
 use crate::SparseColumnRef;
-use crate::backends::support::{
-    MaybeSend, MaybeSync, coalesced_column_values, collect_columns, max_or_nan, min_or_nan,
-    range_or_nan, sparse_column_sd,
-};
 use crate::traits::{
     ColumnStats, MatTransposeVec, MatTransposeVecInto, MatTransposeVecScaledInto, MatVec,
     MatVecInto, MatVecScaledInto, MatrixShape, RawColumns, Scalar, SparseColumns,
 };
-
-#[cfg(feature = "parallel")]
-fn parallelism() -> Par {
-    Par::rayon(0)
-}
-
-#[cfg(not(feature = "parallel"))]
-fn parallelism() -> Par {
-    Par::Seq
-}
 
 macro_rules! impl_storage {
     ($matrix:ty) => {
@@ -146,7 +132,7 @@ macro_rules! impl_products {
                     self.rb(),
                     x.as_mat(),
                     alpha,
-                    parallelism(),
+                    Par::Seq,
                 );
                 Ok(())
             }
@@ -196,7 +182,7 @@ macro_rules! impl_products {
                     crate::traits::scale_output(beta, out);
                     Accum::Add
                 };
-                super::transpose::multiply(self.rb(), x, out, alpha, accumulation, parallelism());
+                super::transpose::multiply(self.rb(), x, out, alpha, accumulation, Par::Seq);
                 Ok(())
             }
         }
@@ -207,155 +193,17 @@ macro_rules! impl_products {
 
 macro_rules! impl_column_stats {
     ($matrix:ty) => {
-        impl<F> ColumnStats<F> for $matrix
-        where
-            F: Scalar + MaybeSend + MaybeSync,
-        {
-            crate::quantiles::buffered_stats_methods!(crate::quantiles::borrowed_columns);
+        impl<F: Scalar> ColumnStats<F> for $matrix {
+            crate::csc_stats::methods!(true);
+        }
 
-            fn col_means(&self) -> Result<Vec<F>, Self::Error> {
-                let n = F::from_usize(self.nrows()).unwrap();
-                let matrix = self.rb();
-                Ok(collect_columns(self.ncols(), |j| {
-                    let (rows, values) = matrix.sparse_column(j);
-                    let vals = coalesced_column_values(rows, values);
-                    let sum: F = vals.iter().copied().sum();
-                    sum / n
-                }))
-            }
-
-            fn col_sds(&self, df: usize) -> Result<Vec<F>, Self::Error> {
-                let nrows = self.nrows();
-                let matrix = self.rb();
-                Ok(collect_columns(self.ncols(), |j| {
-                    let (rows, values) = matrix.sparse_column(j);
-                    let vals = coalesced_column_values(rows, values);
-                    sparse_column_sd(&vals, nrows, df)
-                }))
-            }
-
-            fn col_mins(&self) -> Result<Vec<F>, Self::Error> {
-                let nrows = self.nrows();
-                let matrix = self.rb();
-                Ok(collect_columns(self.ncols(), |j| {
-                    let (rows, values) = matrix.sparse_column(j);
-                    let vals = coalesced_column_values(rows, values);
-                    min_or_nan(
-                        vals.iter()
-                            .copied()
-                            .chain((vals.len() < nrows).then_some(F::zero())),
-                    )
-                }))
-            }
-
-            fn col_ranges(&self) -> Result<Vec<F>, Self::Error> {
-                let nrows = self.nrows();
-                let matrix = self.rb();
-                Ok(collect_columns(self.ncols(), |j| {
-                    let (rows, values) = matrix.sparse_column(j);
-                    let vals = coalesced_column_values(rows, values);
-                    range_or_nan(
-                        vals.iter()
-                            .copied()
-                            .chain((vals.len() < nrows).then_some(F::zero())),
-                    )
-                }))
-            }
-
-            fn col_maxabs(&self) -> Result<Vec<F>, Self::Error> {
-                let matrix = self.rb();
-                Ok(collect_columns(self.ncols(), |j| {
-                    let (rows, values) = matrix.sparse_column(j);
-                    let vals = coalesced_column_values(rows, values);
-                    max_or_nan(vals.iter().map(|v| v.abs()))
-                }))
-            }
-
-            fn col_l1(&self) -> Result<Vec<F>, Self::Error> {
-                let matrix = self.rb();
-                Ok(collect_columns(self.ncols(), |j| {
-                    let (rows, values) = matrix.sparse_column(j);
-                    let vals = coalesced_column_values(rows, values);
-                    vals.iter().map(|value| value.abs()).sum()
-                }))
-            }
-
-            fn col_l2(&self) -> Result<Vec<F>, Self::Error> {
-                let matrix = self.rb();
-                Ok(collect_columns(self.ncols(), |j| {
-                    let (rows, values) = matrix.sparse_column(j);
-                    let vals = coalesced_column_values(rows, values);
-                    let sum_sq: F = vals.iter().map(|&v| v * v).sum();
-                    sum_sq.sqrt()
-                }))
-            }
-
-            fn col_l2_centered(&self, centers: &[F]) -> Result<Vec<F>, Self::Error> {
-                assert_eq!(
-                    centers.len(),
-                    self.ncols(),
-                    "col_l2_centered: length mismatch"
-                );
-                let nrows = self.nrows();
-                let matrix = self.rb();
-                Ok(collect_columns(self.ncols(), |j| {
-                    let (rows, values) = matrix.sparse_column(j);
-                    let vals = coalesced_column_values(rows, values);
-                    let c = centers[j];
-                    let nnz = vals.len();
-                    let stored: F = vals.iter().map(|&v| (v - c) * (v - c)).sum();
-                    let implicit = if nnz < nrows {
-                        F::from_usize(nrows - nnz).unwrap() * c * c
-                    } else {
-                        F::zero()
-                    };
-                    (stored + implicit).sqrt()
-                }))
-            }
-
-            fn col_l1_centered(&self, centers: &[F]) -> Result<Vec<F>, Self::Error> {
-                assert_eq!(
-                    centers.len(),
-                    self.ncols(),
-                    "col_l1_centered: length mismatch"
-                );
-                let nrows = self.nrows();
-                let matrix = self.rb();
-                Ok(collect_columns(self.ncols(), |j| {
-                    let (rows, values) = matrix.sparse_column(j);
-                    let vals = coalesced_column_values(rows, values);
-                    let center = centers[j];
-                    let stored: F = vals.iter().map(|&value| (value - center).abs()).sum();
-                    if vals.len() < nrows {
-                        stored + F::from_usize(nrows - vals.len()).unwrap() * center.abs()
-                    } else {
-                        stored
-                    }
-                }))
-            }
-
-            fn col_maxabs_centered(&self, centers: &[F]) -> Result<Vec<F>, Self::Error> {
-                assert_eq!(
-                    centers.len(),
-                    self.ncols(),
-                    "col_maxabs_centered: length mismatch"
-                );
-                let nrows = self.nrows();
-                let matrix = self.rb();
-                Ok(collect_columns(self.ncols(), |j| {
-                    let (rows, values) = matrix.sparse_column(j);
-                    let vals = coalesced_column_values(rows, values);
-                    let c = centers[j];
-                    if vals.len() < nrows {
-                        max_or_nan(
-                            vals.iter()
-                                .map(|&v| (v - c).abs())
-                                .chain(std::iter::once(c.abs())),
-                        )
-                    } else {
-                        max_or_nan(vals.iter().map(|&v| (v - c).abs()))
-                    }
-                }))
+        #[cfg(feature = "parallel")]
+        impl<F: Scalar + Send + Sync> crate::ParallelColumnStats<F> for $matrix {
+            fn normalization_stats_parallel(
+                &self,
+                spec: crate::ColumnNormalization,
+            ) -> Result<crate::ColumnNormalizationStats<F>, Self::Error> {
+                crate::csc_stats::fit_parallel::<_, F, true>(&self.rb(), spec)
             }
         }
     };

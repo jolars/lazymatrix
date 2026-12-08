@@ -46,14 +46,12 @@ pub(crate) fn dense<F: Scalar>(
 #[cfg(any(feature = "faer_all", feature = "nalgebra_all"))]
 pub(crate) fn borrowed_columns<M, F>(matrix: &M, request: Request) -> ColumnNormalizationStats<F>
 where
-    M: crate::RawColumns<F> + ?Sized,
+    M: crate::SparseColumns<F> + ?Sized,
     F: Scalar,
 {
-    use crate::RawColumn;
     columns(matrix.nrows(), matrix.ncols(), request, |j, entries| {
-        matrix
-            .raw_column(j)
-            .for_each_stored(|i, value| entries.push((i, value)));
+        let (rows, values) = matrix.sparse_column(j);
+        entries.extend(rows.iter().copied().zip(values.iter().copied()));
     })
 }
 

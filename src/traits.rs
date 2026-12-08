@@ -105,6 +105,8 @@ pub use rectangular::RectangularProducts;
 pub use row_normalization::{RowNormalizationKernel, RowStats};
 pub use rows::SparseRows;
 pub use stats::ColumnStats;
+#[cfg(feature = "parallel")]
+pub use stats::ParallelColumnStats;
 pub(crate) use stats::normalization_stats_with_quantiles;
 pub use submatrix::SubmatrixKernel;
 pub(crate) use traversal::validate_traversal;

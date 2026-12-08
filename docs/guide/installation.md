@@ -32,6 +32,27 @@ For Rust 1.85 through 1.87, select sprs 0.11.4 using
 Rust 1.89. The `zarrs` feature requires Rust 1.91; `zarrs_v0_22` retains Rust
 1.87 support.
 
+## Parallel fitting and products
+
+Enable the `parallel` feature to call `ColumnNormalization::fit_parallel` on
+dense faer, nalgebra, and ndarray matrices, or on CSC faer, nalgebra-sparse, and
+sprs matrices. Apply the fitted parameters with `params.apply(matrix)`.
+Ordinary fitting and recipes that use quantiles run serially.
+
+```rust
+use lazymatrix::ColumnNormalization;
+
+let params = ColumnNormalization::standardize().fit_parallel(&training)?;
+let design = params.apply(&training);
+```
+
+With `parallel`, faer can use Rayon for dense batched products without lazy
+centering. Faer decides when the multiplication is large enough to use multiple
+workers. Centered lazy dense products and faer sparse products run serially.
+Cargo can enable `parallel` through any dependency that uses the same LazyMatrix
+release. To set a Rayon worker budget, run the whole workload inside
+`rayon::ThreadPool::install` on a pool sized by the application.
+
 ## Optional BLAS acceleration
 
 Enable `ndarray-blas` for ndarray 0.17, or use `ndarray_v0_15-blas`,

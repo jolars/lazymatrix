@@ -4,9 +4,7 @@ use super::faer;
 
 use faer::{Col, ColMut, ColRef, Mat, MatMut, MatRef};
 
-use crate::backends::support::{
-    MaybeSend, MaybeSync, collect_columns, max_or_nan, min_or_nan, range_or_nan,
-};
+use crate::backends::support::{collect_columns, max_or_nan, min_or_nan, range_or_nan};
 use crate::traits::{
     ColumnStats, MatTransposeVec, MatTransposeVecInto, MatTransposeVecScaledInto, MatVec,
     MatVecInto, MatVecScaledInto, MatrixShape, RawColumn, RawColumns, Scalar, VectorView,
@@ -422,26 +420,17 @@ impl_dense_ops!(Mat<F>);
 impl_dense_ops!(MatRef<'_, F>);
 impl_dense_ops!(MatMut<'_, F>);
 
-fn means<F>(
-    nrows: usize,
-    ncols: usize,
-    at: impl Fn(usize, usize) -> F + MaybeSend + MaybeSync,
-) -> Vec<F>
+fn means<F>(nrows: usize, ncols: usize, at: impl Fn(usize, usize) -> F) -> Vec<F>
 where
-    F: Scalar + MaybeSend + MaybeSync,
+    F: Scalar,
 {
     let n = F::from_usize(nrows).unwrap();
     collect_columns(ncols, |j| (0..nrows).map(|i| at(i, j)).sum::<F>() / n)
 }
 
-fn sds<F>(
-    nrows: usize,
-    ncols: usize,
-    df: usize,
-    at: impl Fn(usize, usize) -> F + MaybeSend + MaybeSync,
-) -> Vec<F>
+fn sds<F>(nrows: usize, ncols: usize, df: usize, at: impl Fn(usize, usize) -> F) -> Vec<F>
 where
-    F: Scalar + MaybeSend + MaybeSync,
+    F: Scalar,
 {
     let centers = means(nrows, ncols, &at);
     let n = crate::normalization::sd_divisor::<F>(nrows, df);
@@ -461,7 +450,7 @@ macro_rules! impl_dense_stats {
     ($matrix:ty) => {
         impl<F> ColumnStats<F> for $matrix
         where
-            F: Scalar + MaybeSend + MaybeSync,
+            F: Scalar,
         {
             crate::quantiles::buffered_stats_methods!(crate::quantiles::dense_columns);
 
@@ -545,6 +534,21 @@ macro_rules! impl_dense_stats {
                 Ok(collect_columns(self.ncols(), |j| {
                     max_or_nan((0..self.nrows()).map(|i| (self[(i, j)] - centers[j]).abs()))
                 }))
+            }
+        }
+
+        #[cfg(feature = "parallel")]
+        impl<F: Scalar + Send + Sync> crate::ParallelColumnStats<F> for $matrix {
+            fn normalization_stats_parallel(
+                &self,
+                spec: crate::ColumnNormalization,
+            ) -> Result<crate::ColumnNormalizationStats<F>, Self::Error> {
+                let matrix = self.as_ref();
+                crate::normalization::parallel::fit_ranges(&matrix, spec, |columns| {
+                    matrix
+                        .subcols(columns.start, columns.len())
+                        .normalization_stats(spec)
+                })
             }
         }
     };

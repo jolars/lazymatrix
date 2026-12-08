@@ -108,6 +108,41 @@ pub trait ColumnStats<F: Scalar>: MatrixErrorType {
     fn col_maxabs_centered(&self, centers: &[F]) -> Result<Vec<F>, Self::Error>;
 }
 
+/// Column normalization fitting on the active Rayon pool.
+///
+/// Available with the `parallel` feature. Implementations retain the same
+/// statistics and backend error type as [`ColumnStats`].
+#[cfg(feature = "parallel")]
+pub trait ParallelColumnStats<F: Scalar>: ColumnStats<F> + super::MatrixShape {
+    /// Compute the centers and raw scales requested by `spec`.
+    ///
+    /// The output and error contract is the same as
+    /// [`ColumnStats::normalization_stats`]. Implementations may use a serial
+    /// scan when a recipe or storage layout is unsuitable for parallel fitting.
+    fn normalization_stats_parallel(
+        &self,
+        spec: ColumnNormalization,
+    ) -> Result<ColumnNormalizationStats<F>, Self::Error>;
+}
+
+#[cfg(feature = "parallel")]
+macro_rules! forward_parallel_stats {
+    ($reference:ty) => {
+        impl<M: ParallelColumnStats<F> + ?Sized, F: Scalar> ParallelColumnStats<F> for $reference {
+            fn normalization_stats_parallel(
+                &self,
+                spec: ColumnNormalization,
+            ) -> Result<ColumnNormalizationStats<F>, Self::Error> {
+                (**self).normalization_stats_parallel(spec)
+            }
+        }
+    };
+}
+#[cfg(feature = "parallel")]
+forward_parallel_stats!(&M);
+#[cfg(feature = "parallel")]
+forward_parallel_stats!(&mut M);
+
 pub(crate) fn normalization_stats_with_quantiles<M, F>(
     matrix: &M,
     spec: ColumnNormalization,

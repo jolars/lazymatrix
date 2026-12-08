@@ -17,9 +17,6 @@ use nalgebra_sparse::ops::serial::spmm_csc_dense;
 crate::row_normalization::sparse!(CscMatrix<F>);
 
 use crate::SparseColumnRef;
-use crate::backends::support::{
-    MaybeSend, MaybeSync, collect_columns, max_or_nan, min_or_nan, range_or_nan, sparse_column_sd,
-};
 use crate::traits::{
     ColumnStats, MatTransposeVec, MatTransposeVecInto, MatTransposeVecScaledInto, MatVec,
     MatVecInto, MatVecScaledInto, MatrixShape, RawColumns, Scalar, SparseColumns,
@@ -185,151 +182,17 @@ where
 
 // --- column statistics over the CSC arrays ------------------------------------
 
-impl<F> ColumnStats<F> for CscMatrix<F>
-where
-    F: Scalar + nalgebra::Scalar + MaybeSend + MaybeSync,
-{
-    crate::quantiles::buffered_stats_methods!(crate::quantiles::borrowed_columns);
+impl<F: Scalar + nalgebra::Scalar> ColumnStats<F> for CscMatrix<F> {
+    crate::csc_stats::methods!(false);
+}
 
-    fn col_means(&self) -> Result<Vec<F>, Self::Error> {
-        let n = F::from_usize(self.nrows()).unwrap();
-        let (col_offsets, _row_idx, values) = self.csc_data();
-        Ok(collect_columns(self.ncols(), |j| {
-            let (start, end) = (col_offsets[j], col_offsets[j + 1]);
-            let sum: F = values[start..end].iter().copied().sum();
-            sum / n
-        }))
-    }
-
-    fn col_sds(&self, df: usize) -> Result<Vec<F>, Self::Error> {
-        let nrows = self.nrows();
-        let (col_offsets, _row_idx, values) = self.csc_data();
-        Ok(collect_columns(self.ncols(), |j| {
-            let (start, end) = (col_offsets[j], col_offsets[j + 1]);
-            sparse_column_sd(&values[start..end], nrows, df)
-        }))
-    }
-
-    fn col_mins(&self) -> Result<Vec<F>, Self::Error> {
-        let nrows = self.nrows();
-        let (col_offsets, _row_idx, values) = self.csc_data();
-        Ok(collect_columns(self.ncols(), |j| {
-            let (start, end) = (col_offsets[j], col_offsets[j + 1]);
-            min_or_nan(
-                values[start..end]
-                    .iter()
-                    .copied()
-                    .chain((end - start < nrows).then_some(F::zero())),
-            )
-        }))
-    }
-
-    fn col_ranges(&self) -> Result<Vec<F>, Self::Error> {
-        let nrows = self.nrows();
-        let (col_offsets, _row_idx, values) = self.csc_data();
-        Ok(collect_columns(self.ncols(), |j| {
-            let (start, end) = (col_offsets[j], col_offsets[j + 1]);
-            range_or_nan(
-                values[start..end]
-                    .iter()
-                    .copied()
-                    .chain((end - start < nrows).then_some(F::zero())),
-            )
-        }))
-    }
-
-    fn col_maxabs(&self) -> Result<Vec<F>, Self::Error> {
-        let (col_offsets, _row_idx, values) = self.csc_data();
-        Ok(collect_columns(self.ncols(), |j| {
-            let (start, end) = (col_offsets[j], col_offsets[j + 1]);
-            max_or_nan(values[start..end].iter().map(|v| v.abs()))
-        }))
-    }
-
-    fn col_l1(&self) -> Result<Vec<F>, Self::Error> {
-        let (col_offsets, _row_idx, values) = self.csc_data();
-        Ok(collect_columns(self.ncols(), |j| {
-            let (start, end) = (col_offsets[j], col_offsets[j + 1]);
-            values[start..end].iter().map(|value| value.abs()).sum()
-        }))
-    }
-
-    fn col_l2(&self) -> Result<Vec<F>, Self::Error> {
-        let (col_offsets, _row_idx, values) = self.csc_data();
-        Ok(collect_columns(self.ncols(), |j| {
-            let (start, end) = (col_offsets[j], col_offsets[j + 1]);
-            let sum_sq: F = values[start..end].iter().map(|&v| v * v).sum();
-            sum_sq.sqrt()
-        }))
-    }
-
-    fn col_l2_centered(&self, centers: &[F]) -> Result<Vec<F>, Self::Error> {
-        assert_eq!(
-            centers.len(),
-            self.ncols(),
-            "col_l2_centered: length mismatch"
-        );
-        let nrows = self.nrows();
-        let (col_offsets, _row_idx, values) = self.csc_data();
-        Ok(collect_columns(self.ncols(), |j| {
-            let (start, end) = (col_offsets[j], col_offsets[j + 1]);
-            let c = centers[j];
-            let nnz = end - start;
-            let stored: F = values[start..end].iter().map(|&v| (v - c) * (v - c)).sum();
-            let implicit = if nrows == nnz {
-                F::zero()
-            } else {
-                F::from_usize(nrows - nnz).unwrap() * c * c
-            };
-            (stored + implicit).sqrt()
-        }))
-    }
-
-    fn col_l1_centered(&self, centers: &[F]) -> Result<Vec<F>, Self::Error> {
-        assert_eq!(
-            centers.len(),
-            self.ncols(),
-            "col_l1_centered: length mismatch"
-        );
-        let nrows = self.nrows();
-        let (col_offsets, _row_idx, values) = self.csc_data();
-        Ok(collect_columns(self.ncols(), |j| {
-            let (start, end) = (col_offsets[j], col_offsets[j + 1]);
-            let center = centers[j];
-            let stored: F = values[start..end]
-                .iter()
-                .map(|&value| (value - center).abs())
-                .sum();
-            if end - start < nrows {
-                stored + F::from_usize(nrows - (end - start)).unwrap() * center.abs()
-            } else {
-                stored
-            }
-        }))
-    }
-
-    fn col_maxabs_centered(&self, centers: &[F]) -> Result<Vec<F>, Self::Error> {
-        assert_eq!(
-            centers.len(),
-            self.ncols(),
-            "col_maxabs_centered: length mismatch"
-        );
-        let nrows = self.nrows();
-        let (col_offsets, _row_idx, values) = self.csc_data();
-        Ok(collect_columns(self.ncols(), |j| {
-            let (start, end) = (col_offsets[j], col_offsets[j + 1]);
-            let c = centers[j];
-            if end - start < nrows {
-                max_or_nan(
-                    values[start..end]
-                        .iter()
-                        .map(|&v| (v - c).abs())
-                        .chain(std::iter::once(c.abs())),
-                )
-            } else {
-                max_or_nan(values[start..end].iter().map(|&v| (v - c).abs()))
-            }
-        }))
+#[cfg(feature = "parallel")]
+impl<F: Scalar + nalgebra::Scalar + Send + Sync> crate::ParallelColumnStats<F> for CscMatrix<F> {
+    fn normalization_stats_parallel(
+        &self,
+        spec: crate::ColumnNormalization,
+    ) -> Result<crate::ColumnNormalizationStats<F>, Self::Error> {
+        crate::csc_stats::fit_parallel::<_, F, false>(self, spec)
     }
 }
 

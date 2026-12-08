@@ -79,6 +79,8 @@ test_coexistence() {
     test_pairs "${faer_versions[@]}"
     test_pairs "${nalgebra_versions[@]}"
     test_pairs "${ndarray_versions[@]}"
+    # Only the older consumer requests threading; the other keeps its serial API.
+    test_fixtures --features ndarray_v0_16,ndarray_v0_17,consumer_ndarray_v0_16/parallel
     test_pairs "${zarrs_versions[@]}"
     check_aliases faer "${faer_versions[@]}"
     check_aliases nalgebra "${nalgebra_versions[@]}"

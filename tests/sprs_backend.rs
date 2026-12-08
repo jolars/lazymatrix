@@ -23,6 +23,15 @@ fn build(tm: &TestMatrix) -> CsMat<f64> {
     triplets.to_csc()
 }
 
+#[cfg(feature = "parallel")]
+#[test]
+fn parallel_column_fit() {
+    let tm = common::random_matrix(321, 13, 11, 0.3);
+    let csc = build(&tm);
+    common::check_parallel_column_fit(&SprsCsc::try_new(csc.slice_outer(2..10)).unwrap());
+    common::check_parallel_column_fit(&csc.to_csr());
+}
+
 #[test]
 fn column_pipeline_background_ranges_preserve_ieee_arithmetic() {
     use lazymatrix::{ColumnNormalizationParams, NormalizationChainParams};

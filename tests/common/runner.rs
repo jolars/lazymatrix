@@ -4283,6 +4283,49 @@ fn assert_quantile_values(actual: &[f64], expected: &[f64], epsilon: f64) {
     }
 }
 
+#[cfg(feature = "parallel")]
+pub fn check_parallel_column_fit<M: lazymatrix::ParallelColumnStats<f64> + Sync>(matrix: &M) {
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(3)
+        .build()
+        .unwrap();
+    pool.install(|| {
+        for center in [
+            Centering::None,
+            Centering::Mean,
+            Centering::Min,
+            Centering::Median,
+        ] {
+            for scale in [
+                Scaling::None,
+                Scaling::Sd { df: 1 },
+                Scaling::MaxAbs,
+                Scaling::L1,
+                Scaling::L2,
+                Scaling::Range,
+                Scaling::QuantileRange {
+                    range: QuantileRange::default(),
+                    unit_variance: true,
+                },
+            ] {
+                let recipe = ColumnNormalization::new(center, scale);
+                let serial = recipe.fit(matrix).unwrap();
+                let parallel = recipe.fit_parallel(&matrix).unwrap();
+                assert_eq!(parallel.ncols(), serial.ncols());
+                for (actual, expected) in [
+                    (parallel.centers(), serial.centers()),
+                    (parallel.scales(), serial.scales()),
+                ] {
+                    assert_eq!(actual.is_some(), expected.is_some());
+                    if let Some((actual, expected)) = actual.zip(expected) {
+                        assert_quantile_values(actual, expected, 1e-12);
+                    }
+                }
+            }
+        }
+    });
+}
+
 fn quantile_statistics<M>(build: &impl Fn(&TestMatrix) -> M)
 where
     M: ColumnStats<f64> + MatrixShape,
