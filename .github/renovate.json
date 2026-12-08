@@ -1,109 +1,62 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": [
-    "config:recommended"
-  ],
-  "enabledManagers": [
-    "cargo",
-    "github-actions",
-    "npm"
-  ],
-  "includePaths": [
-    ".github/**",
-    "Cargo.toml",
-    "docs/package.json"
-  ],
+  "extends": ["config:recommended"],
+  "enabledManagers": ["cargo", "github-actions", "npm"],
+  "includePaths": [".github/**", "Cargo.toml", "docs/package.json"],
   "platformAutomerge": true,
   "automergeType": "pr",
   "automergeStrategy": "squash",
-  "rebaseWhen": "conflicted",
   "semanticCommits": "enabled",
   "vulnerabilityAlerts": {
     "enabled": true
   },
   "packageRules": [
     {
-      "matchManagers": [
-        "github-actions"
-      ],
-      "matchUpdateTypes": [
-        "minor",
-        "patch"
-      ],
+      "matchManagers": ["github-actions"],
+      "matchUpdateTypes": ["minor", "patch"],
       "matchIsBreaking": false,
       "groupName": "GitHub Actions dependencies"
     },
     {
-      "matchManagers": [
-        "npm"
-      ],
-      "matchFileNames": [
-        "docs/package.json"
-      ],
-      "matchUpdateTypes": [
-        "minor",
-        "patch"
-      ],
+      "matchManagers": ["npm"],
+      "matchFileNames": ["docs/package.json"],
+      "matchUpdateTypes": ["minor", "patch"],
       "matchIsBreaking": false,
       "groupName": "Documentation npm dependencies"
     },
     {
-      "matchUpdateTypes": [
-        "major",
-        "minor",
-        "patch"
-      ],
+      "matchUpdateTypes": ["major", "minor", "patch"],
       "automerge": true,
-      "assignees": [
-        "jolars"
-      ],
+      "assignees": ["jolars"],
       "assignAutomerge": false
     },
     {
       "description": "Keep ndarray-npy compatible with the Rust 1.87 all-targets checks.",
-      "matchManagers": [
-        "cargo"
-      ],
-      "matchPackageNames": [
-        "ndarray-npy"
-      ],
+      "matchManagers": ["cargo"],
+      "matchPackageNames": ["ndarray-npy"],
       "allowedVersions": "<0.11.0"
     },
     {
       "description": "Keep the sprs_v0_11 backend on its supported release line.",
-      "matchManagers": [
-        "cargo"
-      ],
-      "matchPackageNames": [
-        "sprs"
-      ],
+      "matchManagers": ["cargo"],
+      "matchPackageNames": ["sprs"],
       "allowedVersions": "<0.12.0"
     },
     {
       "description": "Keep the zarrs_v0_22 backend on its Rust 1.87-compatible release line.",
-      "matchManagers": [
-        "cargo"
-      ],
-      "matchDepNames": [
-        "zarrs_0_22"
-      ],
+      "matchManagers": ["cargo"],
+      "matchDepNames": ["zarrs_0_22"],
       "allowedVersions": "<0.23.0"
     },
     {
       "description": "Keep the zarrs_v0_23 backend on its supported release line.",
-      "matchManagers": [
-        "cargo"
-      ],
-      "matchDepNames": [
-        "zarrs"
-      ],
+      "matchManagers": ["cargo"],
+      "matchDepNames": ["zarrs"],
       "allowedVersions": "<0.24.0"
     },
     {
       "description": "Backend release lines require explicit features and compatibility tests.",
-      "matchManagers": [
-        "cargo"
-      ],
+      "matchManagers": ["cargo"],
       "matchPackageNames": [
         "faer",
         "faer-traits",
