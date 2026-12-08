@@ -16,7 +16,7 @@
   ],
   "automergeType": "pr",
   "automergeStrategy": "squash",
-  "rebaseWhen": "automerging",
+  "rebaseWhen": "conflicted",
   "prConcurrentLimit": 3,
   "semanticCommits": "enabled",
   "semanticCommitType": "chore",
