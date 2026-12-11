@@ -14,6 +14,40 @@ let
   };
   rustDocumentationToolchain =
     (rustOverlay.lib.mkRustBin { } pkgs.buildPackages).nightly."2026-09-28".minimal;
+
+  websiteManifest = builtins.fromJSON (builtins.readFile ./docs/package.json);
+  pnpmVersion = lib.removePrefix "pnpm@" websiteManifest.packageManager;
+  pnpmTargets = {
+    x86_64-linux = "linux-x64";
+    aarch64-linux = "linux-arm64";
+  };
+  pnpmTarget = pnpmTargets.${pkgs.stdenv.hostPlatform.system} or null;
+  pnpmPackage = "@pnpm/exe.${pnpmTarget}";
+  pnpmLockfile = builtins.readFile ./docs/pnpm-lock.yaml;
+  pnpmLockEntry = lib.elemAt (lib.splitString "  '${pnpmPackage}@${pnpmVersion}':\n" pnpmLockfile) 1;
+  pnpmIntegrity = builtins.match "    resolution: [{]integrity: (sha512-[^}]+)[}]" (
+    lib.head (lib.splitString "\n" pnpmLockEntry)
+  );
+  # Patch the locked binary for NixOS before pnpm can download an unpatched copy.
+  websitePnpm =
+    if pnpmTarget == null then
+      pkgs.pnpm_12
+    else
+      pkgs.stdenvNoCC.mkDerivation {
+        pname = "pnpm";
+        version = pnpmVersion;
+        src = pkgs.fetchurl {
+          url = "https://registry.npmjs.org/${pnpmPackage}/-/exe.${pnpmTarget}-${pnpmVersion}.tgz";
+          hash = lib.head pnpmIntegrity;
+        };
+        nativeBuildInputs = [ pkgs.autoPatchelfHook ];
+        buildInputs = [ pkgs.stdenv.cc.cc.lib ];
+        installPhase = ''
+          runHook preInstall
+          install -Dm755 pnpm "$out/bin/pnpm"
+          runHook postInstall
+        '';
+      };
 in
 {
   env.OPENBLAS_LP64_LIB = "${pkgs.openblasCompat}/lib";
@@ -47,7 +81,7 @@ in
     quartoMinimal
     shfmt
     nodejs_24
-    pnpm_10
+    websitePnpm
     maturin
     ruff
     uv
