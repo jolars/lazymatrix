@@ -2,7 +2,7 @@
   "name": "lazymatrix-website",
   "private": true,
   "type": "module",
-  "packageManager": "pnpm@12.28.0",
+  "packageManager": "pnpm@12.29.0",
   "scripts": {
     "dev": "node scripts/prepare-reference.mjs && node scripts/prepare-benchmarks.mjs && vitepress dev . --host 127.0.0.1",
     "build": "node scripts/prepare-reference.mjs && node scripts/prepare-benchmarks.mjs && vitepress build . && node scripts/prepare-markdown.mjs && node scripts/check-site.mjs",
