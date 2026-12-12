@@ -13,6 +13,14 @@ methods](https://scikit-learn.org/stable/modules/preprocessing.html) as a
 coverage reference. Evaluate additions against the library's scope rather than
 assuming full API or numerical parity.
 
+- [ ] Preserve exact centers and zero standard deviations for finite constant
+  columns.
+  - Cover dense, CSC, CSR, indexed, and chunked inputs, including implicit zeros
+    and coalesced duplicates. Preserve undefined standard deviations when the
+    degrees of freedom exhaust the samples.
+  - Share constant detection with the fitting reductions so consumers can drop
+    separate minimum and range scans.
+
 - [x] Give the Rust column-normalization types explicit axis names.
   - Use `ColumnNormalization`, `ColumnNormalizationParams`, and
     `ColumnNormalizationStats` before introducing row normalization.
@@ -71,6 +79,12 @@ Make fitted parameters useful independently of a matrix, building on
 `LazyMatrix<M, P>` and the existing axis-specific parameter types. Add explicit
 fitting and borrowed application while retaining the current constructors. Start
 with single-axis fitting and reuse before introducing fitted pipelines.
+
+- [ ] Fit column normalization with partial parameter overrides.
+  - Accept supplied centers, scales, or both. Fitted L1, L2, and
+    maximum-absolute scales use any supplied centers.
+  - Provide fallible construction for structurally invalid explicit parameters.
+    Consumers can validate finite values and enforce positive scales.
 
 - [x] Add explicit `.fit(&data)` methods to column and row recipes.
   - Return `ColumnNormalizationParams<F>` or `RowNormalizationParams<F>` without
@@ -264,6 +278,11 @@ with single-axis fitting and reuse before introducing fitted pipelines.
 
 ## Operator algebra
 
+- [ ] Prototype row scaling over an already fitted sparse operator.
+  - Apply fixed row multipliers, including zeros, to centered CSC designs. Reuse
+    transpose scratch and preserve sparse storage. The solver supplies the row
+    multipliers and prepares the working response.
+
 - [x] Evaluate a borrowed transpose operator view with a concrete consumer.
   - `Transpose::new(&operator)` swaps dimensions and vector, reusable-output,
     fused, and batched products without copying or changing fitted
@@ -286,6 +305,13 @@ with single-axis fitting and reuse before introducing fitted pipelines.
     expression rather than altered normalization metadata.
 
 ## Column kernel performance
+
+- [ ] Compute weighted column sums and squared norms into reusable outputs.
+  - Share traversal and start with a CSC fast path for finite weights and zero
+    background. Use Shrinkage IRLS to evaluate the effect on complete fits.
+  - Benchmark stable sums over gaps between stored entries for centered columns.
+    Preserve small implicit-row contributions, signed weights, and nonfinite
+    arithmetic.
 
 - [x] Investigate the dense column-reduction gap measured in Shrinkage.
   - The [investigation](benches/column_reductions/README.md) reproduces the gap
@@ -509,6 +535,9 @@ with single-axis fitting and reuse before introducing fitted pipelines.
     workspace and the cost of repeated scans and chunk decoding.
 - [ ] Evaluate arbitrary index selections after defining ordering,
   duplicate-index, mapping, allocation, and complexity contracts.
+  - Start with a borrowed logical column selection for Shrinkage screening.
+    Preserve fitted parameters and use compact input and output coordinates.
+    Apply the common CSC centering offset once across selected columns.
 - [x] Add raw indexed-row selection for fitting normalization on a subset.
   - `IndexedRows::new(source, indices)` selects raw rows before fitting, without
     copying dense, CSC, or CSR designs. It supports every in-memory backend

@@ -18,17 +18,16 @@ reductions. The regression suite covers both `f32` and `f64`, short tails,
 large-offset centered norms, nonfinite values, and strided inputs.
 
 Centered dense column sums, dots, and updates subtract the center before
-accumulating. The current benchmark binaries compare these operations against
-an explicit centered reference. Their raw-product and affine controls retain
-the arithmetic used in the historical measurements below.
+accumulating. The current benchmark binaries compare these operations against an
+explicit centered reference. Their raw-product and affine controls retain the
+arithmetic used in the historical measurements below.
 
-In a single-core release probe on a Ryzen 9 7900 with Rust 1.98.1, a cached
-dot over 5,000 contiguous `f64` ndarray values with a nonzero center
-and nonunit scale rose from 507 to 544 ns per call, compared with release
-0.12.0. The weighted dot went from 761 to 778 ns, and the update stayed
-near 628 ns. Each median uses seven interleaved samples with prepared inputs
-and reused output storage. The probe checked each result against explicit
-normalization.
+In a single-core release probe on a Ryzen 9 7900 with Rust 1.98.1, a cached dot
+over 5,000 contiguous `f64` ndarray values with a nonzero center and nonunit
+scale rose from 507 to 544 ns per call, compared with release 0.12.0. The
+weighted dot went from 761 to 778 ns, and the update stayed near 628 ns. Each
+median uses seven interleaved samples with prepared inputs and reused output
+storage. The probe checked each result against explicit normalization.
 
 ## Cached column dot gap against native faer
 
