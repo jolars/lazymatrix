@@ -1,7 +1,8 @@
 use lazymatrix::{
-    ColumnNormalizationParams, Columns, FittedRowNormalization, LazyMatrix, MatrixErrorType,
-    MatrixShape, NormalizationChainParams, RawColumn, RawColumns, RowNormalization,
-    RowNormalizationParams, Scalar, SparseColumns, WeightedColumnWorkspace,
+    ColumnNormalizationParams, Columns, FittedRowNormalization, LazyMatrix,
+    MatTransposeVecScaledInto, MatVecScaledInto, MatrixErrorType, MatrixShape,
+    NormalizationChainParams, RawColumn, RawColumns, RowNormalization, RowNormalizationParams,
+    Scalar, SparseColumns, WeightedColumnWorkspace,
 };
 use std::cell::Cell;
 
@@ -460,6 +461,154 @@ fn weighted_column_summaries_validate_all_lengths_before_writing() {
         assert!(result.is_err());
         assert_eq!(sums, vec![2.; sum_len]);
         assert_eq!(squares, vec![3.; squares_len]);
+    }
+}
+
+#[test]
+fn selected_column_products_visit_only_requested_columns() {
+    let matrix = Csc {
+        nrows: 4,
+        offsets: &[0, 1, 2, 4],
+        rows: &[0, 1, 1, 3],
+        values: &[3., f64::NAN, 4., 8.],
+        scans: Cell::new(0),
+    };
+    let op = LazyMatrix::from_column_parts(
+        &matrix,
+        Some(vec![1., f64::NAN, 2.]),
+        Some(vec![1., 1., 2.]),
+    );
+    let selected = op.select_columns(&[2, 0, 2]);
+    assert_eq!(matrix.scans.get(), 0);
+    let mut out = [f64::NAN; 4];
+    selected
+        .matvec_into(&[1., 2., 3.][..], &mut out[..])
+        .unwrap();
+    assert_eq!(out, [0., 2., -6., 10.]);
+    assert_eq!(matrix.scans.get(), 3);
+
+    let mut transpose = [f64::NAN; 3];
+    selected
+        .mat_transpose_vec_into(&[1., 2., 3., 4.], &mut transpose)
+        .unwrap();
+    assert_eq!(transpose, [10., -7., 10.]);
+    assert_eq!(matrix.scans.get(), 6);
+
+    selected
+        .matvec_scaled_into(0., &[f64::NAN; 3], 0., &mut out)
+        .unwrap();
+    selected
+        .mat_transpose_vec_scaled_into(-0., &[f64::NAN; 4], -2., &mut transpose)
+        .unwrap();
+    assert_eq!(out, [0.; 4]);
+    assert_eq!(transpose, [-20., 14., -20.]);
+    assert_eq!(matrix.scans.get(), 6);
+
+    let mut wrong = [9.; 3];
+    let panics = |f: &mut dyn FnMut()| {
+        assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).is_err());
+    };
+    panics(&mut || {
+        op.select_columns(&[3]);
+    });
+    panics(&mut || {
+        selected.matvec_into(&[1.; 3], &mut wrong).unwrap();
+    });
+    panics(&mut || {
+        selected
+            .mat_transpose_vec_into(&[1.; 3], &mut wrong)
+            .unwrap();
+    });
+    assert_eq!(wrong, [9.; 3]);
+    assert_eq!(matrix.scans.get(), 6);
+}
+
+#[test]
+fn selected_column_products_coalesce_raw_duplicates_before_arithmetic() {
+    let op = LazyMatrix::from_column_parts(
+        Csc {
+            nrows: 4,
+            offsets: &[0, 5],
+            rows: &[2, 0, 2, 1, 2],
+            values: &[1e16, 5., -1e16, 0., 3.],
+            scans: Cell::new(0),
+        },
+        Some(vec![1.]),
+        Some(vec![2.]),
+    );
+    let selected = op.select_columns(&[0, 0]);
+    let mut forward = [0.; 4];
+    let mut transpose = [0.; 2];
+    selected.matvec_into(&[1., 2.], &mut forward).unwrap();
+    selected
+        .mat_transpose_vec_into(&[1., 2., 3., 4.], &mut transpose)
+        .unwrap();
+    assert_eq!(forward, [6., -1.5, 3., -1.5]);
+    assert_eq!(transpose, [2., 2.]);
+}
+
+#[test]
+fn selected_column_products_apply_implicit_zeros_in_exceptional_arithmetic() {
+    let check = |actual: f64, expected: f64| {
+        if expected.is_nan() {
+            assert!(actual.is_nan());
+        } else {
+            assert_eq!(actual, expected);
+        }
+    };
+    for (rows, raw, center, scale, coefficient, input) in [
+        (
+            &[0][..],
+            &[2.][..],
+            0.,
+            1.,
+            f64::INFINITY,
+            [f64::INFINITY, 1., 0., 1.],
+        ),
+        (&[0][..], &[f64::INFINITY][..], 0., 1., 0., [0., 1., 2., 3.]),
+        (&[][..], &[][..], -1e200, 1., 1., [1e200, -1e200, 1., 1.]),
+        (&[][..], &[][..], -0.25, 1., 1., [f64::from_bits(1); 4]),
+        (
+            &[0, 1, 2, 3][..],
+            &[1e308; 4][..],
+            1e308,
+            1e-300,
+            1.,
+            [1.; 4],
+        ),
+    ] {
+        let offsets = [0, rows.len()];
+        let op = LazyMatrix::from_column_parts(
+            Csc {
+                nrows: 4,
+                offsets: &offsets,
+                rows,
+                values: raw,
+                scans: Cell::new(0),
+            },
+            Some(vec![center]),
+            Some(vec![scale]),
+        );
+        let selected = op.select_columns(&[0]);
+        let mut forward = [f64::NAN; 4];
+        let mut transpose = [f64::NAN; 1];
+        let logical: Vec<_> = (0..4)
+            .map(|i| {
+                let raw = rows.iter().position(|&r| r == i).map_or(0., |j| raw[j]);
+                (raw - center) / scale
+            })
+            .collect();
+        selected.matvec_into(&[coefficient], &mut forward).unwrap();
+        selected
+            .mat_transpose_vec_into(&input, &mut transpose)
+            .unwrap();
+        for (&value, output) in logical.iter().zip(forward) {
+            check(output, coefficient * value);
+        }
+        check(
+            transpose[0],
+            logical.iter().zip(input).map(|(&x, y)| x * y).sum(),
+        );
     }
 }
 

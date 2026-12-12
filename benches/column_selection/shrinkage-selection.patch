@@ -1,0 +1,115 @@
+--- a/src/solver/proximal/design.rs
++++ b/src/solver/proximal/design.rs
+@@ -1,7 +1,8 @@
+ //! Coarse design operations for the shared proximal iteration.
+
+ use lazymatrix::{
+-    LazyColumn, LazyMatrix, MatTransposeVecInto, MatVecInto, MatrixShape, RawColumn, RawColumns,
++    LazyColumn, LazyMatrix, MatTransposeVecInto, MatVecInto, MatrixErrorType, MatrixShape,
++    RawColumn, RawColumns, VectorView, VectorViewMut,
+ };
+
+ use crate::error::{finite, invalid};
+@@ -93,7 +94,7 @@
+     }
+ }
+
+-impl<M: RawColumns<f64>, V: ProximalVector> NativeDesign<M, V> {
++impl<M: RawColumns<f64> + MatrixErrorType, V: ProximalVector> NativeDesign<M, V> {
+     pub(crate) fn new_screenable(prepared: Prepared<M>) -> Self {
+         let mut design = Self::new(prepared);
+         design.columns = Some(ColumnOperations {
+@@ -330,7 +331,27 @@
+     Ok(())
+ }
+
+-fn forward_active<M: RawColumns<f64>>(
++struct ActiveVector<'a, V> {
++    values: V,
++    active: &'a [usize],
++}
++
++impl<V: AsRef<[f64]>> VectorView<f64> for ActiveVector<'_, V> {
++    fn len(&self) -> usize {
++        self.active.len()
++    }
++    fn get(&self, j: usize) -> f64 {
++        self.values.as_ref()[self.active[j]]
++    }
++}
++
++impl<V: AsRef<[f64]> + AsMut<[f64]>> VectorViewMut<f64> for ActiveVector<'_, V> {
++    fn set(&mut self, j: usize, value: f64) {
++        self.values.as_mut()[self.active[j]] = value;
++    }
++}
++
++fn forward_active<M: RawColumns<f64> + MatrixErrorType>(
+     matrix: &LazyMatrix<M>,
+     input: &[f64],
+     active: &[usize],
+@@ -342,19 +363,23 @@
+         ));
+     }
+     validate_active(active, matrix.ncols())?;
+-    output.fill(0.0);
+-    for &j in active {
+-        if input[j] != 0.0 {
+-            matrix.column(j).scaled_add_to(input[j], output);
+-        }
+-    }
++    matrix
++        .select_columns(active)
++        .matvec_into(
++            &ActiveVector {
++                values: input,
++                active,
++            },
++            output,
++        )
++        .map_err(|error| invalid(error.to_string()))?;
+     for &value in output.iter() {
+         finite(value, "computing a selected forward design product", 0)?;
+     }
+     Ok(())
+ }
+
+-fn transpose_active<M: RawColumns<f64>>(
++fn transpose_active<M: RawColumns<f64> + MatrixErrorType>(
+     matrix: &LazyMatrix<M>,
+     input: &[f64],
+     active: &[usize],
+@@ -366,11 +391,20 @@
+         ));
+     }
+     validate_active(active, matrix.ncols())?;
+-    let sum = input.iter().sum();
+     output.fill(0.0);
++    matrix
++        .select_columns(active)
++        .mat_transpose_vec_into(
++            input,
++            &mut ActiveVector {
++                values: &mut *output,
++                active,
++            },
++        )
++        .map_err(|error| invalid(error.to_string()))?;
+     for &j in active {
+-        output[j] = finite(
+-            matrix.column(j).dot_with_sum(input, sum),
++        finite(
++            output[j],
+             "computing a selected transposed design product",
+             0,
+         )?;
+@@ -559,6 +593,9 @@
+     #[test]
+     fn noncanonical_columns_receive_conservative_norm_bounds() {
+         struct Matrix(Vec<(usize, f64)>);
++        impl MatrixErrorType for Matrix {
++            type Error = std::convert::Infallible;
++        }
+         impl MatrixShape for Matrix {
+             fn nrows(&self) -> usize {
+                 4

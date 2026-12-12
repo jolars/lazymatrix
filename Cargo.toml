@@ -221,6 +221,11 @@ harness = false
 required-features = ["ndarray_all", "sprs_all"]
 
 [[bench]]
+name = "column_selection"
+harness = false
+required-features = ["sprs_all"]
+
+[[bench]]
 name = "normalization_pipeline"
 harness = false
 required-features = ["ndarray_all", "sprs_all"]

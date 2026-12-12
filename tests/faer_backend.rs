@@ -783,6 +783,8 @@ macro_rules! backend_suite {
             fn faer_backend_suite() {
                 common::run_submatrix_suite(build, to_col);
                 common::run_submatrix_suite(build_dense, to_col);
+                common::run_column_selection_suite(build, to_col);
+                common::run_column_selection_suite(build_dense, to_col);
                 common::run_materialization_suite(build);
                 common::run_materialization_suite(build_dense);
                 common::run_eager_product_suite::<_, Mat<f64>, _>(build, to_col, from_col);

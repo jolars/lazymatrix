@@ -179,6 +179,7 @@ fn sprs_backend_suite() {
     common::run_submatrix_suite(build, |v| v.to_vec());
     common::run_submatrix_suite(|tm| build(tm).to_csr(), |v| v.to_vec());
     common::run_submatrix_suite(|tm| SprsCsc::try_new(build(tm)).unwrap(), |v| v.to_vec());
+    common::run_column_selection_suite(|tm| SprsCsc::try_new(build(tm)).unwrap(), |v| v.to_vec());
     common::run_submatrix_suite(
         |tm| SprsCsr::try_new(build(tm).to_csr()).unwrap(),
         |v| v.to_vec(),

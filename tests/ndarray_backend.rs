@@ -187,6 +187,27 @@ macro_rules! backend_suite {
             }
 
             #[test]
+            fn indexed_column_selection_products() {
+                common::run_column_selection_suite(build, |v| Array1::from_vec(v.to_vec()));
+                common::run_column_selection_suite(build_fortran, |v| Array1::from_vec(v.to_vec()));
+
+                let values = array![[1_f32, 99., 2.], [3., 99., 0.], [2., 99., 1.]];
+                let op = LazyMatrix::from_column_parts(
+                    values.slice(s![..;-1, ..]),
+                    Some(vec![1., 0., 2.]),
+                    Some(vec![2., 1., -1.]),
+                );
+                let view = op.select_columns(&[2, 0]);
+                let input = array![1., f32::NAN, 4.];
+                let mut output = Array1::from_elem(6, 99.);
+                view.matvec_into(&input.slice(s![..;-2]), &mut output.slice_mut(s![..;2])).unwrap();
+                assert_eq!(output, array![4.5, 99., 9., 99., 0., 99.]);
+                let mut transposed = Array1::from_elem(3, 99.);
+                view.mat_transpose_vec_into(&output.slice(s![..;2]), &mut transposed.slice_mut(s![..;-2])).unwrap();
+                assert_eq!(transposed, array![11.25, 99., 22.5]);
+            }
+
+            #[test]
             fn eager_conversion_supports_strided_outputs_and_fortran_allocation_reuse() {
                 use lazymatrix::{WeightedGramInto, WeightedColumnSumsInto, WithIntercept};
                 let dense = array![[1.0, 2.0], [3.0, 4.0]];

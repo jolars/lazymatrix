@@ -5796,6 +5796,86 @@ impl lazymatrix::MatrixWrite<f64> for RectangleOutput {
     }
 }
 
+/// Compare indexed column products with a dense restriction of the fitted parent.
+pub fn run_column_selection_suite<M, V>(
+    build: impl Fn(&TestMatrix) -> M,
+    to_v: impl Fn(&[f64]) -> V,
+) where
+    M: RawColumns<f64> + lazymatrix::MatrixErrorType,
+    V: lazymatrix::VectorOwned<f64, Owned = V> + lazymatrix::VectorViewMut<f64>,
+{
+    use lazymatrix::{ColumnNormalizationParams, MatTransposeVecScaledInto, MatVecScaledInto};
+
+    for (nrows, ncols) in [(7, 5), (0, 5), (7, 0), (0, 0)] {
+        let tm = random_matrix(421, nrows, ncols, 0.4);
+        let matrix = build(&tm);
+        for centered in [false, true] {
+            let centers = centered.then(|| (0..ncols).map(|j| (j + 1) as f64).collect());
+            let scales = centered.then(|| (0..ncols).map(|j| -(j as f64 + 0.5)).collect());
+            let params = ColumnNormalizationParams::from_parts(ncols, centers, scales);
+            let parent = params.view().apply(&matrix);
+            let dense = materialize(&tm.dense, params.centers(), params.scales());
+            let indices = if ncols > 0 { &[4, 0, 4, 2][..] } else { &[] };
+            for selection in [indices, &[]] {
+                let view = parent.select_columns(selection);
+                assert!(std::ptr::eq(view.as_inner(), &parent));
+                assert_eq!(view.column_indices().as_ptr(), selection.as_ptr());
+                assert_eq!((view.nrows(), view.ncols()), (nrows, selection.len()));
+                let expected: Vec<Vec<f64>> = dense
+                    .iter()
+                    .map(|row| selection.iter().map(|&j| row[j]).collect())
+                    .collect();
+                for j in 0..selection.len() {
+                    let column = view.column(j);
+                    for (i, row) in expected.iter().enumerate() {
+                        assert_eq!(column.get(i), row[j]);
+                    }
+                }
+
+                let x: Vec<_> = (0..selection.len()).map(|j| j as f64 - 1.5).collect();
+                let y: Vec<_> = (0..nrows).map(|i| (i as f64 - 2.) / 3.).collect();
+                let forward = dense_matvec(&expected, &x);
+                let transpose: Vec<_> = (0..selection.len())
+                    .map(|j| expected.iter().zip(&y).map(|(row, &v)| row[j] * v).sum())
+                    .collect();
+                let read = |v: V| (0..v.len()).map(|i| v.get(i)).collect::<Vec<_>>();
+                assert_close(&read(view.matvec(&to_v(&x)).unwrap()), &forward, EPS);
+                assert_close(
+                    &read(view.mat_transpose_vec(&to_v(&y)).unwrap()),
+                    &transpose,
+                    EPS,
+                );
+                approx::assert_abs_diff_eq!(
+                    forward.iter().zip(&y).map(|(a, b)| a * b).sum::<f64>(),
+                    transpose.iter().zip(&x).map(|(a, b)| a * b).sum::<f64>(),
+                    epsilon = 1e-10
+                );
+
+                let mut out = vec![f64::NAN; nrows];
+                let mut transposed = vec![f64::NAN; selection.len()];
+                view.matvec_into(&to_v(&x), &mut out).unwrap();
+                view.mat_transpose_vec_into(&to_v(&y), &mut transposed)
+                    .unwrap();
+                assert_close(&out, &forward, EPS);
+                assert_close(&transposed, &transpose, EPS);
+                view.matvec_scaled_into(2., &x, -0.5, &mut out).unwrap();
+                view.mat_transpose_vec_scaled_into(-1., &y, 3., &mut transposed)
+                    .unwrap();
+                assert_close(
+                    &out,
+                    &forward.iter().map(|v| 1.5 * v).collect::<Vec<_>>(),
+                    EPS,
+                );
+                assert_close(
+                    &transposed,
+                    &transpose.iter().map(|v| 2. * v).collect::<Vec<_>>(),
+                    EPS,
+                );
+            }
+        }
+    }
+}
+
 /// Check selection algebra independently of the backend's native vector type.
 pub fn run_submatrix_suite<M, V>(build: impl Fn(&TestMatrix) -> M, to_v: impl Fn(&[f64]) -> V)
 where

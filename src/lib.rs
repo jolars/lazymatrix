@@ -188,6 +188,10 @@
 //! Construction allocates nothing; sparse products use working vectors and
 //! never materialize the selected design matrix.
 //!
+//! [`LazyMatrix::select_columns`] borrows an index slice for a fitted
+//! column-normalized design. [`ColumnSelection`] preserves the supplied order
+//! and repetitions, with compact forward inputs and transpose outputs.
+//!
 //! # Fit normalization on selected raw rows
 //!
 //! [`IndexedRows::new`] selects strictly increasing, unique raw row indices.
@@ -671,6 +675,7 @@ compile_error!("`zarrs_all` is internal; enable `zarrs` or a `zarrs_v*` feature"
 
 mod backends;
 mod column;
+mod column_selection;
 mod column_stats;
 #[cfg(any(feature = "faer_all", feature = "nalgebra_all"))]
 mod csc_stats;
@@ -725,6 +730,7 @@ pub use backends::sprs::{SprsCsc, SprsCsr};
 #[cfg(feature = "zarrs_all")]
 pub use backends::zarrs::{ZarrArray, ZarrMatrix, ZarrMatrixError};
 pub use column::{LazyColumn, LazySparseColumn, NormalizedColumn, SparseColumnRef};
+pub use column_selection::ColumnSelection;
 pub use eager::EagerMatrix;
 pub use indexed_rows::{IndexedRawColumn, IndexedRows};
 pub use intercept::WithIntercept;

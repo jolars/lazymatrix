@@ -540,11 +540,13 @@ with single-axis fitting and reuse before introducing fitted pipelines.
   - Shared oracle tests and injected storage failures cover selection semantics
     and errors. [Measurements](benches/submatrix/README.md) document bounded
     workspace and the cost of repeated scans and chunk decoding.
-- [ ] Evaluate arbitrary index selections after defining ordering,
-  duplicate-index, mapping, allocation, and complexity contracts.
-  - Start with a borrowed logical column selection for Shrinkage screening.
-    Preserve fitted parameters and use compact input and output coordinates.
-    Apply the common CSC centering offset once across selected columns.
+- [x] Add borrowed indexed logical columns for Shrinkage screening.
+  - `LazyMatrix::select_columns` borrows indices in caller order, including
+    repetitions. It maps compact product coordinates to the fitted parent.
+  - Centered CSC forward products apply one shared offset across the
+    selection. [Measurements](benches/column_selection/README.md) cover
+    kernel costs, workspace, and complete Shrinkage screening fits.
+- [ ] Evaluate indexed logical row selections.
 - [x] Add raw indexed-row selection for fitting normalization on a subset.
   - `IndexedRows::new(source, indices)` selects raw rows before fitting, without
     copying dense, CSC, or CSR designs. It supports every in-memory backend

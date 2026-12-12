@@ -1,0 +1,37 @@
+--- a/benches/screening.rs
++++ b/benches/screening.rs
+@@ -147,9 +147,10 @@
+         .iter()
+         .enumerate()
+         .map(|(j, &b)| {
++            let center = (0..x.nrows()).map(|i| x[(i, j)]).sum::<f64>() / x.nrows() as f64;
+             b - fit.step_size()
+                 * (0..x.nrows())
+-                    .map(|i| x[(i, j)] * derivative[i])
++                    .map(|i| (x[(i, j)] - center) * derivative[i])
+                     .sum::<f64>()
+         })
+         .collect();
+@@ -226,11 +227,11 @@
+     } else {
+         5
+     };
+-    let (n, p) = (160, 48);
++    let (n, p) = (1024, 128);
+     println!(
+         "loss,regime,penalty,solver,n,p,screening,median_seconds,iterations,original_mapping,objective,certificate_passes,zero_tests,screened_features,active_dimension,rebuilds,allocations,allocated_bytes,peak_live_bytes"
+     );
+-    for sparse_solution in [true, false] {
++    for sparse_solution in [true] {
+         let regime = if sparse_solution { "sparse" } else { "weak" };
+         let (dense, csc, gaussian, binomial) = dataset(n, p, sparse_solution);
+         macro_rules! run {
+@@ -239,7 +240,7 @@
+                 let strength: f64 = $strength;
+                 let penalty = ($penalty)(strength);
+                 let problem =
+-                    Problem::new(&csc, datafit, penalty.clone()).normalize(Normalization::None);
++                    Problem::new(&csc, datafit, penalty.clone()).normalize(Normalization::Center);
+                 let pg = ProximalGradient::<Col<f64>>::new()
+                     .tolerance(TOLERANCE)
+                     .max_iterations(100_000);
