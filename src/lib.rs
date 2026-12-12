@@ -161,6 +161,14 @@
 //! `ridge_primal_dual` example uses one normal-equation solver for both
 //! `Aᵀ A + lambda I` and `A Aᵀ + lambda I`, choosing the smaller system.
 //!
+//! # Row-scaled operators
+//!
+//! [`RowScaled::new`] applies fixed row multipliers to an operator, including
+//! a fitted [`LazyMatrix`] over sparse storage. For weighted least squares,
+//! supply square roots of the weights and multiply the working response by
+//! the same factors. Transpose and fused vector products can reuse an
+//! `nrows` workspace through the methods on [`RowScaled`].
+//!
 //! # Submatrices
 //!
 //! [`LazyMatrix::submatrix`] borrows contiguous row and column ranges of the
@@ -690,6 +698,7 @@ mod rectangular;
 mod reductions;
 mod row;
 mod row_normalization;
+mod row_scaled;
 mod submatrix;
 #[cfg(any(
     feature = "faer_all",
@@ -722,6 +731,7 @@ pub use normalization::{
     RowNormalizationParams, RowNormalizationParamsView, RowNormalizationStats, Scaling,
 };
 pub use row::LazyRow;
+pub use row_scaled::RowScaled;
 pub use submatrix::{FilteredRawColumn, Submatrix, SubmatrixRow, SubmatrixSparseColumn};
 #[cfg(feature = "parallel")]
 pub use traits::ParallelColumnStats;

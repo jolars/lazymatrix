@@ -23,6 +23,11 @@ fn build(tm: &TestMatrix) -> CsMat<f64> {
     triplets.to_csc()
 }
 
+#[test]
+fn row_scaled_csc_products() {
+    common::run_row_scaled_suite::<_, f64, Vec<f64>>(build, 1e-10);
+}
+
 #[cfg(feature = "parallel")]
 #[test]
 fn parallel_column_fit() {

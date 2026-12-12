@@ -3,8 +3,8 @@ use std::fmt;
 
 use lazymatrix::{
     Centering, ColumnNormalization, ColumnStats, DotSlice, ElemDivAssign, LazyMatrix,
-    MatTransposeVec, MatTransposeVecInto, MatVec, MatVecInto, MatrixErrorType, MatrixShape,
-    Scaling, SubScalarAssign, Transpose,
+    MatTransposeVec, MatTransposeVecInto, MatTransposeVecScaledInto, MatVec, MatVecInto,
+    MatVecScaledInto, MatrixErrorType, MatrixShape, RowScaled, Scaling, SubScalarAssign, Transpose,
 };
 
 #[derive(Debug, PartialEq, Eq)]
@@ -58,6 +58,148 @@ impl MatTransposeVecInto<Vec<f64>> for Source {
         out[1] = 2.0 * x[0] + 4.0 * x[1];
         Ok(())
     }
+}
+
+impl MatTransposeVecScaledInto<Vec<f64>, Vec<f64>, f64> for Source {
+    fn mat_transpose_vec_scaled_into(
+        &self,
+        alpha: f64,
+        x: &Vec<f64>,
+        beta: f64,
+        out: &mut Vec<f64>,
+    ) -> Result<(), ReadError> {
+        self.fused_calls.set(self.fused_calls.get() + 1);
+        if alpha == 0.0 {
+            for value in out {
+                *value = if beta == 0.0 { 0.0 } else { beta * *value };
+            }
+            return Ok(());
+        }
+        let product = self.mat_transpose_vec(x)?;
+        for (value, product) in out.iter_mut().zip(product) {
+            *value = alpha * product + if beta == 0.0 { 0.0 } else { beta * *value };
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn row_scaling_only_scales_successful_forward_products() {
+    let source = Source {
+        fail: Cell::new(true),
+        fused_calls: Cell::new(0),
+    };
+    let op = RowScaled::new(&source, &[0.0, -2.0]);
+    let x = vec![1.0, 2.0];
+    let mut out = vec![99.0; 2];
+    assert_eq!(op.matvec_into(&x, &mut out), Err(ReadError));
+    assert_eq!(out, [17.0, 99.0]);
+
+    let mut scratch = vec![99.0; 2];
+    out.fill(99.0);
+    assert_eq!(
+        op.matvec_scaled_into(2.0, &x, 3.0, &mut out),
+        Err(ReadError)
+    );
+    assert_eq!(
+        op.matvec_scaled_with_workspace(2.0, &x, 3.0, &mut out, &mut scratch),
+        Err(ReadError)
+    );
+    assert_eq!(out, [99.0; 2]);
+    assert_eq!(scratch, [17.0, 99.0]);
+
+    assert_eq!(op.mat_transpose_vec_into(&x, &mut out), Err(ReadError));
+    assert_eq!(
+        op.mat_transpose_vec_with_workspace(&x, &mut out, &mut scratch),
+        Err(ReadError)
+    );
+    assert_eq!(scratch, [0.0, -4.0]);
+    assert_eq!(
+        op.mat_transpose_vec_scaled_into(2.0, &x, 3.0, &mut out),
+        Err(ReadError)
+    );
+    assert_eq!(
+        op.mat_transpose_vec_scaled_with_workspace(2.0, &x, 3.0, &mut out, &mut scratch),
+        Err(ReadError)
+    );
+    assert_eq!(source.fused_calls.get(), 2);
+
+    let x = vec![f64::NAN; 2];
+    scratch.fill(19.0);
+    out.fill(f64::NAN);
+    op.matvec_scaled_into(0.0, &x, 0.0, &mut out).unwrap();
+    assert_eq!(out, [0.0; 2]);
+    out.fill(3.0);
+    op.matvec_scaled_with_workspace(-0.0, &x, -2.0, &mut out, &mut scratch)
+        .unwrap();
+    assert_eq!(out, [-6.0; 2]);
+    op.mat_transpose_vec_scaled_into(-0.0, &x, -2.0, &mut out)
+        .unwrap();
+    assert_eq!(out, [12.0; 2]);
+    out.fill(f64::NAN);
+    op.mat_transpose_vec_scaled_with_workspace(0.0, &x, -0.0, &mut out, &mut scratch)
+        .unwrap();
+    assert_eq!(out, [0.0; 2]);
+    assert_eq!(scratch, [19.0; 2]);
+    assert_eq!(source.fused_calls.get(), 2);
+}
+
+#[test]
+fn row_scaling_checks_lengths_before_writing() {
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    let source = Source {
+        fail: Cell::new(false),
+        fused_calls: Cell::new(0),
+    };
+    assert!(catch_unwind(AssertUnwindSafe(|| RowScaled::new(&source, &[1.0]))).is_err());
+    let op = RowScaled::new(&source, &[0.0, -2.0]);
+    let input = vec![1.0, 2.0];
+    let mut out = vec![99.0; 2];
+    let mut scratch = vec![19.0; 2];
+    let mut short = vec![19.0];
+    assert!(
+        catch_unwind(AssertUnwindSafe(|| {
+            op.mat_transpose_vec_with_workspace(input.as_slice(), &mut short, &mut out)
+                .unwrap();
+        }))
+        .is_err()
+    );
+    assert!(
+        catch_unwind(AssertUnwindSafe(|| {
+            op.matvec_scaled_with_workspace(0.0, &input, 0.0, &mut out, &mut short)
+                .unwrap();
+        }))
+        .is_err()
+    );
+    assert!(
+        catch_unwind(AssertUnwindSafe(|| {
+            op.mat_transpose_vec_scaled_with_workspace(
+                0.0,
+                &input[..1],
+                0.0,
+                &mut out,
+                &mut scratch,
+            )
+            .unwrap();
+        }))
+        .is_err()
+    );
+    assert_eq!(out, [99.0; 2]);
+    assert_eq!(scratch, [19.0; 2]);
+    assert_eq!(short, [19.0]);
+}
+
+#[test]
+fn zero_row_multipliers_preserve_ieee_products() {
+    let source = Source {
+        fail: Cell::new(false),
+        fused_calls: Cell::new(0),
+    };
+    let op = RowScaled::new(&source, &[-0.0, 1.0]);
+    let x = vec![f64::INFINITY, 1.0];
+    assert!(op.matvec(&x).unwrap()[0].is_nan());
+    assert!(op.mat_transpose_vec(&x).unwrap().iter().all(|v| v.is_nan()));
 }
 
 impl MatVec<Vec<f64>> for Source {

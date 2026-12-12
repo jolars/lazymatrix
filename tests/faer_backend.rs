@@ -34,6 +34,22 @@ macro_rules! backend_suite {
                 Col::from_fn(v.len(), |i| v[i])
             }
 
+            #[test]
+            fn row_scaled_csc_products() {
+                common::run_row_scaled_suite::<_, f64, Col<f64>>(build, 1e-10);
+                common::run_row_scaled_suite::<_, f32, Col<f32>>(
+                    |tm| {
+                        let triplets: Vec<_> = tm
+                            .triplets
+                            .iter()
+                            .map(|&(i, j, value)| Triplet::new(i, j, value as f32))
+                            .collect();
+                        SparseColMat::try_new_from_triplets(tm.nrows, tm.ncols, &triplets).unwrap()
+                    },
+                    1e-5,
+                );
+            }
+
             fn check_csc_view<M>(matrix: &M, dense: &[Vec<f64>])
             where
                 M: lazymatrix::ColumnStats<f64>

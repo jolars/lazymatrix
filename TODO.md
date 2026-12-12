@@ -279,10 +279,13 @@ with single-axis fitting and reuse before introducing fitted pipelines.
 
 ## Operator algebra
 
-- [ ] Prototype row scaling over an already fitted sparse operator.
-  - Apply fixed row multipliers, including zeros, to centered CSC designs. Reuse
-    transpose scratch and preserve sparse storage. The solver supplies the row
-    multipliers and prepares the working response.
+- [x] Prototype row scaling over an already fitted sparse operator.
+  - `RowScaled::new(&fitted, &multipliers)` applies fixed row multipliers,
+    including zeros, while preserving sparse storage. Transpose and fused vector
+    products support caller-owned workspace. The solver supplies the multipliers
+    and prepares the working response.
+  - Compare workspace and manual scaling paths in the [CSC
+    benchmark](benches/row_scaled/README.md).
 
 - [x] Evaluate a borrowed transpose operator view with a concrete consumer.
   - `Transpose::new(&operator)` swaps dimensions and vector, reusable-output,

@@ -1486,6 +1486,128 @@ pub fn check_dense_centered_products<M, V, F>(
 }
 
 /// Exercise fused products independently of each backend's storage representation.
+pub fn run_row_scaled_suite<M, F, V>(build: impl Fn(&TestMatrix) -> M, epsilon: f64)
+where
+    F: lazymatrix::Scalar,
+    M: MatVecInto<V> + MatTransposeVecInto<V> + lazymatrix::MatTransposeVecScaledInto<V, V, F>,
+    V: lazymatrix::VectorOwned<F, Owned = V>
+        + lazymatrix::VectorViewMut<F>
+        + Clone
+        + ElemDivAssign<F>
+        + DotSlice<F>
+        + ScaledSubSlice<F>
+        + SubScalarAssign<F>
+        + SumEntries<F>,
+{
+    use lazymatrix::{MatTransposeVecScaledInto, MatVecScaledInto, RowScaled};
+
+    let cast = |value| F::from_f64(value).unwrap();
+    let vector = |values: &[f64]| V::owned_from_fn(values.len(), |i| cast(values[i]));
+    let values = |v: &V| {
+        (0..v.len())
+            .map(|i| v.get(i).to_f64().unwrap())
+            .collect::<Vec<_>>()
+    };
+    let check = |v: &V, expected: &[f64]| assert_close(&values(v), expected, epsilon);
+
+    for (rows, cols, density) in [(4, 3, 0.4), (0, 3, 0.0), (4, 0, 0.0), (0, 0, 0.0)] {
+        let tm = random_matrix(395, rows, cols, density);
+        let raw = build(&tm);
+        let centers = &[0.5, -1.0, 2.0][..cols];
+        let scales = &[2.0, -4.0, 0.5][..cols];
+        let multipliers = &[0.0, -2.0, 1.5, 0.25][..rows];
+        let fitted = LazyMatrix::from_column_parts(
+            &raw,
+            Some(centers.iter().copied().map(cast).collect()),
+            Some(scales.iter().copied().map(cast).collect()),
+        );
+        let d: Vec<_> = multipliers.iter().copied().map(cast).collect();
+        let op = RowScaled::new(&fitted, &d);
+        assert_eq!((op.nrows(), op.ncols()), (rows, cols));
+
+        let mut dense = materialize(&tm.dense, Some(centers), Some(scales));
+        for (row, multiplier) in dense.iter_mut().zip(multipliers) {
+            for value in row {
+                *value *= multiplier;
+            }
+        }
+        let dense_transposed = dense_transpose(&dense, cols);
+        let coefficients = &[1.0, -2.0, 0.5][..cols];
+        let input = &[2.0, 3.0, -1.0, 4.0][..rows];
+        let x = vector(coefficients);
+        let u = vector(input);
+        let expected_forward = dense_matvec(&dense, coefficients);
+        let expected_transpose = dense_matvec(&dense_transposed, input);
+        let mut forward = op.matvec(&x).unwrap();
+        let mut transpose = op.mat_transpose_vec(&u).unwrap();
+        check(&forward, &expected_forward);
+        check(&transpose, &expected_transpose);
+        approx::assert_abs_diff_eq!(
+            dot(&values(&forward), input),
+            dot(coefficients, &values(&transpose)),
+            epsilon = epsilon
+        );
+
+        let mut scratch = V::owned_from_fn(rows, |_| F::nan());
+        for (alpha, beta, initial) in [(1.5, -0.5, 3.0), (-2.0, -0.0, f64::NAN)] {
+            let combine = |product: &[f64]| {
+                product
+                    .iter()
+                    .map(|value| alpha * value + if beta == 0.0 { 0.0 } else { beta * initial })
+                    .collect::<Vec<_>>()
+            };
+            let expected_forward = combine(&expected_forward);
+            let expected_transpose = combine(&expected_transpose);
+            let mut forward = V::owned_from_fn(rows, |_| cast(initial));
+            let mut transpose = V::owned_from_fn(cols, |_| cast(initial));
+            op.matvec_scaled_into(cast(alpha), &x, cast(beta), &mut forward)
+                .unwrap();
+            op.mat_transpose_vec_scaled_into(cast(alpha), &u, cast(beta), &mut transpose)
+                .unwrap();
+            check(&forward, &expected_forward);
+            check(&transpose, &expected_transpose);
+
+            for i in 0..rows {
+                forward.set(i, cast(initial));
+            }
+            for j in 0..cols {
+                transpose.set(j, cast(initial));
+            }
+            op.matvec_scaled_with_workspace(
+                cast(alpha),
+                &x,
+                cast(beta),
+                &mut forward,
+                &mut scratch,
+            )
+            .unwrap();
+            op.mat_transpose_vec_scaled_with_workspace(
+                cast(alpha),
+                &u,
+                cast(beta),
+                &mut transpose,
+                &mut scratch,
+            )
+            .unwrap();
+            check(&forward, &expected_forward);
+            check(&transpose, &expected_transpose);
+        }
+
+        // Gradient of one half the squared residual norm for the weighted design.
+        let response = &[1.0, -0.25, 2.0, -1.0][..rows];
+        op.matvec_into(&x, &mut forward).unwrap();
+        let mut residual = expected_forward;
+        for (i, value) in residual.iter_mut().enumerate() {
+            let weighted_response = multipliers[i] * response[i];
+            forward.set(i, forward.get(i) - cast(weighted_response));
+            *value -= weighted_response;
+        }
+        op.mat_transpose_vec_with_workspace(&forward, &mut transpose, &mut scratch)
+            .unwrap();
+        check(&transpose, &dense_matvec(&dense_transposed, &residual));
+    }
+}
+
 pub fn run_fused_suite<M, V>(build: impl Fn(&TestMatrix) -> M, to_v: impl Fn(&[f64]) -> V)
 where
     M: lazymatrix::MatVecScaledInto<V, V, f64> + lazymatrix::MatTransposeVecScaledInto<V, V, f64>,
