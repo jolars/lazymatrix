@@ -824,6 +824,9 @@ macro_rules! backend_suite {
                         1
                     }
                 }
+                impl<F> lazymatrix::MatrixErrorType for Reversed<F> {
+                    type Error = std::convert::Infallible;
+                }
                 impl<F: lazymatrix::Scalar> lazymatrix::RawColumns<F> for Reversed<F> {
                     type Column<'a>
                         = faer::ColRef<'a, F>

@@ -1,0 +1,87 @@
+--- a/src/solver/irls.rs
++++ b/src/solver/irls.rs
+@@ -4,7 +4,9 @@
+ use super::working_set::{WorkingSetPolicy, Workspace as WorkingSet};
+ use super::{ObservedSolver, SolverObserver, StepKind};
+
+-use lazymatrix::{ColumnStats, LazyMatrix, MatrixErrorType, RawColumn, RawColumns};
++use lazymatrix::{
++    ColumnStats, LazyMatrix, MatrixErrorType, RawColumn, RawColumns, WeightedColumnWorkspace,
++};
+
+ use crate::error::{finite, invalid, unsupported};
+ use crate::{
+@@ -23,9 +25,8 @@
+ /// restricted checks between complete KKT checks. No safe screening or dual
+ /// certificate is provided.
+ ///
+-/// Solver workspace is `O(nobs + nfeatures)`. Weighted column norms use
+-/// LazyMatrix's `O(nobs + nnz)` operation once per column per outer iteration.
+-/// Noncanonical sparse columns can require temporary `O(nobs)` scratch there.
++/// Solver workspace is `O(nobs + nfeatures)`. Each outer iteration computes
++/// weighted column sums and squared norms together using reusable scratch.
+ ///
+ /// ```
+ /// # #[cfg(feature = "faer_v0_24")] {
+@@ -255,6 +256,7 @@
+     trial_eta: Vec<f64>,
+     curvatures: Vec<f64>,
+     weighted_sums: Vec<f64>,
++    column_workspace: WeightedColumnWorkspace<f64>,
+     working: WorkingSet,
+     pub(crate) path: bool,
+     residual: WeightedResidual,
+@@ -275,6 +277,7 @@
+             trial_eta: vec![0.0; n],
+             curvatures: vec![0.0; p],
+             weighted_sums: vec![0.0; p],
++            column_workspace: WeightedColumnWorkspace::new(),
+             working: WorkingSet::new(p),
+             path: false,
+             residual: WeightedResidual {
+@@ -361,7 +364,7 @@
+         observer: &mut O,
+     ) -> Result<(f64, usize), FitError<E>>
+     where
+-        M: RawColumns<f64>,
++        M: RawColumns<f64> + MatrixErrorType<Error = E>,
+         D: QuadraticModelDatafit,
+         P: CoordinatePenalty,
+         O: SolverObserver + ?Sized,
+@@ -380,21 +383,23 @@
+             *weight = weight.max(floor);
+         }
+         let weight_sum = finite(self.weights.iter().sum(), "summing IRLS weights", iteration)?;
+-        for j in 0..self.coefficients.len() {
+-            let column = matrix.column(j);
+-            self.curvatures[j] = finite(
+-                column.weighted_norm_squared(&self.weights),
+-                "computing weighted column curvature",
+-                iteration,
+-            )?;
+-            if self.curvatures[j] < 0.0 {
++        matrix
++            .weighted_column_sums_and_squared_norms_with_workspace(
++                &self.weights,
++                &mut self.weighted_sums,
++                &mut self.curvatures,
++                &mut self.column_workspace,
++            )
++            .map_err(|source| FitError::Backend {
++                operation: "computing weighted column summaries",
++                source,
++            })?;
++        for (&curvature, &sum) in self.curvatures.iter().zip(&self.weighted_sums) {
++            finite(curvature, "computing weighted column curvature", iteration)?;
++            if curvature < 0.0 {
+                 return Err(invalid("weighted column curvature must be nonnegative"));
+             }
+-            self.weighted_sums[j] = finite(
+-                column.dot_with_sum(&self.weights, weight_sum),
+-                "computing weighted column sums",
+-                iteration,
+-            )?;
++            finite(sum, "computing weighted column sums", iteration)?;
+         }
+         self.inner.copy_from_slice(&self.coefficients);
+         let mut intercept = self.intercept;

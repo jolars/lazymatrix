@@ -310,12 +310,15 @@ with single-axis fitting and reuse before introducing fitted pipelines.
 
 ## Column kernel performance
 
-- [ ] Compute weighted column sums and squared norms into reusable outputs.
-  - Share traversal and start with a CSC fast path for finite weights and zero
-    background. Use Shrinkage IRLS to evaluate the effect on complete fits.
-  - Benchmark stable sums over gaps between stored entries for centered columns.
-    Preserve small implicit-row contributions, signed weights, and nonfinite
-    arithmetic.
+- [x] Compute weighted column sums and squared norms into reusable outputs.
+  - `LazyMatrix::weighted_column_sums_and_squared_norms_into` shares traversal
+    while applying fitted normalization. Finite weights and zero CSC
+    backgrounds skip implicit rows. Centered columns use additive sums over
+    gaps, with direct evaluation for mixed-sign weights and exceptional
+    arithmetic. `WeightedColumnWorkspace` retains scratch between calls.
+  - The [CSC and Shrinkage IRLS measurements](benches/weighted_columns/README.md)
+    compare direct gap evaluation and complete fits with independent objective
+    and KKT checks.
 
 - [x] Investigate the dense column-reduction gap measured in Shrinkage.
   - The [investigation](benches/column_reductions/README.md) reproduces the gap

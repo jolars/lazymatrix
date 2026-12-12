@@ -56,6 +56,34 @@ pub(crate) fn sum_map2<F: Scalar>(left: &[F], right: &[F], term: impl Fn(F, F) -
 }
 
 #[inline]
+pub(crate) fn sum_pair_map2<F: Scalar>(
+    left: &[F],
+    right: &[F],
+    terms: impl Fn(F, F) -> (F, F),
+) -> (F, F) {
+    assert_eq!(left.len(), right.len(), "reduction: length mismatch");
+    let mut first = [F::zero(); 8];
+    let mut second = [F::zero(); 8];
+    let mut left = left.chunks_exact(8);
+    let mut right = right.chunks_exact(8);
+    for (x, y) in left.by_ref().zip(right.by_ref()) {
+        for lane in 0..8 {
+            let (a, b) = terms(x[lane], y[lane]);
+            first[lane] = first[lane] + a;
+            second[lane] = second[lane] + b;
+        }
+    }
+    let mut first = combine(first);
+    let mut second = combine(second);
+    for (&x, &y) in left.remainder().iter().zip(right.remainder()) {
+        let (a, b) = terms(x, y);
+        first = first + a;
+        second = second + b;
+    }
+    (first, second)
+}
+
+#[inline]
 pub(crate) fn weighted_dot<F: Scalar>(column: &[F], weights: &[F], vector: &[F]) -> F {
     sum_map3(column, weights, vector, |x, w, v| x * w * v)
 }

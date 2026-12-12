@@ -53,6 +53,11 @@
 //! normalization through the same traversal capability, including mixed chains
 //! with explicitly supplied parameters on sparse or chunked storage.
 //!
+//! For column-normalized designs with borrowed raw columns,
+//! [`LazyMatrix::weighted_column_sums_and_squared_norms_into`] computes both
+//! weighted summaries together. Use [`WeightedColumnWorkspace`] to retain
+//! scratch between calls with updated weights.
+//!
 //! [`ColumnNormalization::fit`] and [`RowNormalization::fit`] fit parameters
 //! independently of a matrix wrapper. Their results own the fitted vectors
 //! without retaining the input data. Use `params.view().apply(data)` to share
@@ -710,6 +715,8 @@ mod submatrix_kernels;
 mod submatrix_weighted;
 pub mod traits;
 mod transpose;
+mod weight_sums;
+mod weighted_columns;
 mod weighted_panels;
 mod weighted_sums;
 
@@ -747,3 +754,4 @@ pub use traits::{
     WeightedColumnSumsKernel, WeightedGramInto, WeightedGramKernel, dense_for_each_entry,
 };
 pub use transpose::Transpose;
+pub use weighted_columns::WeightedColumnWorkspace;

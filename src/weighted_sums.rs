@@ -65,7 +65,7 @@ pub(crate) fn sparse_sums<F, M, W, O>(
     W: VectorView<F> + ?Sized,
     O: VectorViewMut<F> + ?Sized,
 {
-    use crate::gram::{WeightSums, normalize};
+    use crate::{gram::normalize, weight_sums::WeightSums};
 
     let (n, p) = (matrix.nrows(), matrix.ncols());
     validate(n, p, weights, centers, scales, out);

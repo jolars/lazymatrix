@@ -2760,7 +2760,7 @@ pub fn run_column_reductions_suite<F, M, V>(
     to_vector: impl Fn(&[F]) -> V,
 ) where
     F: lazymatrix::Scalar + approx::RelativeEq<Epsilon = F>,
-    M: RawColumns<F>,
+    M: RawColumns<F> + lazymatrix::MatrixErrorType,
     V: VectorView<F>,
 {
     let epsilon = F::epsilon() * F::from_u32(128).unwrap();
@@ -2838,6 +2838,20 @@ pub fn run_column_reductions_suite<F, M, V>(
                     .map(|((&x, &w), &v)| x * w * v)
                     .sum();
                 let expected_norm = logical.iter().zip(&weights).map(|(&x, &w)| w * x * x).sum();
+                let expected_sum = logical.iter().zip(&weights).map(|(&x, &w)| w * x).sum();
+                for weights in [&native_weights as &dyn VectorView<F>, &indexed_weights] {
+                    let mut sums = [F::nan()];
+                    let mut squares = [F::nan()];
+                    matrix
+                        .weighted_column_sums_and_squared_norms_into(
+                            weights,
+                            &mut sums,
+                            &mut squares,
+                        )
+                        .unwrap();
+                    check(sums[0], expected_sum);
+                    check(squares[0], expected_norm);
+                }
                 let weighted_sum = vector.iter().zip(&weights).map(|(&v, &w)| v * w).sum();
                 for input in [&native as &dyn VectorView<F>, &indexed_vector] {
                     for weights in [&native_weights as &dyn VectorView<F>, &indexed_weights] {
@@ -2892,6 +2906,12 @@ pub fn run_column_reductions_suite<F, M, V>(
     assert_eq!(column.dot_with_sum(&indexed, two), two);
     assert_eq!(column.weighted_dot(&input, &input), two);
     assert_eq!(column.weighted_dot_with_sum(&input, &indexed, two), two);
+    let mut sums = [F::nan()];
+    let mut squares = [F::nan()];
+    op.weighted_column_sums_and_squared_norms_into(&input, &mut sums, &mut squares)
+        .unwrap();
+    assert_eq!(sums[0], two);
+    assert_eq!(squares[0], two * two);
 
     // Normalizing first avoids both overflow and underflow of raw squares.
     for scale in [F::max_value(), F::min_positive_value()] {
@@ -2932,6 +2952,15 @@ pub fn run_column_reductions_suite<F, M, V>(
             column.weighted_norm_squared(&to_vector(&[F::one(); 17])),
             raw.iter().map(|&x| x * x).sum(),
         );
+        matrix
+            .weighted_column_sums_and_squared_norms_into(
+                &to_vector(&[F::one(); 17]),
+                &mut sums,
+                &mut squares,
+            )
+            .unwrap();
+        check(sums[0], raw.iter().copied().sum());
+        check(squares[0], raw.iter().map(|&x| x * x).sum());
         let matrix = LazyMatrix::from_column_parts(
             build(&[F::one(); 17]),
             Some(vec![exceptional]),
@@ -2951,7 +2980,7 @@ pub fn run_reversed_column_reductions_suite<F, M, V>(
     to_vector: impl Fn(&[F]) -> V,
 ) where
     F: lazymatrix::Scalar + approx::RelativeEq<Epsilon = F>,
-    M: RawColumns<F>,
+    M: RawColumns<F> + lazymatrix::MatrixErrorType,
     V: VectorView<F>,
 {
     run_column_reductions_suite(

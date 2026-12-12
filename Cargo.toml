@@ -167,6 +167,11 @@ harness = false
 required-features = ["sprs_all"]
 
 [[bench]]
+name = "weighted_columns"
+harness = false
+required-features = ["sprs_all"]
+
+[[bench]]
 name = "eager_normalization"
 harness = false
 required-features = ["ndarray_all", "sprs_all"]

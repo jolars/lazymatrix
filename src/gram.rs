@@ -178,6 +178,7 @@ pub(crate) fn normalize<F: Scalar>(
 #[cfg(any(feature = "faer_all", feature = "nalgebra_all", feature = "sprs_all"))]
 mod sparse {
     use super::{normalize, validate};
+    use crate::weight_sums::WeightSums;
     use crate::{MatrixWrite, Scalar, SparseColumns, VectorView};
 
     const TILE: usize = 32;
@@ -305,107 +306,6 @@ mod sparse {
                     }
                 }
             }
-        }
-    }
-
-    // Range sums use additions only. Subtracting a nearly equal stored-weight
-    // sum from the total could discard the entire implicit-zero contribution.
-    pub(crate) struct WeightSums<F> {
-        nodes: Vec<F>,
-        len: usize,
-        ranges: Option<Vec<Vec<F>>>,
-    }
-
-    impl<F: Scalar> WeightSums<F> {
-        pub(crate) fn new<W: VectorView<F> + ?Sized>(weights: &W) -> Self {
-            let len = weights.len();
-            let mut nodes = vec![F::zero(); 2 * len];
-            for i in 0..len {
-                nodes[len + i] = weights.get(i);
-            }
-            for i in (1..len).rev() {
-                nodes[i] = nodes[2 * i] + nodes[2 * i + 1];
-            }
-            Self {
-                nodes,
-                len,
-                ranges: None,
-            }
-        }
-
-        pub(crate) fn new_fast<W: VectorView<F> + ?Sized>(weights: &W) -> Self {
-            let mut sums = Self::new(weights);
-            let n = sums.len;
-            if n <= 1 {
-                return sums;
-            }
-            let levels = (usize::BITS - (n - 1).leading_zeros()) as usize;
-            // The disjoint table removes per-gap tree walks when sparse column
-            // pairs make many range queries. Keep its workspace bounded.
-            if n.checked_mul(levels)
-                .and_then(|entries| entries.checked_mul(std::mem::size_of::<F>()))
-                .is_none_or(|bytes| bytes > 64 * 1024 * 1024)
-            {
-                return sums;
-            }
-            let mut ranges = Vec::with_capacity(levels);
-            for level in 0..levels {
-                let half = 1usize << level;
-                let mut values = vec![F::zero(); n];
-                for base in (0..n).step_by(2 * half) {
-                    let middle = (base + half).min(n);
-                    let end = (base + 2 * half).min(n);
-                    let mut total = F::zero();
-                    for i in (base..middle).rev() {
-                        total = weights.get(i) + total;
-                        values[i] = total;
-                    }
-                    total = F::zero();
-                    for (i, value) in values.iter_mut().enumerate().take(end).skip(middle) {
-                        total = total + weights.get(i);
-                        *value = total;
-                    }
-                }
-                ranges.push(values);
-            }
-            sums.ranges = Some(ranges);
-            sums
-        }
-
-        pub(crate) fn is_finite(&self) -> bool {
-            self.nodes.iter().all(|x| x.is_finite())
-                && self
-                    .ranges
-                    .as_ref()
-                    .is_none_or(|ranges| ranges.iter().flatten().all(|x| x.is_finite()))
-        }
-
-        pub(crate) fn sum(&self, start: usize, end: usize) -> F {
-            if let Some(ranges) = &self.ranges {
-                if start == end {
-                    return F::zero();
-                }
-                if start + 1 == end {
-                    return self.nodes[self.len + start];
-                }
-                let level = (usize::BITS - 1 - (start ^ (end - 1)).leading_zeros()) as usize;
-                return ranges[level][start] + ranges[level][end - 1];
-            }
-            let (mut l, mut r) = (start + self.len, end + self.len);
-            let mut sum = F::zero();
-            while l < r {
-                if l % 2 == 1 {
-                    sum = sum + self.nodes[l];
-                    l += 1;
-                }
-                if r % 2 == 1 {
-                    r -= 1;
-                    sum = sum + self.nodes[r];
-                }
-                l /= 2;
-                r /= 2;
-            }
-            sum
         }
     }
 
@@ -605,7 +505,7 @@ mod sparse {
 }
 
 #[cfg(any(feature = "faer_all", feature = "nalgebra_all", feature = "sprs_all"))]
-pub(crate) use sparse::{WeightSums, sparse_gram};
+pub(crate) use sparse::sparse_gram;
 
 #[cfg(all(test, feature = "sprs_all"))]
 mod row_tests {

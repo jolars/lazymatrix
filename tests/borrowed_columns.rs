@@ -1,7 +1,7 @@
 use lazymatrix::{
-    ColumnNormalizationParams, Columns, FittedRowNormalization, LazyMatrix, MatrixShape,
-    NormalizationChainParams, RawColumn, RawColumns, RowNormalization, RowNormalizationParams,
-    Scalar, SparseColumns,
+    ColumnNormalizationParams, Columns, FittedRowNormalization, LazyMatrix, MatrixErrorType,
+    MatrixShape, NormalizationChainParams, RawColumn, RawColumns, RowNormalization,
+    RowNormalizationParams, Scalar, SparseColumns, WeightedColumnWorkspace,
 };
 use std::cell::Cell;
 
@@ -23,6 +23,10 @@ impl<F> MatrixShape for Csc<'_, F> {
     fn ncols(&self) -> usize {
         self.offsets.len() - 1
     }
+}
+
+impl<F> MatrixErrorType for Csc<'_, F> {
+    type Error = std::convert::Infallible;
 }
 
 impl<F: Scalar> SparseColumns<F> for Csc<'_, F> {
@@ -328,6 +332,135 @@ fn weighted_reductions_preserve_small_implicit_contributions() {
             .weighted_norm_squared(&vec![f64::INFINITY, 1.])
             .is_nan()
     );
+}
+
+#[test]
+fn weighted_column_summaries_preserve_sparse_gaps_and_reuse_workspace() {
+    let params = ColumnNormalizationParams::from_parts(2, Some(vec![1., 0.]), Some(vec![-1., -2.]));
+    let mut workspace = WeightedColumnWorkspace::new();
+    let mut sums = [f64::NAN; 2];
+    let mut squares = [f64::NAN; 2];
+    for nrows in [513, 67, 5] {
+        let rows = [0, nrows - 2, nrows - 1, 1, nrows - 1];
+        let matrix = Csc {
+            nrows,
+            offsets: &[0, 3, 5],
+            rows: &rows,
+            values: &[1., 1., 0., 4., 0.],
+            scans: Cell::new(0),
+        };
+        let op = params.view().apply(&matrix);
+        for (sample, expected_sums, expected_squares) in [
+            ([1e20, 1., 2., 1e20, 4.], [7., -2.], [7., 4.]),
+            ([-1e20, -3., -2., -1e20, -4.], [-9., 6.], [-9., -12.]),
+            ([1e20, 1., -2., -1e20, 4.], [3., -2.], [3., 4.]),
+        ] {
+            let mut weights = vec![0.; nrows];
+            for (i, weight) in [0, 1, 2, nrows - 2, nrows - 1].into_iter().zip(sample) {
+                weights[i] = weight;
+            }
+            matrix.scans.set(0);
+            op.weighted_column_sums_and_squared_norms_with_workspace(
+                &weights,
+                &mut sums,
+                &mut squares,
+                &mut workspace,
+            )
+            .unwrap();
+            assert_eq!(sums, expected_sums);
+            assert_eq!(squares, expected_squares);
+            assert_eq!(matrix.scans.get(), 2);
+        }
+    }
+}
+
+#[test]
+fn weighted_column_summaries_coalesce_before_normalization() {
+    let op = LazyMatrix::from_column_parts(
+        Csc {
+            nrows: 3,
+            offsets: &[0, 4],
+            rows: &[1, 0, 1, 1],
+            values: &[1e16, 5., -1e16, 3.],
+            scans: Cell::new(0),
+        },
+        Some(vec![1.]),
+        Some(vec![2.]),
+    );
+    let mut sums = [f64::NAN];
+    let mut squares = [f64::NAN];
+    op.weighted_column_sums_and_squared_norms_into(&[1., -2., 4.], &mut sums, &mut squares)
+        .unwrap();
+    assert_eq!(sums, [-2.]);
+    assert_eq!(squares, [3.]);
+}
+
+#[test]
+fn weighted_column_summaries_preserve_exceptional_gap_arithmetic() {
+    let check = |actual: f64, expected: f64| {
+        if expected.is_nan() {
+            assert!(actual.is_nan());
+        } else if expected == 0. || expected.is_infinite() {
+            assert_eq!(actual, expected);
+        } else {
+            approx::assert_relative_eq!(actual, expected, epsilon = 0., max_relative = 1e-15);
+        }
+    };
+    for (center, scale, weights) in [
+        (0., 1., [f64::INFINITY, 1., 0., 2.]),
+        (1., f64::NAN, [1.; 4]),
+        (-1e308, 1e-308, [0., 1., 1., 1.]),
+        (-1e-154, 1., [1e308; 4]),
+        (-0.25, 1., [f64::from_bits(1); 4]),
+        (-1e200, 1., [1e200, -1e200, 1., 1.]),
+    ] {
+        let op = LazyMatrix::from_column_parts(
+            Csc {
+                nrows: 4,
+                offsets: &[0, 0],
+                rows: &[],
+                values: &[],
+                scans: Cell::new(0),
+            },
+            Some(vec![center]),
+            Some(vec![scale]),
+        );
+        let logical = (0. - center) / scale;
+        let mut sums = [0.];
+        let mut squares = [0.];
+        op.weighted_column_sums_and_squared_norms_into(&weights, &mut sums, &mut squares)
+            .unwrap();
+        check(sums[0], weights.iter().map(|w| w * logical).sum());
+        check(
+            squares[0],
+            weights.iter().map(|w| (w * logical) * logical).sum(),
+        );
+    }
+}
+
+#[test]
+fn weighted_column_summaries_validate_all_lengths_before_writing() {
+    let op = LazyMatrix::from_column_parts(
+        Csc {
+            nrows: 0,
+            offsets: &[0, 0],
+            rows: &[],
+            values: &[] as &[f64],
+            scans: Cell::new(0),
+        },
+        None,
+        None,
+    );
+    for (weights, sum_len, squares_len) in [(vec![1.], 1, 1), (vec![], 0, 1), (vec![], 1, 0)] {
+        let mut sums = vec![2.; sum_len];
+        let mut squares = vec![3.; squares_len];
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            op.weighted_column_sums_and_squared_norms_into(&weights, &mut sums, &mut squares)
+        }));
+        assert!(result.is_err());
+        assert_eq!(sums, vec![2.; sum_len]);
+        assert_eq!(squares, vec![3.; squares_len]);
+    }
 }
 
 #[test]

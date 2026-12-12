@@ -341,6 +341,12 @@ fn sprs_weighted_norms_preserve_f32_implicit_contributions() {
             .weighted_norm_squared_with_sum(&weights, weights.iter().sum()),
         1.0
     );
+    let mut sums = [f32::NAN];
+    let mut squares = [f32::NAN];
+    lazy.weighted_column_sums_and_squared_norms_into(&weights, &mut sums, &mut squares)
+        .unwrap();
+    assert_eq!(sums, [-1.0]);
+    assert_eq!(squares, [1.0]);
 }
 
 #[test]

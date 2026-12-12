@@ -171,6 +171,22 @@ macro_rules! backend_suite {
             }
 
             #[test]
+            fn fused_weighted_column_summaries_support_strided_outputs() {
+                let source = array![[1., 3.], [4., 1.], [2., 0.]];
+                let matrix = LazyMatrix::from_column_parts(&source, Some(vec![1., 1.]), None);
+                let weights = array![1., f64::NAN, -2., f64::NAN, 4.];
+                let mut sums = Array1::from_elem(4, 99.);
+                let mut squares = Array1::from_elem(4, 99.);
+                matrix.weighted_column_sums_and_squared_norms_into(
+                    &weights.slice(s![..;-2]),
+                    &mut sums.slice_mut(s![..;-2]),
+                    &mut squares.slice_mut(s![..;2]),
+                ).unwrap();
+                assert_eq!(sums, array![99., 7., 99., -5.]);
+                assert_eq!(squares, array![-17., 99., 17., 99.]);
+            }
+
+            #[test]
             fn eager_conversion_supports_strided_outputs_and_fortran_allocation_reuse() {
                 use lazymatrix::{WeightedGramInto, WeightedColumnSumsInto, WithIntercept};
                 let dense = array![[1.0, 2.0], [3.0, 4.0]];
