@@ -158,6 +158,26 @@ fn views_borrow_only_storage_and_saved_parameters() {
 }
 
 #[test]
+fn affine_parts_expose_scaled_sparse_contributions_without_scanning() {
+    let matrix = Csc {
+        nrows: 3,
+        offsets: &[0, 2],
+        rows: &[0, 0],
+        values: &[2., 6.],
+        scans: Cell::new(0),
+    };
+    let op = LazyMatrix::from_column_parts(&matrix, Some(vec![2.]), Some(vec![4.]));
+    let column = op.column(0);
+    let (multiplier, offset) = column.affine_parts(-3.);
+    assert_eq!((multiplier, offset), (-0.75, 1.5));
+    assert_eq!(matrix.scans.get(), 0);
+
+    let mut output = [0.; 3];
+    column.scaled_add_to(-3., &mut output[..]);
+    assert_eq!(output, [-4.5, 1.5, 1.5]);
+}
+
+#[test]
 fn logical_entries_preserve_nonfinite_values_and_signed_zeros() {
     let matrix = Csc {
         nrows: 4,

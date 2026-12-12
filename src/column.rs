@@ -408,13 +408,23 @@ impl<C: RawColumn<F>, F: Scalar> LazyColumn<C, F> {
         self.weighted_norm_squared(weights)
     }
 
+    /// Return the raw multiplier and constant offset used by [`Self::scaled_add_to`].
+    ///
+    /// The pair is `(alpha / scale, -alpha * center / scale)`. A sparse
+    /// accumulator can add the offset once to its background and add the
+    /// multiplier times each stored entry at that entry's row.
+    ///
+    /// This takes constant time without visiting stored entries. Applying the
+    /// factors can round or overflow differently from multiplying the result
+    /// of [`Self::get`] by `alpha`.
+    pub fn affine_parts(&self, alpha: F) -> (F, F) {
+        (alpha / self.scale, -alpha * self.center / self.scale)
+    }
+
     /// Add `alpha` times this logical column to a dense destination.
     pub fn scaled_add_to<V: VectorViewMut<F> + ?Sized>(&self, alpha: F, destination: &mut V) {
-        self.raw.affine_add_to(
-            alpha / self.scale,
-            -alpha * self.center / self.scale,
-            destination,
-        );
+        let (raw_multiplier, offset) = self.affine_parts(alpha);
+        self.raw.affine_add_to(raw_multiplier, offset, destination);
     }
 }
 
