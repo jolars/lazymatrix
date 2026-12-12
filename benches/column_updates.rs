@@ -235,18 +235,21 @@ impl Probe {
             output.truncate(rows);
         }
         let initial = output.clone();
-        let mut expected = output.clone();
-        // Check every destination cell, including gaps and the surrounding range.
-        // Repeated updates distinguish left-associated additions from reassociation.
-        for j in 0..cols {
-            for i in 0..rows {
-                let index = destination.index(i, rows);
-                expected[index] = expected[index] + multiplier * at(i, j) + offset;
-            }
-        }
         for method in [Method::Lazy, Method::Slice] {
             if method == Method::Slice && !contiguous {
                 continue;
+            }
+            // Check every destination cell, including gaps and surrounding storage.
+            let mut expected = initial.clone();
+            for j in 0..cols {
+                for i in 0..rows {
+                    let index = destination.index(i, rows);
+                    let raw = at(i, j);
+                    expected[index] = match method {
+                        Method::Lazy => expected[index] + multiplier * (raw - center),
+                        Method::Slice => expected[index] + multiplier * raw + offset,
+                    };
+                }
             }
             output.copy_from_slice(&initial);
             let before = ALLOCATIONS.load(Ordering::Relaxed);
@@ -615,7 +618,13 @@ fn arithmetic_checks<F: ProbeScalar, M: RawColumns<F>>(
         let matrix = LazyMatrix::from_column_parts(source, Some(vec![center]), Some(vec![scale]));
         let multiplier = alpha / scale;
         let offset = -alpha * center / scale;
-        let expected = values.map(|raw| initial + multiplier * raw + offset);
+        let expected = values.map(|raw| {
+            if center == F::zero() {
+                initial + multiplier * raw + offset
+            } else {
+                initial + multiplier * (raw - center)
+            }
+        });
         let mut array = [initial; 11];
         let mut vector = Vec::with_capacity(37);
         vector.extend_from_slice(&array);

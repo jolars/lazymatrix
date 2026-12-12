@@ -320,8 +320,8 @@ impl Probe {
                 let allocations = ALLOCATIONS.load(Ordering::Relaxed);
                 let result = dispatch(&matrix, j, input, sum, method);
                 assert_eq!(ALLOCATIONS.load(Ordering::Relaxed), allocations);
-                if matches!(method, Method::Slice8 | Method::Avx8) {
-                    assert!(result.same(dispatch(&matrix, j, input, sum, Method::Public8)));
+                if method == Method::Avx8 {
+                    assert!(result.same(dispatch(&matrix, j, input, sum, Method::Slice8)));
                 }
                 if method == Method::Avx32 {
                     assert!(result.same(dispatch(&matrix, j, input, sum, Method::Acc32)));
@@ -392,8 +392,8 @@ fn numerical<F: ProbeScalar>(name: &str, x: &[F], y: &[F], center: F, scale: F) 
     for method in METHODS {
         let result = dispatch(&matrix, 0, y, sum, method);
         let same = result.same(production);
-        if matches!(method, Method::Slice8 | Method::Avx8) {
-            assert!(same, "{name}/{method:?}");
+        if method == Method::Avx8 {
+            assert!(result.same(dispatch(&matrix, 0, y, sum, Method::Slice8)));
         }
         if method == Method::Avx32 {
             assert!(result.same(dispatch(&matrix, 0, y, sum, Method::Acc32)));

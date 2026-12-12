@@ -25,6 +25,14 @@ pub trait RawColumn<F: Scalar> {
         None
     }
 
+    /// Report that traversal visits every logical row exactly once.
+    ///
+    /// The default recognizes dense slices. Strided dense views can override
+    /// it. This must take constant time and must not read any entries.
+    fn is_dense(&self) -> bool {
+        self.dense_values().is_some()
+    }
+
     /// Sum raw entries in O(nnz) time, without materializing the column.
     ///
     /// Reduction order can depend on storage, as in native backend reductions.

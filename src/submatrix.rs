@@ -464,6 +464,9 @@ impl<C: RawColumn<F>, F: Scalar> RawColumn<F> for FilteredRawColumn<C> {
     fn len(&self) -> usize {
         self.rows.len()
     }
+    fn is_dense(&self) -> bool {
+        self.raw.is_dense()
+    }
     fn stored_len(&self) -> usize {
         let mut len = 0;
         self.for_each_stored(|_, _| len += 1);

@@ -161,10 +161,29 @@ impl<C: RawColumn<F>, F: Scalar> LazyColumn<C, F> {
         self.scale
     }
 
+    fn centers_entries_directly(&self) -> bool {
+        self.center != F::zero() && self.raw.is_dense()
+    }
+
+    fn normalize_value(&self, value: F) -> F {
+        (value - self.center) / self.scale
+    }
+
     /// Sum of the logical normalized entries.
     ///
-    /// This takes O(nnz) time and does not materialize the column.
+    /// This takes O(nnz) time and does not materialize the column. Dense
+    /// columns subtract the center before summing and scale the result.
     pub fn sum(&self) -> F {
+        if self.centers_entries_directly() {
+            if let Some(column) = self.raw.dense_values() {
+                return crate::reductions::sum_map(column, |value| value - self.center)
+                    / self.scale;
+            }
+            let mut sum = F::zero();
+            self.raw
+                .for_each_stored(|_, value| sum = sum + (value - self.center));
+            return sum / self.scale;
+        }
         let len = F::from_usize(self.len()).unwrap();
         (self.raw.raw_sum() - len * self.center) / self.scale
     }
@@ -202,37 +221,51 @@ impl<C: RawColumn<F>, F: Scalar> LazyColumn<C, F> {
     /// Dot product of the logical normalized column with a dense vector.
     ///
     /// Computing the vector sum takes O(n) time, after which the stored-entry
-    /// dot product takes O(nnz). Use [`Self::dot_with_sum`] when the vector sum
-    /// is already available.
+    /// dot product takes O(nnz). Centered dense columns skip the vector sum
+    /// and subtract the center before accumulating. They scale the result
+    /// after summation. Use [`Self::dot_with_sum`] when the vector sum is
+    /// already available.
     ///
     /// # Panics
     ///
     /// Panics if `vector.len() != self.len()`.
     pub fn dot<V: VectorView<F> + ?Sized>(&self, vector: &V) -> F {
-        assert_eq!(
-            vector.len(),
-            self.len(),
-            "vector length must equal column length"
-        );
-        let vector_sum = vector.sum();
-        self.dot_with_sum(vector, vector_sum)
+        self.dot_impl(vector, || vector.sum())
     }
 
     /// Dot product using a precomputed sum of the dense vector.
     ///
     /// `vector_sum` must equal `vector.iter().sum()`. Supplying the cached sum
     /// keeps this operation O(nnz), which is useful when repeatedly taking
-    /// column products with the same vector.
+    /// column products with the same vector. Centered dense columns ignore it.
     ///
     /// # Panics
     ///
     /// Panics if `vector.len() != self.len()`.
     pub fn dot_with_sum<V: VectorView<F> + ?Sized>(&self, vector: &V, vector_sum: F) -> F {
+        self.dot_impl(vector, || vector_sum)
+    }
+
+    fn dot_impl<V: VectorView<F> + ?Sized>(&self, vector: &V, vector_sum: impl FnOnce() -> F) -> F {
         assert_eq!(
             vector.len(),
             self.len(),
             "vector length must equal column length"
         );
+        if self.centers_entries_directly() {
+            if let (Some(column), Some(vector)) =
+                (self.raw.dense_values(), vector.contiguous_values())
+            {
+                return crate::reductions::sum_map2(column, vector, |x, v| (x - self.center) * v)
+                    / self.scale;
+            }
+            let mut dot = F::zero();
+            self.raw.for_each_stored(|row, value| {
+                dot = dot + (value - self.center) * vector.get(row);
+            });
+            return dot / self.scale;
+        }
+        let vector_sum = vector_sum();
         if let (Some(column), Some(vector)) = (self.raw.dense_values(), vector.contiguous_values())
         {
             return (crate::reductions::dot(column, vector) - self.center * vector_sum)
@@ -248,8 +281,10 @@ impl<C: RawColumn<F>, F: Scalar> LazyColumn<C, F> {
     /// vector, `sum_i weights[i] * self[i] * vector[i]`.
     ///
     /// Computing the weighted vector sum takes O(n) time, after which the
-    /// stored-entry product takes O(nnz). Use [`Self::weighted_dot_with_sum`]
-    /// when `sum_i weights[i] * vector[i]` is already available.
+    /// stored-entry product takes O(nnz). Centered dense columns skip this sum
+    /// and subtract the center before accumulating. They scale the result
+    /// after summation. Use [`Self::weighted_dot_with_sum`] when
+    /// `sum_i weights[i] * vector[i]` is already available.
     ///
     /// # Panics
     ///
@@ -259,23 +294,14 @@ impl<C: RawColumn<F>, F: Scalar> LazyColumn<C, F> {
         V: VectorView<F> + ?Sized,
         W: VectorView<F> + ?Sized,
     {
-        assert_eq!(
-            vector.len(),
-            self.len(),
-            "vector length must equal column length"
-        );
-        assert_eq!(
-            weights.len(),
-            self.len(),
-            "weights length must equal column length"
-        );
-        let weighted_vector_sum = match (vector.contiguous_values(), weights.contiguous_values()) {
-            (Some(vector), Some(weights)) => crate::reductions::dot(vector, weights),
-            _ => (0..self.len())
-                .map(|i| vector.get(i) * weights.get(i))
-                .sum(),
-        };
-        self.weighted_dot_with_sum(vector, weights, weighted_vector_sum)
+        self.weighted_dot_impl(vector, weights, || {
+            match (vector.contiguous_values(), weights.contiguous_values()) {
+                (Some(vector), Some(weights)) => crate::reductions::dot(vector, weights),
+                _ => (0..self.len())
+                    .map(|i| vector.get(i) * weights.get(i))
+                    .sum(),
+            }
+        })
     }
 
     /// Weighted dot product using a precomputed weighted vector sum.
@@ -283,12 +309,25 @@ impl<C: RawColumn<F>, F: Scalar> LazyColumn<C, F> {
     /// `weighted_vector_sum` must equal
     /// `sum_i weights[i] * vector[i]`. Supplying it keeps this operation
     /// O(nnz), which is useful for repeatedly computing weighted correlations
-    /// against different columns.
+    /// against different columns. Centered dense columns ignore it.
     ///
     /// # Panics
     ///
     /// Panics unless `vector.len() == weights.len() == self.len()`.
     pub fn weighted_dot_with_sum<V, W>(&self, vector: &V, weights: &W, weighted_vector_sum: F) -> F
+    where
+        V: VectorView<F> + ?Sized,
+        W: VectorView<F> + ?Sized,
+    {
+        self.weighted_dot_impl(vector, weights, || weighted_vector_sum)
+    }
+
+    fn weighted_dot_impl<V, W>(
+        &self,
+        vector: &V,
+        weights: &W,
+        weighted_vector_sum: impl FnOnce() -> F,
+    ) -> F
     where
         V: VectorView<F> + ?Sized,
         W: VectorView<F> + ?Sized,
@@ -303,6 +342,23 @@ impl<C: RawColumn<F>, F: Scalar> LazyColumn<C, F> {
             self.len(),
             "weights length must equal column length"
         );
+        if self.centers_entries_directly() {
+            if let (Some(column), Some(weights), Some(vector)) = (
+                self.raw.dense_values(),
+                weights.contiguous_values(),
+                vector.contiguous_values(),
+            ) {
+                return crate::reductions::sum_map3(column, weights, vector, |x, w, v| {
+                    (x - self.center) * w * v
+                }) / self.scale;
+            }
+            let mut dot = F::zero();
+            self.raw.for_each_stored(|row, value| {
+                dot = dot + (value - self.center) * weights.get(row) * vector.get(row);
+            });
+            return dot / self.scale;
+        }
+        let weighted_vector_sum = weighted_vector_sum();
         if let (Some(column), Some(weights), Some(vector)) = (
             self.raw.dense_values(),
             weights.contiguous_values(),
@@ -408,7 +464,7 @@ impl<C: RawColumn<F>, F: Scalar> LazyColumn<C, F> {
         self.weighted_norm_squared(weights)
     }
 
-    /// Return the raw multiplier and constant offset used by [`Self::scaled_add_to`].
+    /// Return the raw multiplier and constant offset for an affine column update.
     ///
     /// The pair is `(alpha / scale, -alpha * center / scale)`. A sparse
     /// accumulator can add the offset once to its background and add the
@@ -422,9 +478,45 @@ impl<C: RawColumn<F>, F: Scalar> LazyColumn<C, F> {
     }
 
     /// Add `alpha` times this logical column to a dense destination.
+    ///
+    /// Dense columns subtract the center before applying the multiplier. Sparse
+    /// columns use an affine update with a constant background.
     pub fn scaled_add_to<V: VectorViewMut<F> + ?Sized>(&self, alpha: F, destination: &mut V) {
+        if self.centers_entries_directly() {
+            assert_eq!(
+                destination.len(),
+                self.len(),
+                "vector length must equal column length"
+            );
+            let multiplier = alpha / self.scale;
+            if multiplier.is_normal() {
+                self.add_dense(destination, |value| multiplier * (value - self.center));
+            } else {
+                // A zero, subnormal, or nonfinite multiplier can discard a
+                // representable update when it is computed before centering.
+                self.add_dense(destination, |value| alpha * self.normalize_value(value));
+            }
+            return;
+        }
         let (raw_multiplier, offset) = self.affine_parts(alpha);
         self.raw.affine_add_to(raw_multiplier, offset, destination);
+    }
+
+    fn add_dense<V: VectorViewMut<F> + ?Sized>(
+        &self,
+        destination: &mut V,
+        increment: impl Fn(F) -> F,
+    ) {
+        let mut add = |row, value| {
+            destination.set(row, destination.get(row) + increment(value));
+        };
+        if let Some(column) = self.raw.dense_values() {
+            for (row, &value) in column.iter().enumerate() {
+                add(row, value);
+            }
+        } else {
+            self.raw.for_each_stored(add);
+        }
     }
 }
 

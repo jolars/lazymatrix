@@ -114,7 +114,7 @@ fn fused<F: Scalar, const LANES: usize, const WEIGHTED: bool, const SPLIT: bool>
         } else {
             for lane in 0..LANES {
                 // Preserve x*w*v, including intermediate overflow. Reusing w*v
-                // in the raw product would change the production arithmetic.
+                // in the raw product would change the raw-product arithmetic.
                 let (product, correction) = if WEIGHTED {
                     (x[lane] * w[lane] * v[lane], w[lane] * v[lane])
                 } else {
@@ -329,14 +329,13 @@ impl Probe {
                         Operation::WeightedDot => value * w[i].to_f64().unwrap() * vector,
                     }
                 }));
-                let production =
-                    dispatch(&column, v, w, sums[op_index], operation, Method::Production);
+                let separate = dispatch(&column, v, w, sums[op_index], operation, Method::Separate);
                 for (index, method) in METHODS.into_iter().enumerate() {
                     let allocations = ALLOCATIONS.load(Ordering::Relaxed);
                     let actual = dispatch(&column, v, w, sums[op_index], operation, method);
                     assert_eq!(ALLOCATIONS.load(Ordering::Relaxed), allocations);
-                    if method != Method::Fused4 {
-                        assert!(actual.same(production), "{operation:?}/{method:?}");
+                    if matches!(method, Method::Fused8 | Method::Fused8Split) {
+                        assert!(actual.same(separate), "{operation:?}/{method:?}");
                     }
                     let error = (actual.to_f64().unwrap() - oracle).abs();
                     let scaled = error / (1.0 + oracle.abs());
@@ -416,7 +415,7 @@ fn numeric_case<F: ProbeScalar>(name: &str, x: &[F], v: &[F], w: &[F], center: F
     for operation in OPERATIONS {
         let sum = cached_sum(v, w, operation);
         let production = dispatch(&column, v, w, sum, operation, Method::Production);
-        // Direct centering is a diagnostic, not the contract of raw dots.
+        let separate = dispatch(&column, v, w, sum, operation, Method::Separate);
         let direct: f64 = (0..x.len())
             .map(|i| {
                 let normalized =
@@ -437,8 +436,8 @@ fn numeric_case<F: ProbeScalar>(name: &str, x: &[F], v: &[F], w: &[F], center: F
         let regrouped = (regrouped_raw - center * sum) / scale;
         for method in METHODS {
             let actual = dispatch(&column, v, w, sum, operation, method);
-            if method != Method::Fused4 {
-                assert!(actual.same(production), "{name}/{operation:?}/{method:?}");
+            if matches!(method, Method::Fused8 | Method::Fused8Split) {
+                assert!(actual.same(separate), "{name}/{operation:?}/{method:?}");
             }
             println!(
                 "{},{name},{operation:?},{method:?},{actual:?},{production:?},{direct:.17e},{regrouped:?},{}",

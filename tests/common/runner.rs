@@ -2572,10 +2572,9 @@ where
             one,
             one,
             F::max_value(),
-            F::infinity(),
+            F::max_value(),
         ),
-        // Centering first would skip the rounding in the destination addition.
-        (one, one, one, one, large, large - one),
+        (one, one, one, one, large, large),
         (-zero, zero, one, one, -zero, -zero),
         (F::infinity(), zero, one, zero, one, F::nan()),
         (one, F::infinity(), one, one, one, F::neg_infinity()),
@@ -2719,6 +2718,23 @@ pub fn run_column_reductions_suite<F, M, V>(
         matrix.column(0).weighted_norm_squared(&weights),
         raw.iter().map(|&x| (x - center) * (x - center)).sum(),
     );
+
+    // At this offset, summing raw products loses the difference of one ULP.
+    let one = F::one();
+    let two = one + one;
+    let center = F::epsilon().recip() * two;
+    let op =
+        LazyMatrix::from_column_parts(build(&[center, center + two]), Some(vec![center]), None);
+    let column = op.column(0);
+    let input = to_vector(&[one, one]);
+    let indexed = IndexedColumnVector {
+        values: &[one, one],
+    };
+    assert_eq!(column.sum(), two);
+    assert_eq!(column.dot(&input), two);
+    assert_eq!(column.dot_with_sum(&indexed, two), two);
+    assert_eq!(column.weighted_dot(&input, &input), two);
+    assert_eq!(column.weighted_dot_with_sum(&input, &indexed, two), two);
 
     // Normalizing first avoids both overflow and underflow of raw squares.
     for scale in [F::max_value(), F::min_positive_value()] {

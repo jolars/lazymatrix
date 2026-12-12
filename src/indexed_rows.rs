@@ -124,6 +124,9 @@ impl<F: Scalar, C: RawColumn<F>> RawColumn<F> for IndexedRawColumn<'_, C> {
     fn len(&self) -> usize {
         self.rows.len()
     }
+    fn is_dense(&self) -> bool {
+        self.raw.is_dense()
+    }
     fn stored_len(&self) -> usize {
         let mut count = 0;
         self.for_each_stored(|_, _| count += 1);

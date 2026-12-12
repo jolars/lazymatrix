@@ -57,6 +57,16 @@ pub(crate) fn sum_map2<F: Scalar>(left: &[F], right: &[F], term: impl Fn(F, F) -
 
 #[inline]
 pub(crate) fn weighted_dot<F: Scalar>(column: &[F], weights: &[F], vector: &[F]) -> F {
+    sum_map3(column, weights, vector, |x, w, v| x * w * v)
+}
+
+#[inline]
+pub(crate) fn sum_map3<F: Scalar>(
+    column: &[F],
+    weights: &[F],
+    vector: &[F],
+    term: impl Fn(F, F, F) -> F,
+) -> F {
     assert_eq!(column.len(), weights.len(), "reduction: length mismatch");
     assert_eq!(column.len(), vector.len(), "reduction: length mismatch");
     let mut sums = [F::zero(); 8];
@@ -65,7 +75,7 @@ pub(crate) fn weighted_dot<F: Scalar>(column: &[F], weights: &[F], vector: &[F])
     let mut vector = vector.chunks_exact(8);
     for ((x, w), v) in column.by_ref().zip(weights.by_ref()).zip(vector.by_ref()) {
         for lane in 0..8 {
-            sums[lane] = sums[lane] + x[lane] * w[lane] * v[lane];
+            sums[lane] = sums[lane] + term(x[lane], w[lane], v[lane]);
         }
     }
     let mut sum = combine(sums);
@@ -75,7 +85,7 @@ pub(crate) fn weighted_dot<F: Scalar>(column: &[F], weights: &[F], vector: &[F])
         .zip(weights.remainder())
         .zip(vector.remainder())
     {
-        sum = sum + x * w * v;
+        sum = sum + term(x, w, v);
     }
     sum
 }

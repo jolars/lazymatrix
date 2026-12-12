@@ -54,6 +54,10 @@ where
         self.shape()[0]
     }
 
+    fn is_dense(&self) -> bool {
+        true
+    }
+
     fn dense_values(&self) -> Option<&[F]> {
         self.as_slice()
     }
