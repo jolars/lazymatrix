@@ -8,7 +8,8 @@ mod dense_rows {
 dense_rows::implement!(Dense<F>);
 
 use lazymatrix::{
-    ColumnNormalization, ColumnNormalizationParams, ColumnNormalizationParamsView,
+    Centering, ColumnNormalization, ColumnNormalizationFitError, ColumnNormalizationOverrides,
+    ColumnNormalizationParams, ColumnNormalizationParamsError, ColumnNormalizationParamsView,
     ColumnNormalizationStats, ColumnStats, LazyMatrix, MatTransposeVecInto, MatVecInto,
     MatrixErrorType, MatrixRead, MatrixShape, NormalizationParams, NormalizationRecipe,
     QuantileRange, RowNormalization, RowNormalizationParams, RowNormalizationParamsView, Scalar,
@@ -36,8 +37,8 @@ impl<F> MatrixErrorType for Statistics<F> {
 }
 
 macro_rules! unused_statistics {
-    ($($name:ident $(($arg:ident: $ty:ty))?),* $(,)?) => {
-        $(fn $name(&self $(, $arg: $ty)?) -> Result<Vec<F>, Self::Error> {
+    ($scalar:ty; $($name:ident $(($arg:ident: $ty:ty))?),* $(,)?) => {
+        $(fn $name(&self $(, $arg: $ty)?) -> Result<Vec<$scalar>, Self::Error> {
             $(let _ = $arg;)?
             panic!("fitting must use the combined statistics hook");
         })*
@@ -54,7 +55,7 @@ impl<F: Scalar> ColumnStats<F> for Statistics<F> {
         Ok((Some(self.centers.clone()), Some(self.scales.clone())))
     }
 
-    unused_statistics!(
+    unused_statistics!(F;
         col_medians,
         col_quantile_ranges(range: QuantileRange),
         col_means,
@@ -648,7 +649,8 @@ fn views_preserve_explicit_ieee_values() {
     let centers = vec![-0.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY];
     let scales = vec![-2.0, f64::INFINITY, f64::NEG_INFINITY, f64::NAN];
     let columns =
-        ColumnNormalizationParams::from_parts(4, Some(centers.clone()), Some(scales.clone()));
+        ColumnNormalizationParams::try_from_parts(4, Some(centers.clone()), Some(scales.clone()))
+            .unwrap();
     let rows = RowNormalizationParams::from_parts(4, Some(centers.clone()), Some(scales.clone()));
     let c = columns.view().apply(Shape(3, 4));
     let r = rows.view().apply_frozen(Shape(4, 3));
@@ -667,6 +669,207 @@ fn views_preserve_explicit_ieee_values() {
             expected.iter().map(|v| v.to_bits()).collect::<Vec<_>>()
         );
     }
+}
+
+#[test]
+fn supplied_column_parts_are_checked_before_fitting() {
+    use ColumnNormalizationParamsError::*;
+
+    for (centers, scales, error) in [
+        (
+            Some(vec![1.0]),
+            None,
+            CenterLength {
+                expected: 2,
+                actual: 1,
+            },
+        ),
+        (
+            None,
+            Some(vec![1.0, 2.0, 3.0]),
+            ScaleLength {
+                expected: 2,
+                actual: 3,
+            },
+        ),
+        (None, Some(vec![0.0, 1.0]), ZeroScale { column: 0 }),
+        (None, Some(vec![1.0, -0.0]), ZeroScale { column: 1 }),
+    ] {
+        assert_eq!(
+            ColumnNormalizationParams::try_from_parts(2, centers.clone(), scales.clone()),
+            Err(error)
+        );
+        assert_eq!(
+            ColumnNormalization::standardize().fit_with_overrides(
+                &Failing,
+                ColumnNormalizationOverrides {
+                    centers: centers.as_deref(),
+                    scales: scales.as_deref(),
+                },
+            ),
+            Err(ColumnNormalizationFitError::InvalidOverrides(error))
+        );
+    }
+
+    let centers = vec![1.0, 2.0];
+    let scales = vec![-3.0, 4.0];
+    let (centers_ptr, scales_ptr) = (centers.as_ptr(), scales.as_ptr());
+    let params = ColumnNormalizationParams::try_from_parts(2, Some(centers), Some(scales)).unwrap();
+    assert_eq!(params.centers().unwrap().as_ptr(), centers_ptr);
+    assert_eq!(params.scales().unwrap().as_ptr(), scales_ptr);
+}
+
+#[test]
+fn fully_supplied_column_parameters_skip_fitting_and_own_values() {
+    let recipe = ColumnNormalization::new(
+        Centering::Mean,
+        Scaling::QuantileRange {
+            range: QuantileRange::new(0.0, 1.0),
+            unit_variance: true,
+        },
+    );
+    let params = {
+        let centers = [-0.0_f32, f32::NAN];
+        let scales = [-2.0_f32, f32::INFINITY];
+        recipe
+            .fit_with_overrides(
+                &Failing,
+                ColumnNormalizationOverrides {
+                    centers: Some(&centers),
+                    scales: Some(&scales),
+                },
+            )
+            .unwrap()
+    };
+    assert_eq!(params.centers().unwrap()[0].to_bits(), (-0.0_f32).to_bits());
+    assert!(params.centers().unwrap()[1].is_nan());
+    assert_eq!(params.scales(), Some([-2.0, f32::INFINITY].as_slice()));
+
+    let inactive = ColumnNormalization::default()
+        .fit_with_overrides(&Failing, ColumnNormalizationOverrides::<f32>::default())
+        .unwrap();
+    assert_eq!(inactive.into_parts(), (2, None, None));
+}
+
+struct RequestedStatistics {
+    expected: ColumnNormalization,
+    result: ColumnNormalizationStats<f32>,
+}
+
+impl MatrixShape for RequestedStatistics {
+    fn nrows(&self) -> usize {
+        3
+    }
+
+    fn ncols(&self) -> usize {
+        2
+    }
+}
+
+impl MatrixErrorType for RequestedStatistics {
+    type Error = Infallible;
+}
+
+impl ColumnStats<f32> for RequestedStatistics {
+    fn normalization_stats(
+        &self,
+        spec: ColumnNormalization,
+    ) -> Result<ColumnNormalizationStats<f32>, Self::Error> {
+        assert_eq!(spec, self.expected);
+        Ok(self.result.clone())
+    }
+
+    unused_statistics!(f32;
+        col_medians, col_quantile_ranges(range: QuantileRange), col_means,
+        col_sds(df: usize), col_mins, col_ranges, col_maxabs, col_l1, col_l2,
+        col_l1_centered(centers: &[f32]), col_l2_centered(centers: &[f32]),
+        col_maxabs_centered(centers: &[f32]),
+    );
+}
+
+#[test]
+fn partial_overrides_request_only_unsupplied_statistics() {
+    let recipe = ColumnNormalization::standardize();
+    let centers = [1.0_f32, 2.0];
+    let scales = [3.0_f32, -4.0];
+    let source = RequestedStatistics {
+        expected: ColumnNormalization::new(Centering::None, Scaling::Sd { df: 0 }),
+        result: (None, Some(vec![-0.0, f32::INFINITY])),
+    };
+    let params = recipe
+        .fit_with_overrides(
+            &source,
+            ColumnNormalizationOverrides {
+                centers: Some(&centers),
+                scales: None,
+            },
+        )
+        .unwrap();
+    assert_eq!(params.centers(), Some(centers.as_slice()));
+    assert_eq!(params.scales(), Some([1.0, f32::INFINITY].as_slice()));
+
+    let source = RequestedStatistics {
+        expected: ColumnNormalization::new(Centering::Mean, Scaling::None),
+        result: (Some(centers.to_vec()), None),
+    };
+    let params = recipe
+        .fit_with_overrides(
+            &source,
+            ColumnNormalizationOverrides {
+                centers: None,
+                scales: Some(&scales),
+            },
+        )
+        .unwrap();
+    assert_eq!(params.centers(), Some(centers.as_slice()));
+    assert_eq!(params.scales(), Some(scales.as_slice()));
+}
+
+#[test]
+fn override_fitting_reports_malformed_statistics_and_backend_errors() {
+    let recipe = ColumnNormalization::standardize();
+    for (centers, scales) in [(Some(vec![1.0]), None), (None, Some(vec![1.0; 3]))] {
+        let expected = ColumnNormalizationFitError::InvalidStatistics {
+            expected_centers: Some(2),
+            actual_centers: centers.as_ref().map(Vec::len),
+            expected_scales: Some(2),
+            actual_scales: scales.as_ref().map(Vec::len),
+        };
+        let source = RequestedStatistics {
+            expected: recipe,
+            result: (centers, scales),
+        };
+        assert_eq!(
+            recipe.fit_with_overrides(&source, ColumnNormalizationOverrides::default()),
+            Err(expected)
+        );
+    }
+
+    let source = RequestedStatistics {
+        expected: ColumnNormalization::new(Centering::Mean, Scaling::None),
+        result: (Some(vec![1.0; 2]), Some(vec![1.0; 2])),
+    };
+    assert_eq!(
+        recipe.fit_with_overrides(
+            &source,
+            ColumnNormalizationOverrides {
+                centers: None,
+                scales: Some(&[2.0, 3.0]),
+            },
+        ),
+        Err(ColumnNormalizationFitError::InvalidStatistics {
+            expected_centers: Some(2),
+            actual_centers: Some(2),
+            expected_scales: None,
+            actual_scales: Some(2),
+        })
+    );
+
+    let error = recipe
+        .fit_with_overrides(&Failing, ColumnNormalizationOverrides::<f32>::default())
+        .unwrap_err();
+    assert_eq!(error, ColumnNormalizationFitError::Backend(ReadError));
+    assert!(std::error::Error::source(&error).unwrap().is::<ReadError>());
 }
 
 #[derive(Debug, PartialEq)]
@@ -736,7 +939,7 @@ impl<F: Scalar> ColumnStats<F> for Failing {
     ) -> Result<ColumnNormalizationStats<F>, ReadError> {
         Err(ReadError)
     }
-    unused_statistics!(
+    unused_statistics!(F;
         col_medians, col_quantile_ranges(range: QuantileRange), col_means,
         col_sds(df: usize), col_mins, col_ranges, col_maxabs, col_l1, col_l2,
         col_l1_centered(centers: &[F]), col_l2_centered(centers: &[F]),

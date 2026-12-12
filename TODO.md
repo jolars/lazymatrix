@@ -80,11 +80,12 @@ Make fitted parameters useful independently of a matrix, building on
 fitting and borrowed application while retaining the current constructors. Start
 with single-axis fitting and reuse before introducing fitted pipelines.
 
-- [ ] Fit column normalization with partial parameter overrides.
-  - Accept supplied centers, scales, or both. Fitted L1, L2, and
-    maximum-absolute scales use any supplied centers.
-  - Provide fallible construction for structurally invalid explicit parameters.
-    Consumers can validate finite values and enforce positive scales.
+- [x] Fit column normalization with partial parameter overrides.
+  - `ColumnNormalization::fit_with_overrides` accepts supplied centers, scales,
+    or both. Fitted L1, L2, and maximum-absolute scales use supplied centers.
+  - `ColumnNormalizationParams::try_from_parts` validates explicit vector
+    lengths and rejects zero scales. Consumers can validate finite values and
+    enforce positive scales.
 
 - [x] Add explicit `.fit(&data)` methods to column and row recipes.
   - Return `ColumnNormalizationParams<F>` or `RowNormalizationParams<F>` without

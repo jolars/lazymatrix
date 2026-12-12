@@ -806,6 +806,43 @@ fn normalization_and_products_read_each_chunk_once_per_scan() {
 }
 
 #[test]
+fn column_overrides_skip_unneeded_chunk_reads() {
+    use lazymatrix::{ColumnNormalizationFitError, ColumnNormalizationOverrides};
+
+    let recipe = ColumnNormalization::new(Centering::Mean, Scaling::L2);
+    let centers: &[f64] = &[1.0, 2.0, 3.0];
+    let scales: &[f64] = &[1.0, 2.0, 3.0];
+    for compressed in [false, true] {
+        let (matrix, store) = tracked(compressed);
+        for (centers, scales, scans) in [
+            (None, None, 2),
+            (Some(centers), None, 1),
+            (None, Some(scales), 1),
+            (Some(centers), Some(scales), 0),
+        ] {
+            store.reset();
+            recipe
+                .fit_with_overrides(&matrix, ColumnNormalizationOverrides { centers, scales })
+                .unwrap();
+            assert_scans(&store, &matrix, scans);
+        }
+
+        store.reset();
+        store.fail_after.store(0, Ordering::Relaxed);
+        assert!(matches!(
+            recipe.fit_with_overrides(
+                &matrix,
+                ColumnNormalizationOverrides {
+                    centers: Some(centers),
+                    scales: None,
+                },
+            ),
+            Err(ColumnNormalizationFitError::Backend(_))
+        ));
+    }
+}
+
+#[test]
 fn custom_min_max_uses_one_fitting_scan() {
     use lazymatrix::{MinMaxFitError, MinMaxNormalization};
 

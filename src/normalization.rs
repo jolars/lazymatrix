@@ -1,3 +1,4 @@
+mod column;
 mod min_max;
 mod normal;
 #[cfg(all(
@@ -13,6 +14,10 @@ pub(crate) mod parallel;
 pub(crate) mod pipeline;
 pub(crate) mod row;
 
+pub(crate) use column::validate_column_parts;
+pub use column::{
+    ColumnNormalizationFitError, ColumnNormalizationOverrides, ColumnNormalizationParamsError,
+};
 pub use min_max::{InvalidFeatureRange, MinMaxFitError, MinMaxNormalization};
 pub use pipeline::{
     FittedRowNormalization, NormalizationChain, NormalizationChainParams, PrepareNewSamples,
@@ -324,6 +329,7 @@ impl ColumnNormalization {
     /// them through [`ColumnNormalizationParams::view`] for reuse. Use
     /// [`Self::fit_apply`] to fit and wrap in one call. Column parameters can be
     /// reused on new samples with the same number of columns.
+    /// Use [`Self::fit_with_overrides`] to supply known centers or scales.
     ///
     /// # Errors
     /// Returns the backend error if computing normalization statistics fails.
@@ -765,19 +771,41 @@ impl<F: crate::Scalar> ColumnNormalizationParams<F> {
     /// Construct validated explicit parameters.
     ///
     /// To wrap a matrix directly and infer its column count, use
-    /// [`crate::LazyMatrix::from_column_parts`].
+    /// [`crate::LazyMatrix::from_column_parts`]. Use [`Self::try_from_parts`]
+    /// to handle invalid parameters as an error.
     ///
     /// # Panics
     /// Panics if either vector has a different length from `ncols`, or if a
     /// scale is exact positive or negative zero.
+    #[track_caller]
     pub fn from_parts(ncols: usize, centers: Option<Vec<F>>, scales: Option<Vec<F>>) -> Self {
-        crate::gram::validate_normalization(ncols, centers.as_deref(), scales.as_deref());
-        Self {
+        match Self::try_from_parts(ncols, centers, scales) {
+            Ok(params) => params,
+            Err(error) => panic!("{error}"),
+        }
+    }
+
+    /// Move explicit vectors into validated parameters.
+    ///
+    /// Centers and scales are independently optional. Negative scales and
+    /// nonfinite values are preserved.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if either vector has a different length from `ncols`,
+    /// or if a scale is positive or negative zero.
+    pub fn try_from_parts(
+        ncols: usize,
+        centers: Option<Vec<F>>,
+        scales: Option<Vec<F>>,
+    ) -> Result<Self, ColumnNormalizationParamsError> {
+        validate_column_parts(ncols, centers.as_deref(), scales.as_deref())?;
+        Ok(Self {
             ncols,
             centers,
             scales,
             scalar: PhantomData,
-        }
+        })
     }
 }
 

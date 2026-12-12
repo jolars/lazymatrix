@@ -4749,6 +4749,8 @@ fn normalization_statistic_dispatch<M>(build: &impl Fn(&TestMatrix) -> M)
 where
     M: ColumnStats<f64> + MatrixShape,
 {
+    use lazymatrix::ColumnNormalizationOverrides;
+
     let tm = TestMatrix {
         nrows: 3,
         ncols: 3,
@@ -4800,6 +4802,54 @@ where
     let min_range = ColumnNormalization::min_max().fit(&matrix).unwrap();
     assert_close(min_range.centers().unwrap(), &[0.0, 0.0, 5.0], EPS);
     assert_close(min_range.scales().unwrap(), &[3.0, 1.0, 1.0], EPS);
+
+    let supplied_centers = [2.0, -2.0, 5.0];
+    let overrides = ColumnNormalizationOverrides {
+        centers: Some(&supplied_centers),
+        scales: None,
+    };
+    for (scale, expected) in [
+        (Scaling::L1, [4.0, 6.0, 1.0]),
+        (Scaling::L2, [6.0_f64.sqrt(), 12.0_f64.sqrt(), 1.0]),
+        (Scaling::MaxAbs, [2.0, 2.0, 1.0]),
+    ] {
+        let fitted = ColumnNormalization::new(Centering::None, scale)
+            .fit_with_overrides(&matrix, overrides)
+            .unwrap();
+        assert_eq!(fitted.centers(), Some(supplied_centers.as_slice()));
+        assert_close(fitted.scales().unwrap(), &expected, EPS);
+    }
+
+    for recipe in [
+        ColumnNormalization::standardize(),
+        ColumnNormalization::min_max(),
+        ColumnNormalization::robust(),
+        ColumnNormalization::new(
+            Centering::Median,
+            Scaling::QuantileRange {
+                range: QuantileRange::default(),
+                unit_variance: true,
+            },
+        ),
+    ] {
+        let ordinary = recipe.fit(&matrix).unwrap();
+        let overridden = recipe.fit_with_overrides(&matrix, overrides).unwrap();
+        assert_eq!(overridden.centers(), Some(supplied_centers.as_slice()));
+        assert_eq!(overridden.scales(), ordinary.scales());
+    }
+
+    let supplied_scales = [2.0, -3.0, 4.0];
+    let overridden = ColumnNormalization::standardize()
+        .fit_with_overrides(
+            &matrix,
+            ColumnNormalizationOverrides {
+                centers: None,
+                scales: Some(&supplied_scales),
+            },
+        )
+        .unwrap();
+    assert_eq!(overridden.centers(), standardized.centers());
+    assert_eq!(overridden.scales(), Some(supplied_scales.as_slice()));
 }
 
 /// (6): a constant column (sd 0) is floored to scale 1 → finite output.

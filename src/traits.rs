@@ -85,7 +85,8 @@ pub(crate) use operator::scale_output;
 pub(crate) use operator::{mat_transpose_vec_normalized_into, matvec_normalized_into};
 
 pub use crate::normalization::{
-    Centering, ColumnNormalization, ColumnNormalizationParams, ColumnNormalizationParamsView,
+    Centering, ColumnNormalization, ColumnNormalizationFitError, ColumnNormalizationOverrides,
+    ColumnNormalizationParams, ColumnNormalizationParamsError, ColumnNormalizationParamsView,
     ColumnNormalizationStats, FittedRowNormalization, InvalidFeatureRange, MinMaxFitError,
     MinMaxNormalization, NormalizationChain, NormalizationChainParams, NormalizationParams,
     NormalizationRecipe, PrepareNewSamples, QuantileRange, RowNormalization,

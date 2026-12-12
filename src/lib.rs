@@ -714,7 +714,8 @@ pub use indexed_rows::{IndexedRawColumn, IndexedRows};
 pub use intercept::WithIntercept;
 pub use matrix::LazyMatrix;
 pub use normalization::{
-    Centering, ColumnNormalization, ColumnNormalizationParams, ColumnNormalizationParamsView,
+    Centering, ColumnNormalization, ColumnNormalizationFitError, ColumnNormalizationOverrides,
+    ColumnNormalizationParams, ColumnNormalizationParamsError, ColumnNormalizationParamsView,
     ColumnNormalizationStats, FittedRowNormalization, InvalidFeatureRange, MinMaxFitError,
     MinMaxNormalization, NormalizationChain, NormalizationChainParams, NormalizationParams,
     NormalizationRecipe, PrepareNewSamples, QuantileRange, RowNormalization,

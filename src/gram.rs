@@ -149,17 +149,8 @@ pub(crate) fn validate_normalization<F: Scalar>(
     centers: Option<&[F]>,
     scales: Option<&[F]>,
 ) {
-    if let Some(centers) = centers {
-        assert_eq!(centers.len(), ncols, "centers length must equal ncols");
-    }
-    if let Some(scales) = scales {
-        assert_eq!(scales.len(), ncols, "scales length must equal ncols");
-        for (column, &scale) in scales.iter().enumerate() {
-            assert!(
-                scale != F::zero(),
-                "scale at column {column} must be nonzero"
-            );
-        }
+    if let Err(error) = crate::normalization::validate_column_parts(ncols, centers, scales) {
+        panic!("{error}");
     }
 }
 
