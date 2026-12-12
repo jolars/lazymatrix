@@ -61,6 +61,9 @@ pub trait ColumnStats<F: Scalar>: MatrixErrorType {
     fn col_quantile_ranges(&self, range: QuantileRange) -> Result<Vec<F>, Self::Error>;
 
     /// Column means `c_j = (Σ_i x_ij) / n`.
+    ///
+    /// A finite constant column returns its exact value, including when the raw
+    /// sum would round or overflow.
     fn col_means(&self) -> Result<Vec<F>, Self::Error>;
 
     /// Column standard deviations `√(Σ_i (x_ij − c_j)²/(n − df))`.
@@ -68,7 +71,8 @@ pub trait ColumnStats<F: Scalar>: MatrixErrorType {
     /// Centering-invariant, so this is also the standard deviation of the
     /// centered column. Implementations use a stable two-pass calculation.
     /// Use `df = 0` for population standard deviations or `df = 1` for sample
-    /// standard deviations. Columns with `n <= df` produce `NaN`.
+    /// standard deviations. Columns with `n <= df` produce `NaN`. Finite
+    /// constant columns with `n > df` have a standard deviation of zero.
     fn col_sds(&self, df: usize) -> Result<Vec<F>, Self::Error>;
 
     /// Column minima `min_i x_ij` of the un-centered column.

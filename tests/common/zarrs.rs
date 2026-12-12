@@ -183,6 +183,15 @@ fn missing_chunks_use_their_fill_value() {
 }
 
 #[test]
+fn finite_constant_fill_has_an_exact_mean_and_zero_sd() {
+    let array = ArrayBuilder::new(vec![3, 2], vec![2, 1], float32(), f32::MAX)
+        .build(Arc::new(MemoryStore::new()), "/constant")
+        .unwrap();
+    let matrix = ZarrMatrix::<_, f32>::try_new(array).unwrap();
+    common::check_constant_column_stats(&matrix, &[f32::MAX; 2]);
+}
+
+#[test]
 fn rectangular_reads_pack_values_and_reuse_only_the_buffer_prefix() {
     use lazymatrix::{MatrixShape, ReadBlock};
     for compressed in [false, true] {

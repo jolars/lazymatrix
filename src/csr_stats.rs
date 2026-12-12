@@ -57,12 +57,14 @@ where
 }
 
 pub(crate) fn means<F: Scalar, M: SparseRows<F> + ?Sized>(matrix: &M) -> Vec<F> {
-    let n = F::from_usize(matrix.nrows()).unwrap();
     reduce(
         matrix,
-        |_| F::zero(),
-        |_, sum, value| sum + value,
-        |_, sum, _| sum / n,
+        |_| crate::column_stats::ColumnMean::new(),
+        |_, mut mean, value| {
+            mean.add(value);
+            mean
+        },
+        |_, mean, missing| mean.finish(matrix.nrows(), missing),
     )
 }
 

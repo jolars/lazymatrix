@@ -428,8 +428,9 @@ fn means<F>(nrows: usize, ncols: usize, at: impl Fn(usize, usize) -> F) -> Vec<F
 where
     F: Scalar,
 {
-    let n = F::from_usize(nrows).unwrap();
-    collect_columns(ncols, |j| (0..nrows).map(|i| at(i, j)).sum::<F>() / n)
+    collect_columns(ncols, |j| {
+        crate::column_stats::entry_mean((0..nrows).map(|i| at(i, j)), nrows)
+    })
 }
 
 fn sds<F>(nrows: usize, ncols: usize, df: usize, at: impl Fn(usize, usize) -> F) -> Vec<F>

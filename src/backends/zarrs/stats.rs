@@ -1,9 +1,10 @@
 use super::{ZarrArray, ZarrMatrix, ZarrMatrixError};
+use crate::column_stats::ColumnMean;
 use crate::{Centering, ColumnNormalization, ColumnStats, MatrixShape, Scalar, Scaling};
 
 #[derive(Clone, Copy)]
 struct Reduction<F> {
-    sum: F,
+    mean: ColumnMean<F>,
     extrema: Option<(F, F)>,
     norm: F,
 }
@@ -11,7 +12,7 @@ struct Reduction<F> {
 impl<F: Scalar> Reduction<F> {
     fn new() -> Self {
         Self {
-            sum: F::zero(),
+            mean: ColumnMean::new(),
             extrema: None,
             norm: F::zero(),
         }
@@ -71,7 +72,7 @@ impl<A: ZarrArray<F>, F: Scalar> ZarrMatrix<A, F> {
         self.for_each_value(|_, col, value| {
             let state = &mut stats[col];
             if mean {
-                state.sum = state.sum + value;
+                state.mean.add(value);
             }
             if extrema {
                 state.extrema(value);
@@ -130,8 +131,12 @@ impl<A: ZarrArray<F>, F: Scalar> ColumnStats<F> for ZarrMatrix<A, F> {
                 spec.scale
             },
         )?;
-        let n = F::from_usize(self.nrows()).unwrap();
-        let means = mean.then(|| stats.iter().map(|s| s.sum / n).collect::<Vec<_>>());
+        let means = mean.then(|| {
+            stats
+                .iter()
+                .map(|s| s.mean.finish(self.nrows(), 0))
+                .collect::<Vec<_>>()
+        });
         let centers = match spec.center {
             Centering::None => None,
             Centering::Mean => means.clone(),
@@ -155,11 +160,10 @@ impl<A: ZarrArray<F>, F: Scalar> ColumnStats<F> for ZarrMatrix<A, F> {
     }
 
     fn col_means(&self) -> Result<Vec<F>, Self::Error> {
-        let n = F::from_usize(self.nrows()).unwrap();
         Ok(self
             .reductions(true, false, Scaling::None)?
             .iter()
-            .map(|s| s.sum / n)
+            .map(|s| s.mean.finish(self.nrows(), 0))
             .collect())
     }
     fn col_medians(&self) -> Result<Vec<F>, Self::Error> {

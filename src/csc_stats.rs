@@ -25,10 +25,9 @@ macro_rules! methods {
         crate::quantiles::buffered_stats_methods!(crate::quantiles::borrowed_columns);
 
         fn col_means(&self) -> Result<Vec<F>, Self::Error> {
-            let n = F::from_usize(self.nrows()).unwrap();
+            let nrows = self.nrows();
             Ok(crate::csc_stats::reduce(self, $coalesce, |_, vals| {
-                let sum: F = vals.iter().copied().sum();
-                sum / n
+                crate::column_stats::entry_mean(vals.iter().copied(), nrows)
             }))
         }
 

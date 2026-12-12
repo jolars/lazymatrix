@@ -5,7 +5,7 @@ use super::{
     Source, Stage,
 };
 use crate::{Centering, ColumnStats, MatrixErrorType, MatrixShape, QuantileRange, Scalar, Scaling};
-use num_traits::{Float, FromPrimitive, Zero};
+use num_traits::{Float, Zero};
 
 pub(super) struct Logical<'a, M, P> {
     data: &'a M,
@@ -175,11 +175,10 @@ where
             .unwrap())
     }
     fn col_means(&self) -> Result<Vec<P::Scalar>, M::Error> {
-        let n = P::Scalar::from_usize(self.nrows()).unwrap();
         Ok(self
             .summaries(None)?
             .into_iter()
-            .map(|s| s.sum / n)
+            .map(|s| crate::column_stats::mean_from_extrema(s.min, s.max, s.sum, self.nrows()))
             .collect())
     }
     fn col_sds(&self, df: usize) -> Result<Vec<P::Scalar>, M::Error> {

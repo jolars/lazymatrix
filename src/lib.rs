@@ -658,6 +658,7 @@ compile_error!("`zarrs_all` is internal; enable `zarrs` or a `zarrs_v*` feature"
 
 mod backends;
 mod column;
+mod column_stats;
 #[cfg(any(feature = "faer_all", feature = "nalgebra_all"))]
 mod csc_stats;
 #[cfg(any(feature = "faer_all", feature = "nalgebra_all"))]

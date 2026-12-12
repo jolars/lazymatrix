@@ -43,8 +43,7 @@ pub(crate) fn coalesced_column_values<'a, F: Scalar>(
 /// Computes a standard deviation from stored values and implicit zeros.
 #[cfg(any(feature = "faer_all", feature = "nalgebra_all"))]
 pub(crate) fn sparse_column_sd<F: Scalar>(values: &[F], nrows: usize, df: usize) -> F {
-    let n = F::from_usize(nrows).unwrap();
-    let mean = values.iter().copied().sum::<F>() / n;
+    let mean = crate::column_stats::entry_mean(values.iter().copied(), nrows);
     let stored_squared_deviations = values
         .iter()
         .map(|&value| {

@@ -13,7 +13,7 @@ methods](https://scikit-learn.org/stable/modules/preprocessing.html) as a
 coverage reference. Evaluate additions against the library's scope rather than
 assuming full API or numerical parity.
 
-- [ ] Preserve exact centers and zero standard deviations for finite constant
+- [x] Preserve exact centers and zero standard deviations for finite constant
   columns.
   - Cover dense, CSC, CSR, indexed, and chunked inputs, including implicit zeros
     and coalesced duplicates. Preserve undefined standard deviations when the

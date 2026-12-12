@@ -1843,9 +1843,44 @@ pub fn run_backend_suite<M, V>(
     normalization_statistic_dispatch(&build);
     column_sds_large_offset(&build);
     column_sds_degrees_of_freedom(&build);
+    let constants = build(&matrix_from_dense(vec![
+        vec![0.1, f64::MAX, 0.0, 0.1],
+        vec![0.1, f64::MAX, 0.0, 0.0],
+        vec![0.1, f64::MAX, 0.0, 0.1],
+    ]));
+    check_constant_column_stats(&constants, &[0.1, f64::MAX, 0.0]);
+    assert!(constants.col_sds(0).unwrap()[3] > 0.0);
     zero_scale_guard(&build, &to_v, &from_v);
     empty_and_nonfinite_stats(&build);
     shape_is_inferred(&build);
+}
+
+pub fn check_constant_column_stats<F: lazymatrix::Scalar, M: ColumnStats<F> + MatrixShape>(
+    matrix: &M,
+    constant_columns: &[F],
+) {
+    let ncols = constant_columns.len();
+    assert_eq!(&matrix.col_means().unwrap()[..ncols], constant_columns);
+    for df in [0, 1] {
+        assert_eq!(
+            &matrix.col_sds(df).unwrap()[..ncols],
+            vec![F::zero(); ncols]
+        );
+    }
+    let recipe = ColumnNormalization::standardize();
+    let (centers, scales) = matrix.normalization_stats(recipe).unwrap();
+    assert_eq!(&centers.unwrap()[..ncols], constant_columns);
+    assert_eq!(&scales.unwrap()[..ncols], vec![F::zero(); ncols]);
+    let fitted = recipe.fit(matrix).unwrap();
+    assert_eq!(&fitted.centers().unwrap()[..ncols], constant_columns);
+    assert_eq!(&fitted.scales().unwrap()[..ncols], vec![F::one(); ncols]);
+    assert!(
+        matrix
+            .col_sds(matrix.nrows())
+            .unwrap()
+            .iter()
+            .all(|v| v.is_nan())
+    );
 }
 
 struct ShrunkMean(f64);
@@ -5999,6 +6034,13 @@ where
         + ScaledSubSlice<f64>,
 {
     use lazymatrix::{IndexedRows, MatTransposeVecScaledInto, MatVecScaledInto};
+    let matrix = build(&matrix_from_dense(vec![
+        vec![0.1, 0.0],
+        vec![999.0, 1.0],
+        vec![0.1, 0.0],
+        vec![0.1, 0.0],
+    ]));
+    check_constant_column_stats(&IndexedRows::new(&matrix, &[0, 2, 3]), &[0.1, 0.0]);
     let read = |v: V| (0..v.len()).map(|i| v.get(i)).collect::<Vec<_>>();
     for (n, p, density) in [(7, 4, 0.3), (7, 4, 1.0), (0, 4, 0.0), (7, 0, 0.0)] {
         let tm = random_matrix(417, n, p, density);

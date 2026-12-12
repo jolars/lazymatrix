@@ -136,11 +136,10 @@ impl<M: IndexedRowSource<F>, F: Scalar> ColumnStats<F> for IndexedRows<'_, M, F>
             .unwrap())
     }
     fn col_means(&self) -> Result<Vec<F>, Self::Error> {
-        let n = F::from_usize(self.nrows()).unwrap();
         Ok(self
             .summaries(None)?
             .into_iter()
-            .map(|s| s.sum / n)
+            .map(|s| crate::column_stats::mean_from_extrema(s.min, s.max, s.sum, self.nrows()))
             .collect())
     }
     fn col_sds(&self, df: usize) -> Result<Vec<F>, Self::Error> {

@@ -121,12 +121,21 @@ where
     }
 
     fn col_means(&self) -> Result<Vec<F>, Self::Error> {
-        let n = F::from_usize(self.rows()).unwrap();
+        if self.is_csc() {
+            return Ok(collect_columns(self.cols(), |j| {
+                let range = self.indptr().outer_inds_sz(j);
+                let values = &self.data()[range];
+                crate::column_stats::entry_mean(values.iter().copied(), self.rows())
+            }));
+        }
         Ok(reduce_columns(
             self.view(),
-            |_| F::zero(),
-            |_, sum, v| sum + v,
-            |_, sum, _| sum / n,
+            |_| crate::column_stats::ColumnMean::new(),
+            |_, mut mean, value| {
+                mean.add(value);
+                mean
+            },
+            |_, mean, missing| mean.finish(self.rows(), missing),
         ))
     }
 

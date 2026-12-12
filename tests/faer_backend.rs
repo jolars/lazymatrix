@@ -402,6 +402,40 @@ macro_rules! backend_suite {
             }
 
             #[test]
+            fn constant_columns_are_detected_after_coalescing() {
+                use faer::sparse::SymbolicSparseColMat;
+                let csc = SparseColMat::new(
+                    SymbolicSparseColMat::new_unsorted_checked(
+                        3,
+                        2,
+                        vec![0, 6, 8],
+                        None,
+                        vec![2, 0, 1, 0, 2, 1, 1, 1],
+                    ),
+                    vec![0.05, 0.05, 0.05, 0.05, 0.05, 0.05, 1.0, -1.0],
+                );
+                let csr = SparseRowMat::new(
+                    SymbolicSparseRowMat::new_unsorted_checked(
+                        3,
+                        2,
+                        vec![0, 2, 6, 8],
+                        None,
+                        vec![0, 0, 1, 0, 1, 0, 0, 0],
+                    ),
+                    vec![0.05, 0.05, 1.0, 0.05, -1.0, 0.05, 0.05, 0.05],
+                );
+                common::check_constant_column_stats(&csc, &[0.1, 0.0]);
+                common::check_constant_column_stats(&csr, &[0.1, 0.0]);
+                let indexed = lazymatrix::IndexedRows::new(&csc, &[0, 1, 2]);
+                common::check_constant_column_stats(&indexed, &[0.1, 0.0]);
+                let recipe =
+                    ColumnNormalization::default().then(ColumnNormalization::standardize());
+                let fitted = LazyMatrix::new(&csc, recipe).unwrap();
+                assert_eq!(fitted.normalization().next().centers().unwrap(), [0.1, 0.0]);
+                assert_eq!(fitted.normalization().next().scales().unwrap(), [1.0, 1.0]);
+            }
+
+            #[test]
             fn csr_statistics_combine_duplicates_and_exclude_spare_capacity() {
                 use lazymatrix::{ColumnStats, MatTransposeVec, MatVec};
                 let symbolic = SymbolicSparseRowMat::new_unsorted_checked(

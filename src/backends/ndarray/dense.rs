@@ -337,9 +337,8 @@ where
     crate::quantiles::buffered_stats_methods!(crate::quantiles::dense_columns);
 
     fn col_means(&self) -> Result<Vec<F>, Self::Error> {
-        let n = F::from_usize(self.nrows()).unwrap();
         Ok(collect_columns(self.ncols(), |j| {
-            self.column(j).iter().copied().sum::<F>() / n
+            crate::column_stats::entry_mean(self.column(j).iter().copied(), self.nrows())
         }))
     }
 
