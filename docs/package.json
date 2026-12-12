@@ -20,13 +20,13 @@
     "@observablehq/plot": "0.6.19",
     "cheerio": "^1.2.0",
     "csv-parse": "^7.0.3",
-    "jsdom": "31.0.1",
+    "jsdom": "31.2.0",
     "katex": "0.19.1",
     "prettier": "^3.10.1",
     "turndown": "^7.2.5",
     "turndown-plugin-gfm": "^1.0.2",
     "vitepress": "1.6.4",
-    "wrangler": "4.172.1",
+    "wrangler": "4.173.1",
     "yaml": "2.9.1"
   }
 }
