@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.12.1](https://github.com/jolars/lazymatrix/compare/v0.12.0...v0.12.1) (2026-12-12)
+
+### Bug Fixes
+
+- **devenv:** use the locked pnpm on Linux ([`bd3133b`](https://github.com/jolars/lazymatrix/commit/bd3133b2b315f546752136ae1a34b337aae150dd))
+
 ## [0.12.0](https://github.com/jolars/lazymatrix/compare/v0.11.0...v0.12.0) (2026-11-11)
 
 ### Breaking changes
