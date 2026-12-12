@@ -17,4 +17,9 @@
       "follows": ["."],
     },
   },
+  "commit-overrides": {
+    "bd3133b2b315f546752136ae1a34b337aae150dd": {
+      "skip": true
+    }
+  },
 }
