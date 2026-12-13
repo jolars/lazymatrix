@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.13.0](https://github.com/jolars/lazymatrix/compare/v0.12.0...v0.13.0) (2026-12-13)
+
+### Features
+
+- add borrowed indexed column selections ([`688ba48`](https://github.com/jolars/lazymatrix/commit/688ba48a1a62924aeb1ff9be556f059fb5bf378c))
+- fuse weighted column sums and squared norms ([`181ea70`](https://github.com/jolars/lazymatrix/commit/181ea70cff7e7673bd19ca704790cbeaebf7a453))
+- add row-scaled operator products ([`d944577`](https://github.com/jolars/lazymatrix/commit/d94457745ab0eca7e0ef9d04befd80e791bf8638))
+- fit column normalization with partial overrides ([`62fa54e`](https://github.com/jolars/lazymatrix/commit/62fa54e0185d6e3b422a8328923ef5fb685b3b2a))
+- expose `LazyColumn::affine_parts` ([`4611124`](https://github.com/jolars/lazymatrix/commit/46111241065f154cf7a68940ddb3522c1e8cf96a)), fixes [#64](https://github.com/jolars/lazymatrix/issues/64)
+
+### Bug Fixes
+
+- preserve exact statistics for finite constant columns ([`58591c7`](https://github.com/jolars/lazymatrix/commit/58591c7c9f8b1209b4a66910bfd60534488e6549))
+- center dense column operations before accumulation ([`9c470b3`](https://github.com/jolars/lazymatrix/commit/9c470b3c3ffc07fa5c861dd59aca0d583ff86b10))
+
 ## [0.12.0](https://github.com/jolars/lazymatrix/compare/v0.11.0...v0.12.0) (2026-11-11)
 
 ### Breaking changes
