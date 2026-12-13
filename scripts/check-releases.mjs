@@ -1,13 +1,18 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const config = await readFile(
-  new URL("../versionary.jsonc", import.meta.url),
-  "utf8",
-);
+const executable = execFileSync("sh", ["-c", "command -v versionary"], {
+  encoding: "utf8",
+}).trim();
+const { loadConfig } = createRequire(executable)("versionary");
+const { config } = loadConfig(fileURLToPath(new URL("../", import.meta.url)));
+// Commit overrides refer to commits in the source repository's history.
+delete config["commit-overrides"];
 const cases = [
   {
     name: "Python-only fix",
@@ -65,7 +70,7 @@ for (const scenario of cases) {
   try {
     await mkdir(join(directory, "src"));
     await mkdir(join(directory, "python"));
-    await writeFile(join(directory, "versionary.jsonc"), config);
+    await writeFile(join(directory, "versionary.json"), JSON.stringify(config));
     await writeFile(
       join(directory, "Cargo.toml"),
       '[package]\nname = "lazymatrix"\nversion = "0.7.0"\nedition = "2024"\n',

@@ -128,8 +128,8 @@ tasks:
   release:check:
     desc: Validate Versionary configuration and coordinated release plans.
     cmds:
-      - npx --yes versionary@1.6.1 verify
-      - npx --yes --package versionary@1.6.1 node scripts/check-releases.mjs
+      - npx --yes versionary verify
+      - npx --yes --package versionary -- node scripts/check-releases.mjs
 
   website:install:
     desc: Install locked website dependencies.
