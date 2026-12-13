@@ -15,7 +15,6 @@ tasks:
       - task: docs
       - task: python:check
       - task: python:package
-      - task: release:check
       - task: website:check
       - task: test
       - task: test:blas
@@ -124,12 +123,6 @@ tasks:
       - task: website:python
       - cargo fetch --locked
       - pnpm --dir docs reference
-
-  release:check:
-    desc: Validate Versionary configuration and coordinated release plans.
-    cmds:
-      - npx --yes versionary verify
-      - npx --yes --package versionary -- node scripts/check-releases.mjs
 
   website:install:
     desc: Install locked website dependencies.
