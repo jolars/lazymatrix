@@ -280,28 +280,15 @@ where
         beta: F,
         out: &mut DVector<F>,
     ) -> Result<(), Self::Error> {
-        assert_eq!(
-            self.ncols(),
-            x.len(),
-            "matvec_scaled_into: dimension mismatch"
+        crate::dense_products::raw_matvec(
+            (self.nrows(), self.ncols()),
+            |i, j| self[(i, j)],
+            self.strides().0 <= self.strides().1,
+            alpha,
+            x,
+            beta,
+            out,
         );
-        assert_eq!(
-            self.nrows(),
-            out.len(),
-            "matvec_scaled_into: output dimension mismatch"
-        );
-        if alpha == F::zero() {
-            crate::traits::scale_output(beta, out);
-            return Ok(());
-        }
-        for i in 0..out.len() {
-            let product = alpha * (0..x.len()).map(|j| self[(i, j)] * x[j]).sum::<F>();
-            out[i] = if beta == F::zero() {
-                product
-            } else {
-                product + beta * out[i]
-            };
-        }
         Ok(())
     }
 
@@ -389,28 +376,15 @@ where
         beta: F,
         out: &mut DVector<F>,
     ) -> Result<(), Self::Error> {
-        assert_eq!(
-            self.nrows(),
-            x.len(),
-            "mat_transpose_vec_scaled_into: dimension mismatch"
+        crate::dense_products::raw_matvec(
+            (self.ncols(), self.nrows()),
+            |i, j| self[(j, i)],
+            self.strides().1 <= self.strides().0,
+            alpha,
+            x,
+            beta,
+            out,
         );
-        assert_eq!(
-            self.ncols(),
-            out.len(),
-            "mat_transpose_vec_scaled_into: output dimension mismatch"
-        );
-        if alpha == F::zero() {
-            crate::traits::scale_output(beta, out);
-            return Ok(());
-        }
-        for i in 0..out.len() {
-            let product = alpha * (0..x.len()).map(|j| self[(j, i)] * x[j]).sum::<F>();
-            out[i] = if beta == F::zero() {
-                product
-            } else {
-                product + beta * out[i]
-            };
-        }
         Ok(())
     }
 

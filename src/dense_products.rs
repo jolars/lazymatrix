@@ -1,4 +1,4 @@
-//! Center dense entries before summation without materializing a design matrix.
+//! Layout-aware dense vector products with bounded workspace.
 
 use crate::{Scalar, VectorView, VectorViewMut};
 
@@ -38,6 +38,94 @@ fn write<F: Scalar, Y: VectorViewMut<F> + ?Sized>(
             product + beta * out.get(i)
         },
     );
+}
+
+#[cfg(any(feature = "faer_all", feature = "nalgebra_all"))]
+pub(crate) fn raw_matvec<F: Scalar>(
+    (rows, columns): (usize, usize),
+    at: impl Fn(usize, usize) -> F,
+    column_major: bool,
+    alpha: F,
+    x: &impl VectorView<F>,
+    beta: F,
+    out: &mut impl VectorViewMut<F>,
+) {
+    assert_eq!(x.len(), columns, "matvec_scaled_into: dimension mismatch");
+    assert_eq!(
+        out.len(),
+        rows,
+        "matvec_scaled_into: output dimension mismatch"
+    );
+    if alpha == F::zero() {
+        crate::traits::scale_output(beta, out);
+    } else if column_major && rows > 1 && columns > 1 {
+        raw_panels(
+            (rows, columns),
+            at,
+            std::iter::empty::<F>().sum(),
+            alpha,
+            x,
+            beta,
+            out,
+        );
+    } else {
+        for i in 0..rows {
+            let sum = (0..columns).map(|j| at(i, j) * x.get(j)).sum();
+            write(out, i, sum, alpha, beta);
+        }
+    }
+}
+
+// Use the original reduction's initial value so an all-zero sum keeps its
+// sign. ndarray's strided dot starts at zero, while the other adapters use Sum.
+pub(crate) fn raw_panels<F: Scalar>(
+    shape: (usize, usize),
+    at: impl Fn(usize, usize) -> F,
+    initial: F,
+    alpha: F,
+    x: &impl VectorView<F>,
+    beta: F,
+    out: &mut impl VectorViewMut<F>,
+) {
+    forward_panels(
+        shape,
+        initial,
+        |j| {
+            let coefficient = x.get(j);
+            let at = &at;
+            move |i| at(i, j) * coefficient
+        },
+        alpha,
+        beta,
+        out,
+    );
+}
+
+fn forward_panels<F, Y, Terms>(
+    (rows, columns): (usize, usize),
+    initial: F,
+    column_terms: impl Fn(usize) -> Terms,
+    alpha: F,
+    beta: F,
+    out: &mut Y,
+) where
+    F: Scalar,
+    Y: VectorViewMut<F> + ?Sized,
+    Terms: Fn(usize) -> F,
+{
+    for start in (0..rows).step_by(PANEL) {
+        let height = PANEL.min(rows - start);
+        let mut sums = [initial; PANEL];
+        for j in 0..columns {
+            let term = column_terms(j);
+            for (offset, sum) in sums[..height].iter_mut().enumerate() {
+                *sum = *sum + term(start + offset);
+            }
+        }
+        for (offset, sum) in sums[..height].iter().enumerate() {
+            write(out, start + offset, *sum, alpha, beta);
+        }
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -188,22 +276,19 @@ fn panel_product<F, N, X, Y, At, const SCALED: bool, const TRANSPOSE: bool>(
     // reduction. Scratch stays bounded, and alpha and beta are applied once.
     // Seed with Sum's identity to preserve the scalar path's signed zeros.
     if !TRANSPOSE {
-        for start in (0..rows).step_by(PANEL) {
-            let height = PANEL.min(rows - start);
-            let mut sums = [std::iter::empty::<F>().sum::<F>(); PANEL];
-            for j in 0..columns {
+        forward_panels(
+            (rows, columns),
+            std::iter::empty::<F>().sum(),
+            |j| {
                 let parameters = panel_parameters::<F, N, SCALED>(j, centers, scales);
                 let coefficient = x.get(j);
-                for (offset, sum) in sums[..height].iter_mut().enumerate() {
-                    *sum = *sum
-                        + panel_normalized::<F, SCALED>(at(start + offset, j), parameters)
-                            * coefficient;
-                }
-            }
-            for (offset, sum) in sums[..height].iter().enumerate() {
-                write(out, start + offset, *sum, alpha, beta);
-            }
-        }
+                let at = &at;
+                move |i| panel_normalized::<F, SCALED>(at(i, j), parameters) * coefficient
+            },
+            alpha,
+            beta,
+            out,
+        );
     } else {
         for start in (0..columns).step_by(PANEL) {
             let width = PANEL.min(columns - start);

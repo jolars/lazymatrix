@@ -305,6 +305,8 @@
 //!
 //! BLAS can accelerate `f32` and `f64` uncentered vector and batched products,
 //! eager products, and finite weighted Gram products when memory layouts permit.
+//! If another dependency enables ndarray's BLAS support, also enable the
+//! corresponding LazyMatrix BLAS feature to use GEMV for uncentered products.
 //! Centered lazy vector and batched products use directly centered Rust kernels
 //! to preserve small variations around large offsets. BLAS threading is
 //! controlled by the provider independently of `parallel`.

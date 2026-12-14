@@ -11,6 +11,52 @@ use crate::traits::{
     MatVecInto, MatVecScaledInto, MatrixShape, RawColumns, Scalar,
 };
 
+fn raw_matvec<F, S, X, Y>(
+    matrix: &ArrayBase<S, Ix2>,
+    alpha: F,
+    x: &ArrayBase<X, Ix1>,
+    beta: F,
+    out: &mut ArrayBase<Y, Ix1>,
+) where
+    F: Scalar + 'static,
+    S: Data<Elem = F>,
+    X: Data<Elem = F>,
+    Y: DataMut<Elem = F>,
+{
+    let (rows, cols) = matrix.dim();
+    assert_eq!(cols, x.len(), "matvec_scaled_into: dimension mismatch");
+    assert_eq!(
+        rows,
+        out.len(),
+        "matvec_scaled_into: output dimension mismatch"
+    );
+    if alpha == F::zero() {
+        crate::traits::scale_output(beta, out);
+        return;
+    }
+    // Keep GEMV for opt-in BLAS and ndarray's existing reductions for strided
+    // matrices and products that already read contiguous rows.
+    let columns = if !super::BLAS && rows > 1 && cols > 1 && matrix.strides() == [1, rows as isize]
+    {
+        matrix.as_slice_memory_order()
+    } else {
+        None
+    };
+    if let Some(values) = columns {
+        crate::dense_products::raw_panels(
+            (rows, cols),
+            |i, j| values[j * rows + i],
+            F::zero(),
+            alpha,
+            x,
+            beta,
+            out,
+        );
+    } else {
+        general_mat_vec_mul(alpha, matrix, x, beta, out);
+    }
+}
+
 impl<F: Scalar, S: Data<Elem = F>> crate::RowStats<F> for ArrayBase<S, Ix2> {
     crate::row_normalization::dense_stats!();
 }
@@ -175,25 +221,7 @@ where
         beta: F,
         out: &mut ArrayBase<Y, Ix1>,
     ) -> Result<(), Self::Error> {
-        assert_eq!(
-            self.ncols(),
-            x.len(),
-            "matvec_scaled_into: dimension mismatch"
-        );
-        assert_eq!(
-            self.nrows(),
-            out.len(),
-            "matvec_scaled_into: output dimension mismatch"
-        );
-        if alpha == F::zero() {
-            if beta == F::zero() {
-                out.fill(F::zero());
-            } else if beta != F::one() {
-                out.mapv_inplace(|value| beta * value);
-            }
-            return Ok(());
-        }
-        general_mat_vec_mul(alpha, self, x, beta, out);
+        raw_matvec(self, alpha, x, beta, out);
         Ok(())
     }
 
@@ -282,25 +310,7 @@ where
         beta: F,
         out: &mut ArrayBase<Y, Ix1>,
     ) -> Result<(), Self::Error> {
-        assert_eq!(
-            self.nrows(),
-            x.len(),
-            "mat_transpose_vec_scaled_into: dimension mismatch"
-        );
-        assert_eq!(
-            self.ncols(),
-            out.len(),
-            "mat_transpose_vec_scaled_into: output dimension mismatch"
-        );
-        if alpha == F::zero() {
-            if beta == F::zero() {
-                out.fill(F::zero());
-            } else if beta != F::one() {
-                out.mapv_inplace(|value| beta * value);
-            }
-            return Ok(());
-        }
-        general_mat_vec_mul(alpha, &self.t(), x, beta, out);
+        raw_matvec(&self.t(), alpha, x, beta, out);
         Ok(())
     }
 

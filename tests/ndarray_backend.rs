@@ -398,10 +398,10 @@ macro_rules! backend_suite {
             fn ndarray_backend_suite() {
                 for build in [build, build_fortran] {
                     common::run_gram_suite(build);
+                    common::run_fused_suite(build, |v| Array1::from_vec(v.to_vec()));
                     common::run_materialization_suite(build);
                 common::run_materialization_suite(build_fortran);
                 common::run_eager_product_suite::<_, Array2<f64>, _>(build, |v| Array1::from_vec(v.to_vec()), |v| v.to_vec());
-                common::run_fused_suite(build, |v| Array1::from_vec(v.to_vec()));
                 common::run_dense_centered_product_suite(build, |v| Array1::from_vec(v.to_vec()));
                     common::run_column_pipeline_suite(build, |values| Array1::from_vec(values.to_vec()));
                 common::run_backend_suite(build, |v| Array1::from_vec(v.to_vec()), |v| v.to_vec());
@@ -824,6 +824,41 @@ macro_rules! backend_suite {
                         &storage.slice_mut(s![..;-2, ..;2]), &dense, vec![1e12; 3], scales,
                         &[0.3, -0.1, 0.7], &[0.25; 7], |v| Array1::from_vec(v.to_vec()),
                     );
+                }
+            }
+
+            #[test]
+            fn uncentered_products_overwrite_strided_outputs_across_panel_boundaries() {
+                use lazymatrix::{MatTransposeVecScaledInto, MatVecScaledInto};
+                use ndarray::ShapeBuilder;
+
+                let columns = Array2::from_shape_fn((131, 133).f(), |(i, j)| {
+                    ((i + 3 * j) % 17) as f64 - 8.0
+                });
+                for matrix in [columns.view(), columns.t(), columns.slice(s![.., ..;-1])] {
+                    let (rows, cols) = matrix.dim();
+                    let x = Array1::from_shape_fn(2 * cols, |i| (i % 7) as f64 - 3.0);
+                    let x = x.slice(s![..;2]);
+                    let u = Array1::from_shape_fn(2 * rows, |i| (i % 11) as f64 - 5.0);
+                    let u = u.slice(s![..;-2]);
+                    for scales in [None, Some((0..cols).map(|j| [2.0, -0.5][j % 2]).collect())] {
+                        let lazy = LazyMatrix::from_column_parts(matrix, None, scales);
+                        let scale = |j| lazy.normalization().scales().map_or(1.0, |s| s[j]);
+                        let mut forward = Array1::from_elem(2 * rows, f64::NAN);
+                        let mut transpose = Array1::from_elem(2 * cols, f64::NAN);
+                        lazy.matvec_scaled_into(2.0, &x, 0.0, &mut forward.slice_mut(s![..;-2])).unwrap();
+                        lazy.mat_transpose_vec_scaled_into(-2.0, &u, 0.0, &mut transpose.slice_mut(s![..;2])).unwrap();
+                        for (i, &actual) in forward.slice(s![..;-2]).iter().enumerate() {
+                            let expected: f64 = (0..cols).map(|j| matrix[(i, j)] * (x[j] / scale(j))).sum();
+                            assert_eq!(actual, 2.0 * expected);
+                        }
+                        for (j, &actual) in transpose.slice(s![..;2]).iter().enumerate() {
+                            let expected: f64 = (0..rows).map(|i| matrix[(i, j)] * u[i]).sum();
+                            assert_eq!(actual, -2.0 * (expected / scale(j)));
+                        }
+                        assert!(forward.slice(s![..;2]).iter().all(|v| v.is_nan()));
+                        assert!(transpose.slice(s![1..;2]).iter().all(|v| v.is_nan()));
+                    }
                 }
             }
 

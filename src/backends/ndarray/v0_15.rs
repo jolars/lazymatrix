@@ -1,5 +1,7 @@
 use crate::ndarray_0_15 as ndarray;
 
+const BLAS: bool = cfg!(feature = "ndarray_v0_15-blas");
+
 #[path = "dense.rs"]
 mod dense;
 #[path = "gram.rs"]

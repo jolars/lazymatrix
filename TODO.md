@@ -321,18 +321,10 @@ with single-axis fitting and reuse before introducing fitted pipelines.
 
 ## Column kernel performance
 
-- [ ] Improve dense forward and transpose products for raw and scale-only
-  designs.
-  - Follow the storage layout for contiguous matrices and retain the numerical
-    behavior of strided views. Compare reusable borrowed input and output
-    buffers with backend-owned vectors, including the cost of copying between
-    them in Shrinkage.
-  - On an 8,192 × 256 column-major design standardized before fitting, a
-    single-thread Shrinkage proximal-gradient probe with LazyMatrix 0.13 took
-    738–849 ms with the pure-Rust adapters and 20 ms with ndarray and OpenBLAS.
-    All fits took 65 updates. With automatic normalization, the same workload
-    took about 48 ms across the tested backends. Profile each product direction
-    and use OpenBLAS as a control.
+- [x] Improve dense forward and transpose products for raw and scale-only
+  designs. Bounded panels follow the storage layout and preserve each output's
+  accumulation order. The [benchmarks](benches/dense_products/uncentered.md)
+  compare buffers, OpenBLAS, and the Shrinkage fit.
 
 - [x] Compute weighted column sums and squared norms into reusable outputs.
   - `LazyMatrix::weighted_column_sums_and_squared_norms_into` shares traversal

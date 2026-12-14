@@ -177,35 +177,6 @@ impl<F: Scalar> RawColumns<F> for MatRef<'_, F> {
     }
 }
 
-fn matvec_scaled_into<F: Scalar>(
-    nrows: usize,
-    ncols: usize,
-    at: impl Fn(usize, usize) -> F,
-    alpha: F,
-    x: &Col<F>,
-    beta: F,
-    out: &mut Col<F>,
-) {
-    assert_eq!(ncols, x.nrows(), "matvec_scaled_into: dimension mismatch");
-    assert_eq!(
-        nrows,
-        out.nrows(),
-        "matvec_scaled_into: output dimension mismatch"
-    );
-    if alpha == F::zero() {
-        crate::traits::scale_output(beta, out);
-        return;
-    }
-    for i in 0..nrows {
-        let product = alpha * (0..ncols).map(|j| at(i, j) * x[j]).sum::<F>();
-        out[i] = if beta == F::zero() {
-            product
-        } else {
-            product + beta * out[i]
-        };
-    }
-}
-
 macro_rules! impl_dense_ops {
     ($matrix:ty) => {
         impl<F: Scalar> MatVec<Col<F>> for $matrix {
@@ -263,10 +234,10 @@ macro_rules! impl_dense_ops {
                 beta: F,
                 out: &mut Col<F>,
             ) -> Result<(), Self::Error> {
-                matvec_scaled_into(
-                    self.nrows(),
-                    self.ncols(),
+                crate::dense_products::raw_matvec(
+                    (self.nrows(), self.ncols()),
                     |i, j| self[(i, j)],
+                    self.row_stride().unsigned_abs() <= self.col_stride().unsigned_abs(),
                     alpha,
                     x,
                     beta,
@@ -307,10 +278,10 @@ macro_rules! impl_dense_ops {
                 beta: F,
                 out: &mut Col<F>,
             ) -> Result<(), Self::Error> {
-                matvec_scaled_into(
-                    self.ncols(),
-                    self.nrows(),
+                crate::dense_products::raw_matvec(
+                    (self.ncols(), self.nrows()),
                     |i, j| self[(j, i)],
+                    self.col_stride().unsigned_abs() <= self.row_stride().unsigned_abs(),
                     alpha,
                     x,
                     beta,
