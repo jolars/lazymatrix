@@ -191,6 +191,9 @@
 //! [`LazyMatrix::select_columns`] borrows an index slice for a fitted
 //! column-normalized design. [`ColumnSelection`] preserves the supplied order
 //! and repetitions, with compact forward inputs and transpose outputs.
+//! [`LazyMatrix::select_rows`] borrows strictly increasing, unique row indices
+//! from a fitted column-normalized matrix. It retains all columns and uses the
+//! parent's fitted parameters, with compact forward outputs and transpose inputs.
 //!
 //! # Fit normalization on selected raw rows
 //!

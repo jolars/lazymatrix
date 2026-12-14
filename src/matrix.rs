@@ -1,6 +1,7 @@
 use crate::column::{LazyColumn, LazySparseColumn, SparseColumnRef};
 use crate::normalization::{
-    ColumnNormalizationParams, NormalizationParams, NormalizationRecipe, RowNormalizationParams,
+    ColumnNormalizationParams, ColumnNormalizationParamsView, NormalizationParams,
+    NormalizationRecipe, RowNormalizationParams,
 };
 use crate::row::LazyRow;
 use crate::traits::{
@@ -9,6 +10,7 @@ use crate::traits::{
     Scalar, ScaledSubSlice, SparseColumns, SparseRows, SubScalarAssign, SumEntries, VectorOwned,
     VectorView, VectorViewMut,
 };
+use crate::{IndexedRowSource, IndexedRows};
 
 mod columns;
 mod eager;
@@ -166,6 +168,27 @@ impl<M: MatrixShape, F: Scalar> LazyMatrix<M, ColumnNormalizationParams<F>> {
 }
 
 impl<M: MatrixShape, F: Scalar, S: AsRef<[F]>> LazyMatrix<M, ColumnNormalizationParams<F, S>> {
+    /// Borrow selected rows using this matrix's fitted column normalization.
+    ///
+    /// The selection retains every column. Its local row `i` refers to
+    /// `rows[i]` in this matrix. Construction borrows the indices, storage,
+    /// and fitted parameters without reading entries, allocating, or refitting.
+    /// Empty selections are valid. See [`IndexedRows`] for traversal costs.
+    ///
+    /// # Panics
+    /// Panics unless the row indices are strictly increasing, unique, and in bounds.
+    pub fn select_rows<'a>(
+        &'a self,
+        rows: &'a [usize],
+    ) -> LazyMatrix<IndexedRows<'a, &'a M, F>, ColumnNormalizationParamsView<'a, F>>
+    where
+        M: IndexedRowSource<F>,
+    {
+        self.normalization
+            .view()
+            .apply(IndexedRows::new(&self.data, rows))
+    }
+
     /// Borrow one lazily normalized column without copying.
     pub fn column(&self, j: usize) -> LazyColumn<M::Column<'_>, F>
     where

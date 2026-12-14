@@ -168,7 +168,11 @@ assuming full API or numerical parity.
     compares bounded panels with packing. The [SLOPE
     example](examples/slope_primitives.rs) supplies signed groups and checks a
     reduced semismooth Newton solve.
-- [ ] Evaluate indexed logical row selections.
+- [x] Add borrowed indexed rows for column-normalized matrices.
+  - `LazyMatrix::select_rows` borrows strictly increasing, unique row indices
+    and the parent's fitted column parameters. It uses the same dense, CSC,
+    and CSR traversal as raw indexed rows.
+- [ ] Evaluate indexed logical rows for row normalization and ordered chains.
 - [x] Add raw indexed-row selection for fitting normalization on a subset.
   - `IndexedRows::new(source, indices)` selects raw rows before fitting, without
     copying dense, CSC, or CSR designs. It supports every in-memory backend

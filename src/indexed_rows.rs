@@ -237,7 +237,8 @@ macro_rules! products {
             fn $norm_into<N: Scalar>(&self, x: &X, centers: Option<&[N]>, scales: Option<&[N]>, out: &mut Y)
                 -> Result<(), Self::Error>
             where X: $($input_bounds)*, Y: $($output_bounds)* {
-                if M::IS_DENSE && centers.is_some() {
+                // An empty transpose has no entries to center or scale.
+                if ($transpose && self.rows.is_empty()) || (M::IS_DENSE && centers.is_some()) {
                     self.product($transpose, x, out, centers, scales)
                 } else {
                     crate::traits::$norm_into(self, x, centers, scales, out)
@@ -268,6 +269,9 @@ macro_rules! products {
             }
             fn $try_norm(&self, alpha: F, x: &X, beta: F, centers: Option<&[F]>, scales: Option<&[F]>, out: &mut Y)
                 -> Option<Result<(), Self::Error>> {
+                if $transpose && self.rows.is_empty() {
+                    return Some(self.$scaled_fn(alpha, x, beta, out));
+                }
                 if !M::IS_DENSE || centers.is_none() { return None; }
                 let mut scratch = vec![F::zero(); out.len()];
                 let result = if alpha == F::zero() {

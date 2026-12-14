@@ -6338,7 +6338,7 @@ fn submatrix_sparse_rows_match_storage<M: SparseRows<f64>>(matrix: &M) {
     }
 }
 
-/// Compare raw indexed rows with explicit subsets, including fitted prediction data.
+/// Check raw and fitted indexed row selections against explicit subsets.
 pub fn run_indexed_rows_suite<M, V>(build: impl Fn(&TestMatrix) -> M, to_v: impl Fn(&[f64]) -> V)
 where
     M: ColumnStats<f64> + lazymatrix::IndexedRowSource<f64> + MatVec<V> + MatTransposeVec<V>,
@@ -6353,6 +6353,55 @@ where
         + ScaledSubSlice<f64>,
 {
     use lazymatrix::{IndexedRows, MatTransposeVecScaledInto, MatVecScaledInto};
+    let matrix = build(&matrix_from_dense(vec![
+        vec![1.0, 0.0],
+        vec![100.0, 200.0],
+        vec![0.0, 4.0],
+    ]));
+    let fitted = LazyMatrix::from_column_parts(matrix, Some(vec![1.0, 2.0]), Some(vec![2.0, -2.0]));
+    let selection = fitted.select_rows(&[0, 2]);
+    assert_eq!((selection.nrows(), selection.ncols()), (2, 2));
+    assert_eq!(selection.data().row_indices(), &[0, 2]);
+    assert!(std::ptr::eq(*selection.data().source(), fitted.data()));
+    assert!(std::ptr::eq(
+        selection.normalization().centers().unwrap(),
+        fitted.normalization().centers().unwrap(),
+    ));
+    let v = vec![2.0, 3.0];
+    let u = vec![4.0, 2.0];
+    assert_eq!(selection.matvec(&v).unwrap(), [3.0, -4.0]);
+    assert_eq!(selection.mat_transpose_vec(&u).unwrap(), [-1.0, 2.0]);
+    let mut out = vec![f64::NAN; 2];
+    selection.matvec_into(&v, &mut out).unwrap();
+    assert_eq!(out, [3.0, -4.0]);
+    selection
+        .mat_transpose_vec_scaled_into(-2.0, &u, 0.5, &mut out)
+        .unwrap();
+    assert_eq!(out, [3.5, -6.0]);
+    assert_eq!(selection.select_rows(&[1]).matvec(&v).unwrap(), [-4.0]);
+
+    let fitted = LazyMatrix::from_column_parts(
+        fitted.data(),
+        Some(vec![f64::INFINITY, 0.0]),
+        Some(vec![1.0, f64::NAN]),
+    );
+    let empty = fitted.select_rows(&[]);
+    let u = Vec::new();
+    assert_eq!(empty.mat_transpose_vec(&u).unwrap(), [0.0, 0.0]);
+    out.fill(f64::NAN);
+    empty.mat_transpose_vec_into(&u, &mut out).unwrap();
+    assert_eq!(out, [0.0, 0.0]);
+    out.fill(3.0);
+    empty
+        .mat_transpose_vec_scaled_into(2.0, &u, -1.0, &mut out)
+        .unwrap();
+    assert_eq!(out, [-3.0, -3.0]);
+    out.fill(f64::NAN);
+    empty
+        .mat_transpose_vec_scaled_with_workspace(2.0, &u, 0.0, &mut out, &mut vec![f64::NAN; 2])
+        .unwrap();
+    assert_eq!(out, [0.0, 0.0]);
+
     let matrix = build(&matrix_from_dense(vec![
         vec![0.1, 0.0],
         vec![999.0, 1.0],
@@ -6483,7 +6532,12 @@ where
                         }
                     }
                     let want = read(expected.matvec(&to_v(&x)).unwrap());
-                    let want_t = read(expected.mat_transpose_vec(&to_v(&u)).unwrap());
+                    let want_t = if rows.is_empty() {
+                        // The empty dot product is zero even if a fitted parameter is undefined.
+                        vec![0.0; p]
+                    } else {
+                        read(expected.mat_transpose_vec(&to_v(&u)).unwrap())
+                    };
                     assert_quantile_values(&fitted.matvec(&x).unwrap(), &want, EPS);
                     assert_quantile_values(&fitted.mat_transpose_vec(&u).unwrap(), &want_t, EPS);
                     let mut out = vec![f64::NAN; rows.len()];
