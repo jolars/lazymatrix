@@ -308,7 +308,31 @@ with single-axis fitting and reuse before introducing fitted pipelines.
     versus column semantics are ambiguous, and the general case needs a low-rank
     expression rather than altered normalization metadata.
 
+- [ ] Prototype matrix-free weighted normal equations with a Shrinkage
+  semismooth Newton or ADMM consumer.
+  - Compose forward and transpose products with row weights and a diagonal
+    shift. Reuse caller-owned buffers and use weighted squared column norms for
+    a diagonal preconditioner. Exercise indexed columns, implicit sparse zeros,
+    and a free intercept.
+  - Compare operator application with explicit assembly on small systems. In
+    Shrinkage, compare reusable dense and sparse factors, measure fill, and test
+    numeric refactorization when the sparsity pattern stays fixed. Keep factor
+    caches, proximal Jacobians, and solver state in the consumer.
+
 ## Column kernel performance
+
+- [ ] Improve dense forward and transpose products for raw and scale-only
+  designs.
+  - Follow the storage layout for contiguous matrices and retain the numerical
+    behavior of strided views. Compare reusable borrowed input and output
+    buffers with backend-owned vectors, including the cost of copying between
+    them in Shrinkage.
+  - On an 8,192 × 256 column-major design standardized before fitting, a
+    single-thread Shrinkage proximal-gradient probe with LazyMatrix 0.13 took
+    738–849 ms with the pure-Rust adapters and 20 ms with ndarray and OpenBLAS.
+    All fits took 65 updates. With automatic normalization, the same workload
+    took about 48 ms across the tested backends. Profile each product direction
+    and use OpenBLAS as a control.
 
 - [x] Compute weighted column sums and squared norms into reusable outputs.
   - `LazyMatrix::weighted_column_sums_and_squared_norms_into` shares traversal
@@ -546,6 +570,14 @@ with single-axis fitting and reuse before introducing fitted pipelines.
   - Centered CSC forward products apply one shared offset across the
     selection. [Measurements](benches/column_selection/README.md) cover
     kernel costs, workspace, and complete Shrinkage screening fits.
+- [ ] Add weighted Gram products and weighted sums for indexed logical columns.
+  - Use the parent's fitted normalization, preserve the selection order and
+    repeated indices, and reuse caller-owned scratch. Preserve implicit zeros
+    and signed weights, and exercise the weighted cross terms for an intercept.
+  - Benchmark Gram assembly separately from factorization. Compare bounded
+    panels with packing the selected columns when they fit in memory. Evaluate
+    compact signed column aggregates with a SLOPE semismooth Newton consumer
+    that supplies the groups and signs.
 - [ ] Evaluate indexed logical row selections.
 - [x] Add raw indexed-row selection for fitting normalization on a subset.
   - `IndexedRows::new(source, indices)` selects raw rows before fitting, without
@@ -570,6 +602,15 @@ with single-axis fitting and reuse before introducing fitted pipelines.
     in Shrinkage.
 - [ ] Expose submatrix selection in Python after defining indexing and
   ownership.
+
+## Rust version compatibility
+
+- [ ] Evaluate a Rust 1.83 build with ndarray and sprs for downstream R
+  packages.
+  - A Shrinkage R package probe built and passed its tests with ndarray 0.17.2
+    and sprs 0.11.3 after patching the Shrinkage and LazyMatrix manifests. Check
+    whether LazyMatrix can support this combination alongside newer sprs
+    releases. Verify a locked downstream build with Cargo and rustc 1.83.
 
 ## Surface ownership decisions
 
