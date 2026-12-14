@@ -1,16 +1,16 @@
 {
   "manifest-version": 1,
-  "baseline-sha": "f13319d74d1e937259c3031e1ba93f9b24e7c07f",
+  "baseline-sha": "93316de9970115911a77c0c245d09ed733fb2036",
   "release-targets": [
     {
       "path": ".",
-      "version": "0.13.0",
-      "tag": "v0.13.0"
+      "version": "0.14.0",
+      "tag": "v0.14.0"
     },
     {
       "path": "python",
-      "version": "0.6.0",
-      "tag": "python-v0.6.0",
+      "version": "0.7.0",
+      "tag": "python-v0.7.0",
       "dependencies": [
         "."
       ]
@@ -19,13 +19,13 @@
   "pending-release-targets": [
     {
       "path": ".",
-      "version": "0.13.0",
-      "tag": "v0.13.0"
+      "version": "0.14.0",
+      "tag": "v0.14.0"
     },
     {
       "path": "python",
-      "version": "0.6.0",
-      "tag": "python-v0.6.0",
+      "version": "0.7.0",
+      "tag": "python-v0.7.0",
       "dependencies": [
         "."
       ]
