@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.14.0](https://github.com/jolars/lazymatrix/compare/v0.13.0...v0.14.0) (2026-12-14)
+
+### Features
+
+- add weighted products for indexed columns ([`93316de`](https://github.com/jolars/lazymatrix/commit/93316de9970115911a77c0c245d09ed733fb2036))
+
+### Bug Fixes
+
+- **deps:** patch vulnerable CSS selector dependency ([`2455d4b`](https://github.com/jolars/lazymatrix/commit/2455d4bd8fc2a1b9776453ac31c9865efd53eabe))
+
+### Performance Improvements
+
+- follow storage layout in uncentered dense products ([`f0a1213`](https://github.com/jolars/lazymatrix/commit/f0a121343df349a553a4d807cee95f3a08f92bb7))
+
 ## [0.13.0](https://github.com/jolars/lazymatrix/compare/v0.12.0...v0.13.0) (2026-12-13)
 
 ### Features
