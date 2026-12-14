@@ -5804,9 +5804,15 @@ pub fn run_column_selection_suite<M, V>(
     M: RawColumns<f64> + lazymatrix::MatrixErrorType,
     V: lazymatrix::VectorOwned<f64, Owned = V> + lazymatrix::VectorViewMut<f64>,
 {
-    use lazymatrix::{ColumnNormalizationParams, MatTransposeVecScaledInto, MatVecScaledInto};
+    use lazymatrix::{
+        ColumnNormalizationParams, MatTransposeVecScaledInto, MatVecScaledInto,
+        WeightedColumnWorkspace, WeightedGramInto, WeightedGramWorkspace, WithIntercept,
+    };
 
-    for (nrows, ncols) in [(7, 5), (0, 5), (7, 0), (0, 0)] {
+    let mut gram_workspace = WeightedGramWorkspace::new();
+    let mut column_workspace = WeightedColumnWorkspace::new();
+
+    for (nrows, ncols) in [(7, 5), (0, 5), (7, 0), (0, 0), (35, 5)] {
         let tm = random_matrix(421, nrows, ncols, 0.4);
         let matrix = build(&tm);
         for centered in [false, true] {
@@ -5815,7 +5821,11 @@ pub fn run_column_selection_suite<M, V>(
             let params = ColumnNormalizationParams::from_parts(ncols, centers, scales);
             let parent = params.view().apply(&matrix);
             let dense = materialize(&tm.dense, params.centers(), params.scales());
-            let indices = if ncols > 0 { &[4, 0, 4, 2][..] } else { &[] };
+            let indices: Vec<_> = (0..if nrows == 35 { 35 } else { 4 })
+                .filter(|_| ncols > 0)
+                .map(|j| [4, 0, 4, 2][j % 4])
+                .collect();
+            let indices = indices.as_slice();
             for selection in [indices, &[]] {
                 let view = parent.select_columns(selection);
                 assert!(std::ptr::eq(view.as_inner(), &parent));
@@ -5825,6 +5835,34 @@ pub fn run_column_selection_suite<M, V>(
                     .iter()
                     .map(|row| selection.iter().map(|&j| row[j]).collect())
                     .collect();
+                let p = selection.len();
+                let weighted: Vec<_> = (0..nrows).map(|i| [-0.5, 0., 2.][i % 3]).collect();
+                let mut gram = GramOutput(vec![vec![f64::NAN; p]; p]);
+                view.weighted_gram_with_workspace(&weighted, &mut gram, &mut gram_workspace)
+                    .unwrap();
+                assert_gram(&gram, &expected, &weighted);
+                let mut sums = vec![f64::NAN; p];
+                let mut diagonal = vec![f64::NAN; p];
+                view.weighted_column_sums_and_squared_norms_with_workspace(
+                    &weighted,
+                    &mut sums,
+                    &mut diagonal,
+                    &mut column_workspace,
+                )
+                .unwrap();
+                for j in 0..p {
+                    let sum: f64 = expected.iter().zip(&weighted).map(|(r, w)| r[j] * w).sum();
+                    approx::assert_abs_diff_eq!(sums[j], sum, epsilon = EPS);
+                    approx::assert_abs_diff_eq!(diagonal[j], gram.0[j][j], epsilon = EPS);
+                }
+                let augmented: Vec<Vec<f64>> = expected
+                    .iter()
+                    .map(|row| std::iter::once(1.).chain(row.iter().copied()).collect())
+                    .collect();
+                let mut gram = GramOutput(vec![vec![f64::NAN; p + 1]; p + 1]);
+                let design = WithIntercept::new(view);
+                design.weighted_gram_into(&weighted, &mut gram).unwrap();
+                assert_gram(&gram, &augmented, &weighted);
                 for j in 0..selection.len() {
                     let column = view.column(j);
                     for (i, row) in expected.iter().enumerate() {

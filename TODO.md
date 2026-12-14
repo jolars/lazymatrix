@@ -562,14 +562,14 @@ with single-axis fitting and reuse before introducing fitted pipelines.
   - Centered CSC forward products apply one shared offset across the
     selection. [Measurements](benches/column_selection/README.md) cover
     kernel costs, workspace, and complete Shrinkage screening fits.
-- [ ] Add weighted Gram products and weighted sums for indexed logical columns.
-  - Use the parent's fitted normalization, preserve the selection order and
-    repeated indices, and reuse caller-owned scratch. Preserve implicit zeros
-    and signed weights, and exercise the weighted cross terms for an intercept.
-  - Benchmark Gram assembly separately from factorization. Compare bounded
-    panels with packing the selected columns when they fit in memory. Evaluate
-    compact signed column aggregates with a SLOPE semismooth Newton consumer
-    that supplies the groups and signs.
+- [x] Add weighted Gram products and weighted sums for indexed logical columns.
+  - `ColumnSelection` reuses the parent's fitted normalization and preserves
+    order, repetitions, and transformed implicit zeros. It supports signed
+    weights, caller-owned scratch, weighted Gram diagonals, and intercept cross
+    terms through `WithIntercept`.
+  - The [assembly benchmark](benches/column_selection/README.md#indexed-weighted-gram)
+    compares bounded panels with packing. The [SLOPE example](examples/slope_primitives.rs)
+    supplies signed groups and checks a reduced semismooth Newton solve.
 - [ ] Evaluate indexed logical row selections.
 - [x] Add raw indexed-row selection for fitting normalization on a subset.
   - `IndexedRows::new(source, indices)` selects raw rows before fitting, without

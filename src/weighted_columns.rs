@@ -106,28 +106,43 @@ where
             ncols,
             "squared norms length must equal column count"
         );
-        if nrows == 0 {
-            for j in 0..ncols {
-                sums.set(j, F::zero());
-                squared_norms.set(j, F::zero());
-            }
-            return Ok(());
-        }
+        summarize_columns(self, 0..ncols, weights, workspace, |j, sum, squares| {
+            sums.set(j, sum);
+            squared_norms.set(j, squares);
+        });
+        Ok(())
+    }
+}
 
-        let centers = self.normalization().centers();
-        let scales = self.normalization().scales();
-        let mut sparse = SparseSummaries {
-            finite_weights: None,
-            gap_bounds: None,
-            built_ranges: false,
-            workspace,
-        };
-        for j in 0..ncols {
-            let column = self.data().raw_column(j);
+pub(crate) fn summarize_columns<M, F, S, W>(
+    matrix: &LazyMatrix<M, ColumnNormalizationParams<F, S>>,
+    columns: impl IntoIterator<Item = usize>,
+    weights: &W,
+    workspace: &mut WeightedColumnWorkspace<F>,
+    mut write: impl FnMut(usize, F, F),
+) where
+    M: RawColumns<F>,
+    F: Scalar,
+    S: AsRef<[F]>,
+    W: VectorView<F> + ?Sized,
+{
+    let centers = matrix.normalization().centers();
+    let scales = matrix.normalization().scales();
+    let mut sparse = SparseSummaries {
+        finite_weights: None,
+        gap_bounds: None,
+        built_ranges: false,
+        workspace,
+    };
+    for (local, j) in columns.into_iter().enumerate() {
+        let totals = if weights.is_empty() {
+            Totals::zero()
+        } else {
+            let column = matrix.data().raw_column(j);
             let center = centers.map_or_else(F::zero, |c| c[j]);
             let scale = scales.map_or_else(F::one, |s| s[j]);
             let normalize = |value| (value - center) / scale;
-            let totals = if let (Some(values), Some(weights)) =
+            if let (Some(values), Some(weights)) =
                 (column.dense_values(), weights.contiguous_values())
             {
                 let (sum, squares) = crate::reductions::sum_pair_map2(values, weights, |x, w| {
@@ -140,11 +155,9 @@ where
                 totals
             } else {
                 sparse.summarize(&column, weights, normalize)
-            };
-            sums.set(j, totals.sum);
-            squared_norms.set(j, totals.squares);
-        }
-        Ok(())
+            }
+        };
+        write(local, totals.sum, totals.squares);
     }
 }
 

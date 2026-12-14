@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use crate::{MatrixShape, MatrixWrite, Scalar, VectorView, VectorViewMut};
 
-const TILE: usize = 32;
+pub(crate) const TILE: usize = 32;
 
 pub(crate) struct Panel<F> {
     values: [F; TILE * TILE],
@@ -86,10 +86,52 @@ where
     Ok(())
 }
 
+/// Reusable fixed-size panels for indexed weighted Gram products.
+///
+/// Creates two 32-by-32 panels and one 32-by-32 accumulator inline. The
+/// workspace can be reused with different selections and weights.
+pub struct WeightedGramWorkspace<F> {
+    left: Panel<F>,
+    right: Panel<F>,
+    block: [F; TILE * TILE],
+}
+
+impl<F: Scalar> WeightedGramWorkspace<F> {
+    /// Initialize the workspace without heap allocation.
+    pub fn new() -> Self {
+        Self {
+            left: Panel::new(),
+            right: Panel::new(),
+            block: [F::zero(); TILE * TILE],
+        }
+    }
+}
+
+impl<F: Scalar> Default for WeightedGramWorkspace<F> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 pub(crate) fn gram<F, W, O, E>(
     shape: (usize, usize),
     weights: &W,
     out: &mut O,
+    read: impl FnMut(Range<usize>, Range<usize>, &mut Panel<F>) -> Result<(), E>,
+) -> Result<(), E>
+where
+    F: Scalar,
+    W: VectorView<F> + ?Sized,
+    O: MatrixWrite<F> + ?Sized,
+{
+    gram_with_workspace(shape, weights, out, &mut WeightedGramWorkspace::new(), read)
+}
+
+pub(crate) fn gram_with_workspace<F, W, O, E>(
+    shape: (usize, usize),
+    weights: &W,
+    out: &mut O,
+    workspace: &mut WeightedGramWorkspace<F>,
     mut read: impl FnMut(Range<usize>, Range<usize>, &mut Panel<F>) -> Result<(), E>,
 ) -> Result<(), E>
 where
@@ -99,20 +141,19 @@ where
 {
     let (nrows, ncols) = shape;
     crate::gram::validate(nrows, ncols, weights, None, None, out);
-    let mut left = Panel::new();
-    let mut right = Panel::new();
+    let WeightedGramWorkspace { left, right, block } = workspace;
     for j in (0..ncols).step_by(TILE) {
         let j_end = (ncols - j).min(TILE) + j;
         for k in (j..ncols).step_by(TILE) {
             let k_end = (ncols - k).min(TILE) + k;
-            let mut block = [F::zero(); TILE * TILE];
+            block.fill(F::zero());
             for i in (0..nrows).step_by(TILE) {
                 let nr = (nrows - i).min(TILE);
                 left.read(i..i + nr, j..j_end, &mut read)?;
                 if j != k {
                     right.read(i..i + nr, k..k_end, &mut read)?;
                 }
-                let rhs = if j == k { &left } else { &right };
+                let rhs = if j == k { &*left } else { &*right };
                 for r in 0..nr {
                     let weight = weights.get(i + r);
                     for a in 0..j_end - j {

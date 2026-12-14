@@ -1,5 +1,7 @@
 //! Borrowed indexed selections of logical columns.
 
+mod weighted;
+
 use crate::{
     ColumnNormalizationParams, Columns, LazyMatrix, MatTransposeVec, MatTransposeVecInto,
     MatTransposeVecScaledInto, MatVec, MatVecInto, MatVecScaledInto, MatrixErrorType, MatrixShape,
@@ -18,6 +20,8 @@ use crate::{
 /// column-normalized [`LazyMatrix`] designs with [`RawColumns`]. They apply
 /// the saved parameters in source coordinates. Forward input and transpose
 /// output use the k local columns, including repeated positions.
+/// The same selections implement [`WeightedGramInto`](crate::WeightedGramInto)
+/// and [`WeightedColumnSumsInto`](crate::WeightedColumnSumsInto).
 ///
 /// Dense products visit O(nrows * k) entries. Typical finite CSC products take
 /// O(nrows + k + selected stored entries), counting repetitions. Forward

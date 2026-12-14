@@ -763,3 +763,4 @@ pub use traits::{
 };
 pub use transpose::Transpose;
 pub use weighted_columns::WeightedColumnWorkspace;
+pub use weighted_panels::WeightedGramWorkspace;

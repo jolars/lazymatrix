@@ -107,3 +107,44 @@ for run in base1 selected1 selected2 base2; do
   )
 done
 ```
+
+## Indexed weighted Gram
+
+The assembly benchmark selects 8, 32, or 96 columns from a 4,096 × 128 design.
+It uses column-major ndarray and canonical sprs CSC at 1% density, with signed
+row weights and explicit centers and scales. The panel path reuses its
+workspace. The packed path fills two reusable dense buffers with the normalized
+columns and their weighted counterparts, then multiplies them with ndarray.
+The benchmark includes packing and excludes factorization. Both paths are
+checked against one another before timing.
+
+These are Criterion point estimates in milliseconds per assembly, with 20
+samples per case on one Ryzen 9 7900 hardware thread (CPU 10). The release
+build uses Rust 1.98.1, ndarray 0.17.2, and sprs 0.11.4.
+
+| Storage | Selected columns | Panels (ms) | Pack and multiply (ms) |
+| ------- | ---------------: | ----------: | ---------------------: |
+| Dense   |                8 |       0.119 |                  0.073 |
+| Dense   |               32 |       0.636 |                  0.384 |
+| Dense   |               96 |       4.253 |                  1.881 |
+| CSC     |                8 |       0.138 |                  0.042 |
+| CSC     |               32 |       0.749 |                  0.260 |
+| CSC     |               96 |       5.336 |                  1.499 |
+
+Packing is faster on these fixtures. At 96 columns, the two explicit buffers
+use 6 MiB beyond the Gram output. The panel workspace holds 24 KiB for
+`f64`, with a small additional buffer for coalescing stored entries within
+the current row range. Panel loads can rescan strided or sparse columns.
+
+The [SLOPE example](../../examples/slope_primitives.rs) forms a reduced dual
+Newton system from the selected Gram and a fixed face of the sorted L1
+proximal map. The two signed groups reduce the solve from three selected
+coordinates to two group coordinates. The example uses forward and transpose
+products to apply the groups and checks the resulting direction against the
+original Newton equation for both dense and CSC inputs.
+
+```sh
+devenv shell -- taskset -c 10 cargo bench --locked --bench weighted_gram \
+  --features ndarray,sprs -- indexed_weighted_gram \
+  --sample-size 20 --warm-up-time 0.25 --measurement-time 0.7
+```

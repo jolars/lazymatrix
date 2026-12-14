@@ -13,7 +13,7 @@ mod backend_aliases;
 #[cfg(feature = "faer_all")]
 use backend_aliases::faer;
 use backend_aliases::{ndarray, sprs};
-use ndarray::{Array1, Array2, linalg::general_mat_mul};
+use ndarray::{Array1, Array2, ShapeBuilder, linalg::general_mat_mul};
 
 fn benchmark_gram(c: &mut Criterion) {
     let mut group = c.benchmark_group("weighted_gram");
@@ -312,5 +312,92 @@ fn benchmark_normalized_weighted(c: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, benchmark_gram, benchmark_normalized_weighted);
+fn benchmark_indexed_gram(c: &mut Criterion) {
+    let mut group = c.benchmark_group("indexed_weighted_gram");
+    let (n, p) = (4096, 128);
+    let mut rng = ChaCha8Rng::seed_from_u64(517);
+    let dense = Array2::from_shape_fn((n, p).f(), |_| rng.random_range(-2.0..2.0));
+    let mut triplets = sprs::TriMat::new((n, p));
+    for ((i, j), &value) in dense.indexed_iter() {
+        if rng.random::<f64>() < 0.01 {
+            triplets.add_triplet(i, j, value);
+        }
+    }
+    let csc = SprsCsc::try_new(triplets.to_csc::<usize>()).unwrap();
+    let weights = (0..n).map(|i| [-0.5, 1., 2.][i % 3]).collect::<Vec<_>>();
+    for k in [8, 32, 96] {
+        let selected = (0..k).map(|j| (127 - 3 * j % p) % p).collect::<Vec<_>>();
+        indexed_gram_case(&mut group, "dense", &dense, &selected, &weights);
+        indexed_gram_case(&mut group, "csc", &csc, &selected, &weights);
+    }
+}
+
+fn indexed_gram_case<M: lazymatrix::RawColumns<f64> + lazymatrix::MatrixErrorType>(
+    group: &mut criterion::BenchmarkGroup<'_, criterion::measurement::WallTime>,
+    storage: &str,
+    matrix: &M,
+    selected: &[usize],
+    weights: &[f64],
+) {
+    use lazymatrix::{RawColumn, WeightedGramWorkspace};
+    let centers: Vec<_> = (0..matrix.ncols()).map(|j| (j % 5) as f64 / 8.0).collect();
+    let scales: Vec<_> = (0..matrix.ncols()).map(|j| [0.75, -1.5][j % 2]).collect();
+    let lazy = LazyMatrix::from_column_parts(matrix, Some(centers.clone()), Some(scales.clone()));
+    let view = lazy.select_columns(selected);
+    let (n, k) = (matrix.nrows(), selected.len());
+    let mut panels = WeightedGramWorkspace::new();
+    let mut panel_out = Array2::zeros((k, k));
+    let mut packed = Array2::zeros((n, k).f());
+    let mut weighted = Array2::zeros((n, k).f());
+    let mut packed_out = Array2::zeros((k, k));
+    let mut pack_and_multiply = |out: &mut Array2<f64>| {
+        for (j, &source) in selected.iter().enumerate() {
+            let normalize = |value| (value - centers[source]) / scales[source];
+            let mut column = packed.column_mut(j);
+            column.fill(normalize(0.0));
+            // Fixture CSC columns are canonical, with unique stored cells.
+            matrix
+                .raw_column(source)
+                .for_each_stored(|i, value| column[i] = normalize(value));
+            for ((value, &x), &weight) in
+                weighted.column_mut(j).iter_mut().zip(&column).zip(weights)
+            {
+                *value = x * weight;
+            }
+        }
+        general_mat_mul(1.0, &weighted.t(), &packed, 0.0, out);
+    };
+    assert!(
+        view.weighted_gram_with_workspace(weights, &mut panel_out, &mut panels)
+            .is_ok()
+    );
+    pack_and_multiply(&mut packed_out);
+    for (&left, &right) in panel_out.iter().zip(&packed_out) {
+        approx::assert_abs_diff_eq!(left, right, epsilon = 1e-10);
+    }
+
+    let case = format!("{storage}/{k}");
+    group.bench_function(BenchmarkId::new("panels", &case), |b| {
+        b.iter(|| {
+            assert!(
+                view.weighted_gram_with_workspace(
+                    black_box(weights),
+                    black_box(&mut panel_out),
+                    &mut panels
+                )
+                .is_ok()
+            );
+        });
+    });
+    group.bench_function(BenchmarkId::new("pack_and_multiply", &case), |b| {
+        b.iter(|| pack_and_multiply(black_box(&mut packed_out)));
+    });
+}
+
+criterion_group!(
+    benches,
+    benchmark_gram,
+    benchmark_normalized_weighted,
+    benchmark_indexed_gram
+);
 criterion_main!(benches);

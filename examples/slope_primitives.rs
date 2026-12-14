@@ -6,9 +6,13 @@
 mod backend_aliases;
 use backend_aliases::*;
 
-use faer::Mat;
+use faer::linalg::solvers::Solve;
 use faer::sparse::{SparseColMat, Triplet};
-use lazymatrix::{ColumnNormalizationParams, Columns, LazyMatrix, LogicalColumn};
+use faer::{Col, Mat, Side};
+use lazymatrix::{
+    ColumnNormalizationParams, Columns, LazyMatrix, LogicalColumn, MatrixErrorType, RawColumns,
+    WeightedGramWorkspace,
+};
 
 fn coordinate_derivatives<X: Columns<f64>>(
     matrix: &X,
@@ -30,6 +34,55 @@ fn add_active_column<X: Columns<f64>>(
     predictor: &mut [f64],
 ) {
     matrix.column(j).scaled_add_to(coefficient, predictor);
+}
+
+fn check_slope_newton<M>(matrix: &LazyMatrix<M>, weights: &[f64; 4])
+where
+    M: RawColumns<f64> + MatrixErrorType<Error = std::convert::Infallible>,
+{
+    // At the proximal input [4, -3, 1.5] in selection order, subtracting
+    // [3, 1, 1] from sorted magnitudes gives [1, 2, 0.5]. Pooling the first
+    // two gives magnitudes [1.5, 1.5, 0.5]. The Jacobian on this face is QQᵀ,
+    // with one signed unit vector per positive block.
+    let columns = [2, 0, 1];
+    let selected = matrix.select_columns(&columns);
+    let sign = 1.0 / 2.0_f64.sqrt();
+    let q = faer::mat![[sign, 0.0], [-sign, 0.0], [0.0, 1.0]];
+    let mut gram = Mat::zeros(3, 3);
+    selected
+        .weighted_gram_with_workspace(weights, &mut gram, &mut WeightedGramWorkspace::new())
+        .unwrap();
+    let sigma = 0.75;
+    let mut reduced = q.transpose() * &gram * &q;
+    for j in 0..2 {
+        reduced[(j, j)] += 1.0 / sigma;
+    }
+
+    // Solve the dual Newton equation (I + sigma BBᵀ) d = rhs with
+    // B = sqrt(W) A Q. Woodbury needs only the two-by-two system above.
+    let rhs = faer::col![0.5, -0.75, 0.25, 1.0];
+    let weighted_rhs = Col::from_fn(4, |i| weights[i].sqrt() * rhs[i]);
+    let mut selected_rhs = Col::zeros(3);
+    selected
+        .mat_transpose_vec_into(&weighted_rhs, &mut selected_rhs)
+        .unwrap();
+    let correction = reduced
+        .llt(Side::Lower)
+        .unwrap()
+        .solve(q.transpose() * &selected_rhs);
+    let mut adjustment = Col::zeros(4);
+    selected
+        .matvec_into(&(&q * &correction), &mut adjustment)
+        .unwrap();
+    let step = Col::from_fn(4, |i| rhs[i] - weights[i].sqrt() * adjustment[i]);
+
+    // Apply the original three-coordinate Jacobian directly to check the solve.
+    let a = Mat::from_fn(4, 3, |i, j| weights[i].sqrt() * selected.column(j).get(i));
+    let z = a.transpose() * &step;
+    let pooled = (z[0] - z[1]) / 2.0;
+    let projected = Col::from_fn(3, |j| [pooled, -pooled, z[2]][j]);
+    let residual = &step + (&a * &projected) * faer::Scale(sigma) - &rhs;
+    assert!(residual.norm_max() < 1e-12);
 }
 
 fn main() {
@@ -76,5 +129,7 @@ fn main() {
         approx::assert_abs_diff_eq!(dense_value, sparse_value, epsilon = 1e-12);
     }
 
-    println!("dense and sparse SLOPE column primitives agree");
+    check_slope_newton(&dense, &weights);
+    check_slope_newton(&sparse, &weights);
+    println!("dense and sparse SLOPE column primitives and Newton residuals agree");
 }

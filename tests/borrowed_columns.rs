@@ -545,6 +545,28 @@ fn selected_column_products_coalesce_raw_duplicates_before_arithmetic() {
         .unwrap();
     assert_eq!(forward, [6., -1.5, 3., -1.5]);
     assert_eq!(transpose, [2., 2.]);
+
+    let weights = [0.5, -2., 3., 1.];
+    let mut gram = common::GramOutput(vec![vec![0.; 2]; 2]);
+    lazymatrix::WeightedGramInto::weighted_gram_into(&selected, &weights, &mut gram).unwrap();
+    assert_eq!(gram.0, vec![vec![4.75; 2]; 2]);
+    let mut sums = [0.; 2];
+    selected
+        .weighted_column_sums_with_workspace(
+            &weights,
+            &mut sums,
+            &mut WeightedColumnWorkspace::new(),
+        )
+        .unwrap();
+    assert_eq!(sums, [4.5; 2]);
+
+    lazymatrix::WeightedGramInto::weighted_gram_into(
+        &selected,
+        &[1., 1., 1., f64::INFINITY],
+        &mut gram,
+    )
+    .unwrap();
+    assert!(gram.0.iter().flatten().all(|v| *v == f64::INFINITY));
 }
 
 #[test]

@@ -1,0 +1,179 @@
+use std::ops::Range;
+
+use super::FittedSelection;
+use crate::weighted_panels::{self, Panel, TILE};
+use crate::{
+    MatrixErrorType, MatrixShape, MatrixWrite, RawColumn, RawColumns, Scalar, VectorView,
+    VectorViewMut, WeightedColumnSumsInto, WeightedColumnWorkspace, WeightedGramInto,
+    WeightedGramWorkspace,
+};
+
+impl<M, F, S> FittedSelection<'_, M, F, S>
+where
+    M: RawColumns<F> + MatrixErrorType,
+    F: Scalar,
+    S: AsRef<[F]>,
+{
+    /// Write the weighted Gram matrix in selection order using reusable panels.
+    ///
+    /// Both triangles are overwritten. Each product uses the parent's fitted
+    /// normalization, including at implicit zeros. Signed and nonfinite weights
+    /// are supported. Each panel holds at most 32 rows and 32 columns.
+    /// The arithmetic takes O(nrows * ncols²) work. Panel loads revisit the
+    /// selected columns. Without contiguous dense slices, a load scans the
+    /// stored entries of each column in the panel.
+    ///
+    /// # Panics
+    ///
+    /// Panics before writing if weights or output have incompatible dimensions.
+    pub fn weighted_gram_with_workspace<W, O>(
+        &self,
+        weights: &W,
+        out: &mut O,
+        workspace: &mut WeightedGramWorkspace<F>,
+    ) -> Result<(), M::Error>
+    where
+        W: VectorView<F> + ?Sized,
+        O: MatrixWrite<F> + ?Sized,
+    {
+        weighted_panels::gram_with_workspace(
+            (self.nrows(), self.ncols()),
+            weights,
+            out,
+            workspace,
+            |rows, columns, panel| {
+                self.read_panel(rows, columns, panel);
+                Ok(())
+            },
+        )
+    }
+
+    /// Write weighted sums in selection order using reusable column scratch.
+    ///
+    /// # Panics
+    ///
+    /// Panics before writing unless weights have length `nrows` and output has
+    /// length `ncols`.
+    pub fn weighted_column_sums_with_workspace<W, O>(
+        &self,
+        weights: &W,
+        out: &mut O,
+        workspace: &mut WeightedColumnWorkspace<F>,
+    ) -> Result<(), M::Error>
+    where
+        W: VectorView<F> + ?Sized,
+        O: VectorViewMut<F> + ?Sized,
+    {
+        crate::weighted_sums::validate(self.nrows(), self.ncols(), weights, None, None, out);
+        crate::weighted_columns::summarize_columns(
+            self.inner,
+            self.columns.iter().copied(),
+            weights,
+            workspace,
+            |j, sum, _| out.set(j, sum),
+        );
+        Ok(())
+    }
+
+    /// Write weighted sums and the weighted Gram diagonal in selection order.
+    ///
+    /// Computes both reductions in one pass over each selected column using
+    /// the parent's fitted parameters and the same scratch as weighted sums.
+    ///
+    /// # Panics
+    ///
+    /// Panics before writing unless weights have length `nrows` and both
+    /// outputs have length `ncols`.
+    pub fn weighted_column_sums_and_squared_norms_with_workspace<W, U, V>(
+        &self,
+        weights: &W,
+        sums: &mut U,
+        squared_norms: &mut V,
+        workspace: &mut WeightedColumnWorkspace<F>,
+    ) -> Result<(), M::Error>
+    where
+        W: VectorView<F> + ?Sized,
+        U: VectorViewMut<F> + ?Sized,
+        V: VectorViewMut<F> + ?Sized,
+    {
+        crate::weighted_sums::validate(self.nrows(), self.ncols(), weights, None, None, sums);
+        assert_eq!(
+            squared_norms.len(),
+            self.ncols(),
+            "squared norms length must equal column count"
+        );
+        crate::weighted_columns::summarize_columns(
+            self.inner,
+            self.columns.iter().copied(),
+            weights,
+            workspace,
+            |j, sum, squares| {
+                sums.set(j, sum);
+                squared_norms.set(j, squares);
+            },
+        );
+        Ok(())
+    }
+
+    fn read_panel(&self, rows: Range<usize>, columns: Range<usize>, panel: &mut Panel<F>) {
+        for (j, &source) in self.columns[columns].iter().enumerate() {
+            let column = self.direct_column(source);
+            if let Some(values) = column.raw().dense_values() {
+                for (offset, &value) in values[rows.clone()].iter().enumerate() {
+                    panel.set(
+                        offset,
+                        j,
+                        column.normalize_value(rows.start + offset, value),
+                    );
+                }
+            } else {
+                // Coalesce within the requested rows before normalization. Track
+                // presence so a lone stored negative zero retains its sign.
+                let mut raw = [None; TILE];
+                column.raw().for_each_stored(|i, value| {
+                    if rows.contains(&i) {
+                        let cell = &mut raw[i - rows.start];
+                        *cell = Some(cell.map_or(value, |sum| sum + value));
+                    }
+                });
+                for (offset, value) in raw[..rows.len()].iter().enumerate() {
+                    panel.set(
+                        offset,
+                        j,
+                        column.normalize_value(rows.start + offset, value.unwrap_or_else(F::zero)),
+                    );
+                }
+            }
+        }
+    }
+}
+
+impl<M, F, S> WeightedGramInto<F> for FittedSelection<'_, M, F, S>
+where
+    M: RawColumns<F> + MatrixErrorType,
+    F: Scalar,
+    S: AsRef<[F]>,
+{
+    fn weighted_gram_into<W, O>(&self, weights: &W, out: &mut O) -> Result<(), Self::Error>
+    where
+        W: VectorView<F> + ?Sized,
+        O: MatrixWrite<F> + ?Sized,
+    {
+        self.weighted_gram_with_workspace(weights, out, &mut WeightedGramWorkspace::new())
+    }
+}
+
+impl<M, F, S> WeightedColumnSumsInto<F> for FittedSelection<'_, M, F, S>
+where
+    M: RawColumns<F> + MatrixErrorType,
+    F: Scalar,
+    S: AsRef<[F]>,
+{
+    fn weighted_column_sums_into<W, O>(&self, weights: &W, out: &mut O) -> Result<(), Self::Error>
+    where
+        W: VectorView<F> + ?Sized,
+        O: VectorViewMut<F> + ?Sized,
+    {
+        self.weighted_column_sums_with_workspace(weights, out, &mut WeightedColumnWorkspace::new())
+    }
+}
