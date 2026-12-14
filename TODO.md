@@ -40,9 +40,10 @@ assuming full API or numerical parity.
   fewer fitting scans. Keep exact quantiles as the default.
 
 - [x] Extend min-max scaling beyond the default `[0, 1]` range.
-- [ ] Evaluate a separate entrywise clipping adapter for min-max and max-absolute
-  scaling. Products must clamp logical entries before accumulation, including
-  the transformed implicit zeros in sparse storage.
+
+- [ ] Evaluate a separate entrywise clipping adapter for min-max and
+  max-absolute scaling. Products must clamp logical entries before
+  accumulation, including the transformed implicit zeros in sparse storage.
 
 - [ ] Evaluate weighted and incremental fitting of normalization parameters.
   - Cover weighted means and population standard deviations, as supported by
@@ -136,8 +137,8 @@ with single-axis fitting and reuse before introducing fitted pipelines.
   - Allow downstream crates to implement custom normalization recipes for
     generic consumers. Keep explicit parameter construction available.
   - Define scalar inference, output types, errors, and validation. Custom
-    recipes must produce supported fitted parameter types; operator kernels
-    and parameter invariants remain library controlled. Keep backend statistics
+    recipes must produce supported fitted parameter types; operator kernels and
+    parameter invariants remain library controlled. Keep backend statistics
     capabilities and shared scan hooks independent of recipe extensibility.
 
 ## Row normalization
@@ -251,8 +252,8 @@ with single-axis fitting and reuse before introducing fitted pipelines.
   - [x] Add borrowed logical columns.
     - `RawColumns` and `SparseColumns` views borrow storage and fitted row or
       chain parameters, including explicit mixed chains on sparse storage.
-      Logical operations coalesce duplicates before applying stages in order
-      and include transformed implicit zeros. Sparse backgrounds vary by row;
+      Logical operations coalesce duplicates before applying stages in order and
+      include transformed implicit zeros. Sparse backgrounds vary by row;
       borrowing, individual reads, and correction helpers allocate nothing.
   - [x] Add weighted operations.
     - Weighted column sums and Gram products preserve fitted stage order and
@@ -261,12 +262,12 @@ with single-axis fitting and reuse before introducing fitted pipelines.
       dense indexed access. Full-storage sums scan once. Sparse sums and Gram
       products use bounded logical panels without materializing the design.
   - [x] Add eager conversion.
-    - Allocating and reusable-output conversion copies fitted metadata into owned
-      vectors. Row and chain conversion uses one native traversal, including
-      explicit mixed chains on sparse and chunked storage. It applies stages
-      after coalescing duplicates and includes transformed implicit zeros.
-      Consuming conversion normalizes writable dense storage in place while
-      retaining owned or borrowed fitted parameters.
+    - Allocating and reusable-output conversion copies fitted metadata into
+      owned vectors. Row and chain conversion uses one native traversal,
+      including explicit mixed chains on sparse and chunked storage. It applies
+      stages after coalescing duplicates and includes transformed implicit
+      zeros. Consuming conversion normalizes writable dense storage in place
+      while retaining owned or borrowed fitted parameters.
 
 - [x] Expose row normalization in Python, including independent fitting for new
   samples and explicit parameters.
@@ -308,13 +309,13 @@ with single-axis fitting and reuse before introducing fitted pipelines.
     versus column semantics are ambiguous, and the general case needs a low-rank
     expression rather than altered normalization metadata.
 
-- [x] Prototype matrix-free weighted normal equations in the
-  [weighted lasso ADMM example](examples/weighted_admm.rs).
-  - Fit a borrowed selection of normalized CSC predictors with a free
-    intercept. Reuse product buffers and precondition the coefficient solve
-    with weighted squared column norms. Check the fit's KKT conditions and
-    compare the operator and its diagonal with explicit assembly for nonnegative
-    and signed weights, including transformed implicit zeros.
+- [x] Prototype matrix-free weighted normal equations in the [weighted lasso
+  ADMM example](examples/weighted_admm.rs).
+  - Fit a borrowed selection of normalized CSC predictors with a free intercept.
+    Reuse product buffers and precondition the coefficient solve with weighted
+    squared column norms. Check the fit's KKT conditions and compare the
+    operator and its diagonal with explicit assembly for nonnegative and signed
+    weights, including transformed implicit zeros.
   - Compare dense and sparse Cholesky solves on a grid design. Report sparse
     fill and check residuals after changing the ADMM penalty with the same
     symbolic analysis and factor buffers.
@@ -322,19 +323,20 @@ with single-axis fitting and reuse before introducing fitted pipelines.
 ## Column kernel performance
 
 - [x] Improve dense forward and transpose products for raw and scale-only
-  designs. Bounded panels follow the storage layout and preserve each output's
-  accumulation order. The [benchmarks](benches/dense_products/uncentered.md)
-  compare buffers, OpenBLAS, and the Shrinkage fit.
+  designs. Bounded panels follow the storage layout and preserve each
+  output's accumulation order. The
+  [benchmarks](benches/dense_products/uncentered.md) compare buffers,
+  OpenBLAS, and the Shrinkage fit.
 
 - [x] Compute weighted column sums and squared norms into reusable outputs.
   - `LazyMatrix::weighted_column_sums_and_squared_norms_into` shares traversal
-    while applying fitted normalization. Finite weights and zero CSC
-    backgrounds skip implicit rows. Centered columns use additive sums over
-    gaps, with direct evaluation for mixed-sign weights and exceptional
-    arithmetic. `WeightedColumnWorkspace` retains scratch between calls.
-  - The [CSC and Shrinkage IRLS measurements](benches/weighted_columns/README.md)
-    compare direct gap evaluation and complete fits with independent objective
-    and KKT checks.
+    while applying fitted normalization. Finite weights and zero CSC backgrounds
+    skip implicit rows. Centered columns use additive sums over gaps, with
+    direct evaluation for mixed-sign weights and exceptional arithmetic.
+    `WeightedColumnWorkspace` retains scratch between calls.
+  - The [CSC and Shrinkage IRLS
+    measurements](benches/weighted_columns/README.md) compare direct gap
+    evaluation and complete fits with independent objective and KKT checks.
 
 - [x] Investigate the dense column-reduction gap measured in Shrinkage.
   - The [investigation](benches/column_reductions/README.md) reproduces the gap
@@ -402,7 +404,8 @@ with single-axis fitting and reuse before introducing fitted pipelines.
     short-vector tradeoffs, and reproduction commands accompany the report.
 
 - [x] Investigate reductions over reversed and strided columns.
-  - The [measurements](benches/column_reductions/README.md#reversed-and-strided-column-investigation)
+  - The
+    [measurements](benches/column_reductions/README.md#reversed-and-strided-column-investigation)
     compare memory-order sums and centered norms with indexed and pointer-based
     independent accumulators on ndarray, faer, and nalgebra.
   - Reversed unit-stride reductions benefit from memory order. General strided
@@ -410,21 +413,24 @@ with single-axis fitting and reuse before introducing fitted pipelines.
     stride-three or row-major views. The report records implementation options
     that preserve logical borrowing contracts.
   - Separate reversed, positive- and negative-stride, and row-major measurements
-    cover both scalar types, short tails, and multiple working-set sizes. Logical
-    dots and weighted operations pass independent alignment checks. Raw data,
-    numerical counterexamples, and reproduction commands accompany the report.
+    cover both scalar types, short tails, and multiple working-set sizes.
+    Logical dots and weighted operations pass independent alignment checks. Raw
+    data, numerical counterexamples, and reproduction commands accompany the
+    report.
 
 - [x] Implement memory-order reductions for reversed unit-stride columns.
   - Ndarray and faer reuse the shared sum and directly centered norm kernels.
     `RawColumn::centered_sum_squares` separates reduction order from logical
     borrowing. Sparse and general strided fallbacks retain their behavior.
-  - The [production measurements](benches/column_reductions/README.md#reversed-unit-stride-production-reductions)
+  - The [production
+    measurements](benches/column_reductions/README.md#reversed-unit-stride-production-reductions)
     compare kernels and complete Shrinkage fits. Reversed fits use 14–29% less
     time, and all numerical checks pass. Tests exercise every supported release,
     both scalar types, borrowed ranges, nonfinite values, and logical alignment.
 
 - [x] Benchmark contiguous fast paths for logical column updates.
-  - The [investigation](benches/column_reductions/README.md#contiguous-logical-column-update-investigation)
+  - The
+    [investigation](benches/column_reductions/README.md#contiguous-logical-column-update-investigation)
     compares compiled production loops, an optional mutable-slice capability,
     and a source-only ndarray slice branch. Faer and nalgebra already vectorize
     indexed destination updates; ndarray benefits from borrowing its source.
@@ -472,9 +478,9 @@ with single-axis fitting and reuse before introducing fitted pipelines.
   - A prototype split forward products by rows and transpose products by
     columns. It reduced one 8,192 × 512 solver run from 143 ms to 41 ms on four
     Rayon workers.
-  - Compare whole-solve timings across matrix sizes, storage layouts, and
-    worker counts. Check numerical parity and identify where serial execution
-    is faster.
+  - Compare whole-solve timings across matrix sizes, storage layouts, and worker
+    counts. Check numerical parity and identify where serial execution is
+    faster.
   - Keep the existing product calls and use the Rayon pool sized by the
     application.
 
@@ -559,17 +565,19 @@ with single-axis fitting and reuse before introducing fitted pipelines.
 - [x] Add borrowed indexed logical columns for Shrinkage screening.
   - `LazyMatrix::select_columns` borrows indices in caller order, including
     repetitions. It maps compact product coordinates to the fitted parent.
-  - Centered CSC forward products apply one shared offset across the
-    selection. [Measurements](benches/column_selection/README.md) cover
-    kernel costs, workspace, and complete Shrinkage screening fits.
+  - Centered CSC forward products apply one shared offset across the selection.
+    [Measurements](benches/column_selection/README.md) cover kernel costs,
+    workspace, and complete Shrinkage screening fits.
 - [x] Add weighted Gram products and weighted sums for indexed logical columns.
   - `ColumnSelection` reuses the parent's fitted normalization and preserves
     order, repetitions, and transformed implicit zeros. It supports signed
     weights, caller-owned scratch, weighted Gram diagonals, and intercept cross
     terms through `WithIntercept`.
-  - The [assembly benchmark](benches/column_selection/README.md#indexed-weighted-gram)
-    compares bounded panels with packing. The [SLOPE example](examples/slope_primitives.rs)
-    supplies signed groups and checks a reduced semismooth Newton solve.
+  - The [assembly
+    benchmark](benches/column_selection/README.md#indexed-weighted-gram)
+    compares bounded panels with packing. The [SLOPE
+    example](examples/slope_primitives.rs) supplies signed groups and checks a
+    reduced semismooth Newton solve.
 - [ ] Evaluate indexed logical row selections.
 - [x] Add raw indexed-row selection for fitting normalization on a subset.
   - `IndexedRows::new(source, indices)` selects raw rows before fitting, without
@@ -594,15 +602,6 @@ with single-axis fitting and reuse before introducing fitted pipelines.
     in Shrinkage.
 - [ ] Expose submatrix selection in Python after defining indexing and
   ownership.
-
-## Rust version compatibility
-
-- [ ] Evaluate a Rust 1.83 build with ndarray and sprs for downstream R
-  packages.
-  - A Shrinkage R package probe built and passed its tests with ndarray 0.17.2
-    and sprs 0.11.3 after patching the Shrinkage and LazyMatrix manifests. Check
-    whether LazyMatrix can support this combination alongside newer sprs
-    releases. Verify a locked downstream build with Cargo and rustc 1.83.
 
 ## Surface ownership decisions
 
