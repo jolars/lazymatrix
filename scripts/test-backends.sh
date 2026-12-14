@@ -26,6 +26,7 @@ test_version() {
         cargo run --locked --no-default-features --features "$1" --example least_squares_sgd
         cargo run --locked --no-default-features --features "$1" --example multiresponse_least_squares
         cargo run --locked --no-default-features --features "$1" --example ridge_primal_dual
+        cargo run --locked --no-default-features --features "$1" --example weighted_admm
     fi
 }
 

@@ -308,16 +308,16 @@ with single-axis fitting and reuse before introducing fitted pipelines.
     versus column semantics are ambiguous, and the general case needs a low-rank
     expression rather than altered normalization metadata.
 
-- [ ] Prototype matrix-free weighted normal equations with a Shrinkage
-  semismooth Newton or ADMM consumer.
-  - Compose forward and transpose products with row weights and a diagonal
-    shift. Reuse caller-owned buffers and use weighted squared column norms for
-    a diagonal preconditioner. Exercise indexed columns, implicit sparse zeros,
-    and a free intercept.
-  - Compare operator application with explicit assembly on small systems. In
-    Shrinkage, compare reusable dense and sparse factors, measure fill, and test
-    numeric refactorization when the sparsity pattern stays fixed. Keep factor
-    caches, proximal Jacobians, and solver state in the consumer.
+- [x] Prototype matrix-free weighted normal equations in the
+  [weighted lasso ADMM example](examples/weighted_admm.rs).
+  - Fit a borrowed selection of normalized CSC predictors with a free
+    intercept. Reuse product buffers and precondition the coefficient solve
+    with weighted squared column norms. Check the fit's KKT conditions and
+    compare the operator and its diagonal with explicit assembly for nonnegative
+    and signed weights, including transformed implicit zeros.
+  - Compare dense and sparse Cholesky solves on a grid design. Report sparse
+    fill and check residuals after changing the ADMM penalty with the same
+    symbolic analysis and factor buffers.
 
 ## Column kernel performance
 

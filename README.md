@@ -67,8 +67,9 @@ the existing parameter types. Custom recipes work with `LazyMatrix::new`,
 `.fit()`, and `.fit_apply()` and can report their own fitting errors.
 
 The [examples](examples/) cover gradient descent, coordinate descent, ridge
-regression, weighted Gram matrices, and file-backed input. Run one from a
-checkout with:
+regression, weighted Gram matrices, [matrix-free weighted lasso
+ADMM](examples/weighted_admm.rs), and file-backed input. Run the coordinate
+descent example from a checkout.
 
 ```sh
 cargo run --locked --example coordinate_descent --features faer

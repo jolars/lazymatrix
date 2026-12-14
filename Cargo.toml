@@ -122,6 +122,10 @@ name = "ridge_primal_dual"
 required-features = ["faer_all"]
 
 [[example]]
+name = "weighted_admm"
+required-features = ["faer_all"]
+
+[[example]]
 name = "least_squares_sgd"
 required-features = ["faer_all"]
 
