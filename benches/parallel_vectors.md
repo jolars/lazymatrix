@@ -1,11 +1,12 @@
 # Parallel vector products
 
 The [benchmark](parallel_vectors.rs) measures row-major ndarray forward products
-and sprs CSC transpose products with reusable contiguous vectors. With a
-nalgebra feature enabled, it also measures dense and CSC nalgebra transpose
-products. It runs each case inside a Rayon pool with one, two, four, or eight
-workers. The one-worker case uses the serial kernel. Timings exclude matrix
-construction, pool startup, and creation of the column normalization parameters.
+and sprs CSC transpose products with reusable contiguous vectors. With a faer or
+nalgebra feature enabled, it also measures that backend's dense and CSC
+transpose products. It runs each case inside a Rayon pool with one, two, four,
+or eight workers. The one-worker case uses the serial kernel. Timings exclude
+matrix construction, pool startup, and creation of the column normalization
+parameters.
 
 The inputs use `f64`, with no BLAS provider enabled. Centered cases use an
 explicit center of one for every column. The smaller CSC fixture stores every
@@ -49,6 +50,25 @@ sparse patterns, sampling settings, and CPU. Times are in microseconds.
   | CSC transpose, skewed | 32,768 × 1,024 | Raw           |    4,537 |     2,384 |     1,344 |       897 |
   | CSC transpose, skewed | 32,768 × 1,024 | Centered      |    4,737 |     2,343 |     1,294 |     1,051 |
 
+## Faer
+
+Faer 0.24.4 uses the same fixtures, sampling settings, and CPU. Times are in
+microseconds.
+
+  | Product               | Shape          | Normalization | 1 worker | 2 workers | 4 workers | 8 workers |
+  | --------------------- | -------------- | ------------- | -------: | --------: | --------: | --------: |
+  | Dense transpose       | 4,096 × 64     | Raw           |    145.8 |      74.8 |      45.7 |      23.4 |
+  | Dense transpose       | 4,096 × 64     | Centered      |    191.4 |      74.4 |      41.9 |      23.5 |
+  | Dense transpose       | 32,768 × 512   | Raw           |   12,735 |     6,100 |     3,590 |     2,452 |
+  | Dense transpose       | 32,768 × 512   | Centered      |   16,842 |     6,205 |     3,690 |     2,213 |
+  | CSC transpose         | 4,096 × 256    | Raw           |    294.4 |     153.2 |      80.1 |      46.8 |
+  | CSC transpose         | 4,096 × 256    | Centered      |    300.8 |     155.4 |      82.4 |      48.2 |
+  | CSC transpose, skewed | 32,768 × 1,024 | Raw           |    4,829 |     2,563 |     1,491 |     1,167 |
+  | CSC transpose, skewed | 32,768 × 1,024 | Centered      |    5,360 |     2,696 |     1,691 |     1,179 |
+
+The parallel dense kernel also packs the centering and scaling parameters once
+per call, including that cost in the timings.
+
 ## Reproduce
 
 ```sh
@@ -59,4 +79,10 @@ To run the nalgebra cases:
 
 ```sh
 cargo bench --locked --features parallel,ndarray_v0_17,sprs_v0_11,nalgebra_v0_35 --bench parallel_vectors -- nalgebra
+```
+
+To run the faer cases:
+
+```sh
+cargo bench --locked --features parallel,ndarray_v0_17,sprs_v0_11,faer_v0_24 --bench parallel_vectors -- faer
 ```

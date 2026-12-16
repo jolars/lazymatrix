@@ -4,7 +4,7 @@ use crate::{Scalar, VectorView, VectorViewMut};
 
 const PANEL: usize = 128;
 
-pub(crate) fn parameters<F: Scalar, N: Scalar>(
+fn parameters<F: Scalar, N: Scalar>(
     j: usize,
     centers: &[N],
     scales: Option<&[N]>,
@@ -15,7 +15,7 @@ pub(crate) fn parameters<F: Scalar, N: Scalar>(
     )
 }
 
-pub(crate) fn normalized<F: Scalar>(value: F, (center, scale): (F, Option<F>)) -> F {
+fn normalized<F: Scalar>(value: F, (center, scale): (F, Option<F>)) -> F {
     let centered = value - center;
     // Dividing entries first preserves overflow and nonfinite arithmetic even
     // when a coefficient is zero or its prescaled value would underflow.
@@ -346,4 +346,60 @@ fn panel_product<F, N, X, Y, At, const SCALED: bool, const TRANSPOSE: bool>(
             }
         }
     }
+}
+/// Parallel dense transpose for a view with contiguous columns.
+#[cfg(all(
+    feature = "parallel",
+    any(feature = "faer_all", feature = "nalgebra_all")
+))]
+pub(crate) fn try_parallel_transpose<F: Scalar + Send + Sync, N: Scalar>(
+    matrix: &(impl crate::RawColumns<F> + Sync),
+    alpha: F,
+    input: &[F],
+    beta: F,
+    centers: Option<&[N]>,
+    scales: Option<&[N]>,
+    out: &mut [F],
+) -> bool {
+    use crate::RawColumn;
+    use rayon::prelude::*;
+
+    let (rows, cols) = (matrix.nrows(), matrix.ncols());
+    if alpha == F::zero() || input.len() != rows || out.len() != cols {
+        return false;
+    }
+    let Some(workers) = crate::execution::vector_workers(rows.saturating_mul(cols), cols) else {
+        return false;
+    };
+    crate::gram::validate_normalization(cols, centers, scales);
+    let params = centers.map(|centers| {
+        (0..cols)
+            .map(|j| parameters(j, centers, scales))
+            .collect::<Vec<_>>()
+    });
+    let width = cols.div_ceil(workers);
+    out.par_chunks_mut(width)
+        .enumerate()
+        .for_each(|(part, output)| {
+            for (offset, out) in output.iter_mut().enumerate() {
+                let j = part * width + offset;
+                let column = matrix.raw_column(j);
+                let values = column.dense_values().unwrap();
+                let sum: F = match &params {
+                    Some(params) => values
+                        .iter()
+                        .zip(input)
+                        .map(|(&value, &x)| normalized(value, params[j]) * x)
+                        .sum(),
+                    None => values.iter().zip(input).map(|(&value, &x)| value * x).sum(),
+                };
+                let product = alpha * sum;
+                *out = if beta == F::zero() {
+                    product
+                } else {
+                    product + beta * *out
+                };
+            }
+        });
+    true
 }

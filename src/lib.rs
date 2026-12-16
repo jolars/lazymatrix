@@ -302,8 +302,8 @@
 //!
 //! Large vector products can use Rayon for row-major ndarray forward products
 //! and sprs CSC transpose products with contiguous input and output vectors.
-//! Nalgebra can parallelize CSC transpose products and dense transpose
-//! products with contiguous columns.
+//! Faer and nalgebra can parallelize CSC transpose products and dense
+//! transpose products with contiguous columns.
 //! Uncentered ndarray products use the BLAS provider when BLAS is enabled.
 //! With `parallel`, faer can use Rayon for dense batched products without lazy
 //! centering. Faer selects threading based on the kernel and workload. Centered

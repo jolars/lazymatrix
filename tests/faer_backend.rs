@@ -581,6 +581,111 @@ macro_rules! backend_suite {
 
             #[cfg(feature = "parallel")]
             #[test]
+            fn parallel_transpose_matches_serial() {
+                use faer::sparse::SymbolicSparseColMat;
+                use lazymatrix::{
+                    Execution, MatTransposeVec, MatTransposeVecInto, MatTransposeVecScaledInto,
+                    VectorView,
+                };
+
+                fn check<M>(matrix: &M, center: f64)
+                where
+                    M: MatTransposeVec<Col<f64>>
+                        + MatTransposeVecInto<Col<f64>>
+                        + MatTransposeVecScaledInto<Col<f64>, Col<f64>, f64>,
+                {
+                    let p = matrix.ncols();
+                    let input = Col::from_fn(matrix.nrows(), |i| (i % 7) as f64 - 2.0);
+                    for (centers, scales) in [
+                        (None, None),
+                        (None, Some(vec![-2.0; p])),
+                        (Some(vec![center; p]), None),
+                        (Some(vec![center; p]), Some(vec![-2.0; p])),
+                    ] {
+                        let parallel = LazyMatrix::from_column_parts(matrix, centers, scales);
+                        let serial = (&parallel).with_execution(Execution::serial());
+                        let expected = serial.mat_transpose_vec(&input).unwrap();
+                        let result = parallel.mat_transpose_vec(&input).unwrap();
+                        common::assert_close(
+                            result.contiguous_values().unwrap(),
+                            expected.contiguous_values().unwrap(),
+                            1e-10,
+                        );
+                        let mut result = Col::from_fn(p, |_| f64::NAN);
+                        parallel
+                            .mat_transpose_vec_into(&input, &mut result)
+                            .unwrap();
+                        common::assert_close(
+                            result.contiguous_values().unwrap(),
+                            expected.contiguous_values().unwrap(),
+                            1e-10,
+                        );
+
+                        for (alpha, beta) in [(0.0, 0.0), (2.0, 0.0), (2.0, 1.0), (2.0, -0.5)] {
+                            let initial = if beta == 0.0 { f64::NAN } else { 2.0 };
+                            let mut result = Col::from_fn(p, |_| initial);
+                            let mut expected = result.clone();
+                            parallel
+                                .mat_transpose_vec_scaled_into(alpha, &input, beta, &mut result)
+                                .unwrap();
+                            serial
+                                .mat_transpose_vec_scaled_into(alpha, &input, beta, &mut expected)
+                                .unwrap();
+                            common::assert_close(
+                                result.contiguous_values().unwrap(),
+                                expected.contiguous_values().unwrap(),
+                                1e-10,
+                            );
+                        }
+                    }
+                }
+
+                let (n, p) = (8192, 128);
+                let mut dense =
+                    Mat::from_fn(n + 2, p + 1, |i, j| 1e9 + ((i + 3 * j) % 17) as f64 / 8.0);
+                let pool = rayon::ThreadPoolBuilder::new()
+                    .num_threads(3)
+                    .build()
+                    .unwrap();
+                pool.install(|| {
+                    check(&dense, 1e9);
+                    check(&dense.as_ref().submatrix(1, 1, n, p), 1e9);
+                    check(&dense.as_mut().submatrix_mut(1, 1, n, p), 1e9);
+                    check(&dense.as_ref().transpose(), 1e9);
+
+                    for padded in [false, true] {
+                        // Start at an offset and include unsorted duplicate rows.
+                        let mut offsets = vec![2];
+                        let mut counts = Vec::new();
+                        let mut indices = vec![usize::MAX; 2];
+                        let mut values = vec![f64::NAN; 2];
+                        for j in 0..p {
+                            let count = if j % 3 == 0 { n } else { j % 7 };
+                            counts.push(count);
+                            indices.extend((0..count).map(|i| (n - 1 - i) / 2));
+                            values.extend((0..count).map(|i| ((i + j) % 11) as f64 / 8.0));
+                            if padded {
+                                indices.push(usize::MAX);
+                                values.push(f64::NAN);
+                            }
+                            offsets.push(indices.len());
+                        }
+                        let symbolic = SymbolicSparseColMat::new_unsorted_checked(
+                            n,
+                            p,
+                            offsets,
+                            padded.then_some(counts),
+                            indices,
+                        );
+                        let mut sparse = SparseColMat::new(symbolic, values);
+                        check(&sparse.as_ref(), 0.25);
+                        check(&sparse.rb_mut(), 0.25);
+                    }
+                });
+            }
+
+            #[cfg(feature = "parallel")]
+            #[test]
             fn parallel_column_fit() {
                 let tm = common::random_matrix(321, 13, 11, 0.3);
                 common::check_parallel_column_fit(&build_dense(&tm).as_ref().transpose());

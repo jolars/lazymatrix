@@ -446,49 +446,16 @@ where
     C: Dim,
     S: RawStorage<F, R, C>,
 {
-    use rayon::prelude::*;
-
-    let (rows, cols) = matrix.shape();
-    if matrix.strides().0 != 1 || alpha == F::zero() || x.len() != rows || out.len() != cols {
-        return false;
-    }
-    let Some(workers) = crate::execution::vector_workers(matrix.len(), cols) else {
-        return false;
-    };
-    crate::gram::validate_normalization(cols, centers, scales);
-    let params = centers.map(|centers| {
-        (0..cols)
-            .map(|j| crate::dense_products::parameters(j, centers, scales))
-            .collect::<Vec<_>>()
-    });
-    let view = matrix.columns(0, cols);
-    let input = x.as_slice();
-    let width = cols.div_ceil(workers);
-    out.as_mut_slice()
-        .par_chunks_mut(width)
-        .enumerate()
-        .for_each(|(part, output)| {
-            for (offset, out) in output.iter_mut().enumerate() {
-                let j = part * width + offset;
-                let column = view.column(j);
-                let values = column.contiguous_values().unwrap();
-                let sum: F = match &params {
-                    Some(params) => values
-                        .iter()
-                        .zip(input)
-                        .map(|(&value, &x)| crate::dense_products::normalized(value, params[j]) * x)
-                        .sum(),
-                    None => values.iter().zip(input).map(|(&value, &x)| value * x).sum(),
-                };
-                let product = alpha * sum;
-                *out = if beta == F::zero() {
-                    product
-                } else {
-                    product + beta * *out
-                };
-            }
-        });
-    true
+    matrix.strides().0 == 1
+        && crate::dense_products::try_parallel_transpose(
+            &matrix.columns(0, matrix.ncols()),
+            alpha,
+            x.as_slice(),
+            beta,
+            centers,
+            scales,
+            out.as_mut_slice(),
+        )
 }
 
 impl<F, R, C, S> ColumnStats<F> for Matrix<F, R, C, S>

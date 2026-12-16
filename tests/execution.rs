@@ -15,7 +15,8 @@ mod backend_aliases;
 
 #[cfg(feature = "faer_all")]
 use lazymatrix::{
-    ColumnNormalization, MatMat, MatTransposeMat, Transpose, WeightedGramInto, WithIntercept,
+    ColumnNormalization, MatMat, MatTransposeMat, MatTransposeVec, Transpose, WeightedGramInto,
+    WithIntercept,
 };
 use lazymatrix::{Execution, LazyMatrix, MatrixShape};
 
@@ -31,6 +32,27 @@ macro_rules! check_serial {
         recipe.fit(&x.as_ref().subcols(0, 2)).unwrap();
         ColumnNormalization::robust().fit(&x).unwrap();
         let fitted = recipe.fit_apply(&serial).unwrap();
+
+        let input = backend_aliases::$backend::Col::from_fn(n, |_| 1.0);
+        let transpose = fitted.mat_transpose_vec(&input).unwrap();
+        approx::assert_abs_diff_eq!(transpose[0], 0.0, epsilon = 1e-8);
+
+        let nrows = 8192;
+        let triplets: Vec<_> = (0..p)
+            .flat_map(|j| {
+                (0..nrows).map(move |i| backend_aliases::$backend::sparse::Triplet::new(i, j, 1.0))
+            })
+            .collect();
+        let sparse = backend_aliases::$backend::sparse::SparseColMat::try_new_from_triplets(
+            nrows, p, &triplets,
+        )
+        .unwrap();
+        let serial = (&sparse).with_execution(Execution::serial());
+        let input = backend_aliases::$backend::Col::from_fn(nrows, |_| 1.0);
+        assert_eq!(
+            serial.mat_transpose_vec(&input).unwrap()[p - 1],
+            nrows as f64
+        );
 
         let mut gram = Mat::zeros(p, p);
         fitted.weighted_gram_into(&vec![1.; n], &mut gram).unwrap();

@@ -188,6 +188,7 @@ std::thread_local! {
 #[cfg(all(
     feature = "parallel",
     any(
+        feature = "faer_all",
         feature = "nalgebra_all",
         feature = "ndarray_all",
         feature = "sprs_all"
@@ -205,7 +206,7 @@ pub(crate) fn vector_workers(work: usize, outputs: usize) -> Option<usize> {
 
 #[cfg(all(
     feature = "parallel",
-    any(feature = "nalgebra_all", feature = "sprs_all")
+    any(feature = "faer_all", feature = "nalgebra_all", feature = "sprs_all")
 ))]
 pub(crate) fn for_each_weighted_output<F: Send>(
     output: &mut [F],
