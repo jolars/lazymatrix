@@ -428,6 +428,12 @@ macro_rules! impl_dense_stats {
         where
             F: Scalar,
         {
+            #[cfg(feature = "parallel")]
+            crate::normalization::parallel::auto_stats!(
+                self,
+                self.nrows().saturating_mul(self.ncols())
+            );
+
             crate::quantiles::buffered_stats_methods!(crate::quantiles::dense_columns);
 
             fn col_means(&self) -> Result<Vec<F>, Self::Error> {

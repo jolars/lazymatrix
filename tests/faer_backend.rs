@@ -585,6 +585,18 @@ macro_rules! backend_suite {
                 let tm = common::random_matrix(321, 13, 11, 0.3);
                 common::check_parallel_column_fit(&build_dense(&tm).as_ref().transpose());
                 common::check_parallel_column_fit(&build(&tm));
+
+                let large = Mat::from_fn(4096, 64, |i, j| ((i + j) % 17) as f64);
+                let recipe = ColumnNormalization::standardize();
+                let automatic = (&large).with_execution(lazymatrix::Execution::default());
+                let pool = rayon::ThreadPoolBuilder::new()
+                    .num_threads(3)
+                    .build()
+                    .unwrap();
+                let fitted = pool.install(|| recipe.fit(&automatic).unwrap());
+                let expected = recipe.fit(&large).unwrap();
+                assert_eq!(fitted.centers(), expected.centers());
+                assert_eq!(fitted.scales(), expected.scales());
             }
 
             #[test]

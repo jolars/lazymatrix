@@ -54,3 +54,25 @@ where
     }
     Ok((centers, scales))
 }
+
+// Avoid splitting short scans. Estimate work from stored entries for sparse
+// matrices so a large number of implicit zeros cannot trigger dispatch.
+macro_rules! auto_stats {
+    ($this:ident, $values:expr) => {
+        fn normalization_stats_with_execution(
+            &$this,
+            spec: crate::ColumnNormalization,
+            execution: &crate::Execution,
+        ) -> Result<crate::ColumnNormalizationStats<F>, Self::Error>
+        where
+            F: Send + Sync,
+        {
+            if execution.is_serial() || $values < 256 * 1024 {
+                $this.normalization_stats(spec)
+            } else {
+                crate::ParallelColumnStats::normalization_stats_parallel($this, spec)
+            }
+        }
+    };
+}
+pub(crate) use auto_stats;

@@ -83,27 +83,40 @@ where
     let lazy = LazyMatrix::from_column_parts(matrix, centers, Some(scales));
     let weights: Vec<_> = (0..n).map(|i| (i % 7) as f64 - 2.5).collect();
 
-    let gram = |threads| {
-        let pool = rayon::ThreadPoolBuilder::new()
+    let gram = |execution| {
+        let mut out = GramOutput(vec![vec![f64::NAN; p]; p]);
+        (&lazy)
+            .with_execution(execution)
+            .weighted_gram_into(&weights, &mut out)
+            .unwrap();
+        out.0
+    };
+    let pool = |threads| {
+        rayon::ThreadPoolBuilder::new()
             .num_threads(threads)
             .build()
-            .unwrap();
-        pool.install(|| {
-            let mut out = GramOutput(vec![vec![f64::NAN; p]; p]);
-            lazy.weighted_gram_into(&weights, &mut out).unwrap();
-            out.0
-        })
+            .unwrap()
     };
-    for (i, (serial, parallel)) in gram(1).into_iter().zip(gram(4)).enumerate() {
-        for (j, (serial, parallel)) in serial.into_iter().zip(parallel).enumerate() {
-            if serial.is_nan() {
-                assert!(parallel.is_nan(), "Gram entry ({i}, {j}) should be NaN");
-            } else {
-                assert_eq!(
-                    serial.to_bits(),
-                    parallel.to_bits(),
-                    "Gram entry ({i}, {j})"
-                );
+    let reference = pool(1).install(|| gram(lazymatrix::Execution::default()));
+    // Share a matrix and worker budget, as concurrent folds can do.
+    let (serial, automatic) = pool(4).install(|| {
+        rayon::join(
+            || gram(lazymatrix::Execution::serial()),
+            || gram(lazymatrix::Execution::default()),
+        )
+    });
+    for actual in [serial, automatic] {
+        for (i, (expected, actual)) in reference.iter().zip(actual).enumerate() {
+            for (j, (&expected, actual)) in expected.iter().zip(actual).enumerate() {
+                if expected.is_nan() {
+                    assert!(actual.is_nan(), "Gram entry ({i}, {j}) should be NaN");
+                } else {
+                    assert_eq!(
+                        expected.to_bits(),
+                        actual.to_bits(),
+                        "Gram entry ({i}, {j})"
+                    );
+                }
             }
         }
     }
@@ -4551,15 +4564,23 @@ pub fn check_parallel_column_fit<M: lazymatrix::ParallelColumnStats<f64> + Sync>
             ] {
                 let recipe = ColumnNormalization::new(center, scale);
                 let serial = recipe.fit(matrix).unwrap();
-                let parallel = recipe.fit_parallel(&matrix).unwrap();
-                assert_eq!(parallel.ncols(), serial.ncols());
-                for (actual, expected) in [
-                    (parallel.centers(), serial.centers()),
-                    (parallel.scales(), serial.scales()),
+                let configured = matrix.with_execution(lazymatrix::Execution::serial());
+                for parallel in [
+                    recipe.fit_parallel(&matrix).unwrap(),
+                    recipe.fit_parallel(&configured).unwrap(),
+                    recipe
+                        .fit(&matrix.with_execution(lazymatrix::Execution::default()))
+                        .unwrap(),
                 ] {
-                    assert_eq!(actual.is_some(), expected.is_some());
-                    if let Some((actual, expected)) = actual.zip(expected) {
-                        assert_quantile_values(actual, expected, 1e-12);
+                    assert_eq!(parallel.ncols(), serial.ncols());
+                    for (actual, expected) in [
+                        (parallel.centers(), serial.centers()),
+                        (parallel.scales(), serial.scales()),
+                    ] {
+                        assert_eq!(actual.is_some(), expected.is_some());
+                        if let Some((actual, expected)) = actual.zip(expected) {
+                            assert_quantile_values(actual, expected, 1e-12);
+                        }
                     }
                 }
             }

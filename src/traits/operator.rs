@@ -11,10 +11,29 @@ impl<M: MatrixErrorType + ?Sized> MatrixErrorType for &M {
     type Error = M::Error;
 }
 
+impl<M: MatrixErrorType + ?Sized> MatrixErrorType for &mut M {
+    type Error = M::Error;
+}
+
+impl<M: MatrixErrorType + ?Sized> MatrixErrorType for crate::WithExecution<M> {
+    type Error = M::Error;
+}
+
 /// Dimensions of a matrix or linear operator.
 pub trait MatrixShape {
     fn nrows(&self) -> usize;
     fn ncols(&self) -> usize;
+
+    /// Configure execution for this matrix and operators built from it.
+    ///
+    /// Pass a reference as the receiver to keep using the original matrix.
+    /// No data is read, copied, or fitted.
+    fn with_execution(self, execution: crate::Execution) -> crate::WithExecution<Self>
+    where
+        Self: Sized,
+    {
+        crate::WithExecution::new(self, execution)
+    }
 }
 
 /// Matrix–vector product `A x`, returning a freshly allocated vector of length
@@ -292,314 +311,169 @@ pub(crate) fn scale_output<F: super::Scalar, Y: super::VectorViewMut<F> + ?Sized
     }
 }
 
-impl<M: MatrixShape + ?Sized> MatrixShape for &M {
-    fn nrows(&self) -> usize {
-        (**self).nrows()
-    }
+macro_rules! forward {
+    ($wrapper:ty, $this:ident, $inner:expr) => {
+        impl<M: MatrixShape + ?Sized> MatrixShape for $wrapper {
+            fn nrows(&$this) -> usize {
+                $inner.nrows()
+            }
 
-    fn ncols(&self) -> usize {
-        (**self).ncols()
-    }
+            fn ncols(&$this) -> usize {
+                $inner.ncols()
+            }
+        }
+
+        impl<M, V> MatVec<V> for $wrapper
+        where
+            M: MatVec<V> + ?Sized,
+        {
+            fn matvec(&$this, x: &V) -> Result<V, Self::Error> {
+                $inner.matvec(x)
+            }
+
+            fn matvec_normalized<F: crate::Scalar>(
+                &$this,
+                x: &V,
+                centers: Option<&[F]>,
+                scales: Option<&[F]>,
+            ) -> Result<V, Self::Error>
+            where
+                V: Clone + crate::ElemDivAssign<F> + crate::DotSlice<F> + crate::SubScalarAssign<F>,
+            {
+                $inner.matvec_normalized(x, centers, scales)
+            }
+        }
+
+        impl<M, X, Y> MatVecInto<X, Y> for $wrapper
+        where
+            M: MatVecInto<X, Y> + ?Sized,
+        {
+            fn matvec_into(&$this, x: &X, out: &mut Y) -> Result<(), Self::Error> {
+                $inner.matvec_into(x, out)
+            }
+            fn matvec_normalized_into<F: super::Scalar>(
+                &$this,
+                x: &X,
+                centers: Option<&[F]>,
+                scales: Option<&[F]>,
+                out: &mut Y,
+            ) -> Result<(), Self::Error>
+            where
+                X: Clone + super::ElemDivAssign<F> + super::DotSlice<F>,
+                Y: super::SubScalarAssign<F>,
+            {
+                $inner.matvec_normalized_into(x, centers, scales, out)
+            }
+        }
+
+        impl<M, X, Y, F> MatVecScaledInto<X, Y, F> for $wrapper
+        where
+            M: MatVecScaledInto<X, Y, F> + ?Sized,
+        {
+            fn matvec_scaled_into(
+                &$this,
+                alpha: F,
+                x: &X,
+                beta: F,
+                out: &mut Y,
+            ) -> Result<(), Self::Error> {
+                $inner.matvec_scaled_into(alpha, x, beta, out)
+            }
+
+            fn try_matvec_scaled_normalized_into(
+                &$this,
+                alpha: F,
+                x: &X,
+                beta: F,
+                centers: Option<&[F]>,
+                scales: Option<&[F]>,
+                out: &mut Y,
+            ) -> Option<Result<(), Self::Error>>
+            where
+                F: crate::Scalar,
+                X: crate::VectorView<F>,
+                Y: crate::VectorViewMut<F>,
+            {
+                $inner.try_matvec_scaled_normalized_into(alpha, x, beta, centers, scales, out)
+            }
+        }
+
+        impl<M, V> MatTransposeVec<V> for $wrapper
+        where
+            M: MatTransposeVec<V> + ?Sized,
+        {
+            fn mat_transpose_vec(&$this, x: &V) -> Result<V, Self::Error> {
+                $inner.mat_transpose_vec(x)
+            }
+
+            fn mat_transpose_vec_normalized<F: crate::Scalar>(
+                &$this,
+                x: &V,
+                centers: Option<&[F]>,
+                scales: Option<&[F]>,
+            ) -> Result<V, Self::Error>
+            where
+                V: crate::SumEntries<F> + crate::ScaledSubSlice<F> + crate::ElemDivAssign<F>,
+            {
+                $inner.mat_transpose_vec_normalized(x, centers, scales)
+            }
+        }
+
+        impl<M, X, Y> MatTransposeVecInto<X, Y> for $wrapper
+        where
+            M: MatTransposeVecInto<X, Y> + ?Sized,
+        {
+            fn mat_transpose_vec_into(&$this, x: &X, out: &mut Y) -> Result<(), Self::Error> {
+                $inner.mat_transpose_vec_into(x, out)
+            }
+            fn mat_transpose_vec_normalized_into<F: super::Scalar>(
+                &$this,
+                x: &X,
+                centers: Option<&[F]>,
+                scales: Option<&[F]>,
+                out: &mut Y,
+            ) -> Result<(), Self::Error>
+            where
+                X: super::SumEntries<F>,
+                Y: super::ScaledSubSlice<F> + super::ElemDivAssign<F>,
+            {
+                $inner.mat_transpose_vec_normalized_into(x, centers, scales, out)
+            }
+        }
+
+        impl<M, X, Y, F> MatTransposeVecScaledInto<X, Y, F> for $wrapper
+        where
+            M: MatTransposeVecScaledInto<X, Y, F> + ?Sized,
+        {
+            fn mat_transpose_vec_scaled_into(
+                &$this,
+                alpha: F,
+                x: &X,
+                beta: F,
+                out: &mut Y,
+            ) -> Result<(), Self::Error> {
+                $inner.mat_transpose_vec_scaled_into(alpha, x, beta, out)
+            }
+
+            fn try_mat_transpose_vec_scaled_normalized_into(
+                &$this,
+                alpha: F,
+                x: &X,
+                beta: F,
+                centers: Option<&[F]>,
+                scales: Option<&[F]>,
+                out: &mut Y,
+            ) -> Option<Result<(), Self::Error>>
+            where
+                F: crate::Scalar,
+                X: crate::VectorView<F>,
+                Y: crate::VectorViewMut<F>,
+            {
+                $inner.try_mat_transpose_vec_scaled_normalized_into(alpha, x, beta, centers, scales, out)
+            }
+        }
+    };
 }
-
-impl<M, V> MatVec<V> for &M
-where
-    M: MatVec<V> + ?Sized,
-{
-    fn matvec(&self, x: &V) -> Result<V, Self::Error> {
-        (**self).matvec(x)
-    }
-
-    fn matvec_normalized<F: crate::Scalar>(
-        &self,
-        x: &V,
-        centers: Option<&[F]>,
-        scales: Option<&[F]>,
-    ) -> Result<V, Self::Error>
-    where
-        V: Clone + crate::ElemDivAssign<F> + crate::DotSlice<F> + crate::SubScalarAssign<F>,
-    {
-        (**self).matvec_normalized(x, centers, scales)
-    }
-}
-
-impl<M, X, Y> MatVecInto<X, Y> for &M
-where
-    M: MatVecInto<X, Y> + ?Sized,
-{
-    fn matvec_into(&self, x: &X, out: &mut Y) -> Result<(), Self::Error> {
-        (**self).matvec_into(x, out)
-    }
-    fn matvec_normalized_into<F: super::Scalar>(
-        &self,
-        x: &X,
-        centers: Option<&[F]>,
-        scales: Option<&[F]>,
-        out: &mut Y,
-    ) -> Result<(), Self::Error>
-    where
-        X: Clone + super::ElemDivAssign<F> + super::DotSlice<F>,
-        Y: super::SubScalarAssign<F>,
-    {
-        (**self).matvec_normalized_into(x, centers, scales, out)
-    }
-}
-
-impl<M, X, Y, F> MatVecScaledInto<X, Y, F> for &M
-where
-    M: MatVecScaledInto<X, Y, F> + ?Sized,
-{
-    fn matvec_scaled_into(&self, alpha: F, x: &X, beta: F, out: &mut Y) -> Result<(), Self::Error> {
-        (**self).matvec_scaled_into(alpha, x, beta, out)
-    }
-
-    fn try_matvec_scaled_normalized_into(
-        &self,
-        alpha: F,
-        x: &X,
-        beta: F,
-        centers: Option<&[F]>,
-        scales: Option<&[F]>,
-        out: &mut Y,
-    ) -> Option<Result<(), Self::Error>>
-    where
-        F: crate::Scalar,
-        X: crate::VectorView<F>,
-        Y: crate::VectorViewMut<F>,
-    {
-        (**self).try_matvec_scaled_normalized_into(alpha, x, beta, centers, scales, out)
-    }
-}
-
-impl<M, V> MatTransposeVec<V> for &M
-where
-    M: MatTransposeVec<V> + ?Sized,
-{
-    fn mat_transpose_vec(&self, x: &V) -> Result<V, Self::Error> {
-        (**self).mat_transpose_vec(x)
-    }
-
-    fn mat_transpose_vec_normalized<F: crate::Scalar>(
-        &self,
-        x: &V,
-        centers: Option<&[F]>,
-        scales: Option<&[F]>,
-    ) -> Result<V, Self::Error>
-    where
-        V: crate::SumEntries<F> + crate::ScaledSubSlice<F> + crate::ElemDivAssign<F>,
-    {
-        (**self).mat_transpose_vec_normalized(x, centers, scales)
-    }
-}
-
-impl<M, X, Y> MatTransposeVecInto<X, Y> for &M
-where
-    M: MatTransposeVecInto<X, Y> + ?Sized,
-{
-    fn mat_transpose_vec_into(&self, x: &X, out: &mut Y) -> Result<(), Self::Error> {
-        (**self).mat_transpose_vec_into(x, out)
-    }
-    fn mat_transpose_vec_normalized_into<F: super::Scalar>(
-        &self,
-        x: &X,
-        centers: Option<&[F]>,
-        scales: Option<&[F]>,
-        out: &mut Y,
-    ) -> Result<(), Self::Error>
-    where
-        X: super::SumEntries<F>,
-        Y: super::ScaledSubSlice<F> + super::ElemDivAssign<F>,
-    {
-        (**self).mat_transpose_vec_normalized_into(x, centers, scales, out)
-    }
-}
-
-impl<M, X, Y, F> MatTransposeVecScaledInto<X, Y, F> for &M
-where
-    M: MatTransposeVecScaledInto<X, Y, F> + ?Sized,
-{
-    fn mat_transpose_vec_scaled_into(
-        &self,
-        alpha: F,
-        x: &X,
-        beta: F,
-        out: &mut Y,
-    ) -> Result<(), Self::Error> {
-        (**self).mat_transpose_vec_scaled_into(alpha, x, beta, out)
-    }
-
-    fn try_mat_transpose_vec_scaled_normalized_into(
-        &self,
-        alpha: F,
-        x: &X,
-        beta: F,
-        centers: Option<&[F]>,
-        scales: Option<&[F]>,
-        out: &mut Y,
-    ) -> Option<Result<(), Self::Error>>
-    where
-        F: crate::Scalar,
-        X: crate::VectorView<F>,
-        Y: crate::VectorViewMut<F>,
-    {
-        (**self).try_mat_transpose_vec_scaled_normalized_into(alpha, x, beta, centers, scales, out)
-    }
-}
-
-impl<M: MatrixErrorType + ?Sized> MatrixErrorType for &mut M {
-    type Error = M::Error;
-}
-
-impl<M: MatrixShape + ?Sized> MatrixShape for &mut M {
-    fn nrows(&self) -> usize {
-        (**self).nrows()
-    }
-
-    fn ncols(&self) -> usize {
-        (**self).ncols()
-    }
-}
-
-impl<M, V> MatVec<V> for &mut M
-where
-    M: MatVec<V> + ?Sized,
-{
-    fn matvec(&self, x: &V) -> Result<V, Self::Error> {
-        (**self).matvec(x)
-    }
-
-    fn matvec_normalized<F: crate::Scalar>(
-        &self,
-        x: &V,
-        centers: Option<&[F]>,
-        scales: Option<&[F]>,
-    ) -> Result<V, Self::Error>
-    where
-        V: Clone + crate::ElemDivAssign<F> + crate::DotSlice<F> + crate::SubScalarAssign<F>,
-    {
-        (**self).matvec_normalized(x, centers, scales)
-    }
-}
-
-impl<M, X, Y> MatVecInto<X, Y> for &mut M
-where
-    M: MatVecInto<X, Y> + ?Sized,
-{
-    fn matvec_into(&self, x: &X, out: &mut Y) -> Result<(), Self::Error> {
-        (**self).matvec_into(x, out)
-    }
-    fn matvec_normalized_into<F: super::Scalar>(
-        &self,
-        x: &X,
-        centers: Option<&[F]>,
-        scales: Option<&[F]>,
-        out: &mut Y,
-    ) -> Result<(), Self::Error>
-    where
-        X: Clone + super::ElemDivAssign<F> + super::DotSlice<F>,
-        Y: super::SubScalarAssign<F>,
-    {
-        (**self).matvec_normalized_into(x, centers, scales, out)
-    }
-}
-
-impl<M, X, Y, F> MatVecScaledInto<X, Y, F> for &mut M
-where
-    M: MatVecScaledInto<X, Y, F> + ?Sized,
-{
-    fn matvec_scaled_into(&self, alpha: F, x: &X, beta: F, out: &mut Y) -> Result<(), Self::Error> {
-        (**self).matvec_scaled_into(alpha, x, beta, out)
-    }
-
-    fn try_matvec_scaled_normalized_into(
-        &self,
-        alpha: F,
-        x: &X,
-        beta: F,
-        centers: Option<&[F]>,
-        scales: Option<&[F]>,
-        out: &mut Y,
-    ) -> Option<Result<(), Self::Error>>
-    where
-        F: crate::Scalar,
-        X: crate::VectorView<F>,
-        Y: crate::VectorViewMut<F>,
-    {
-        (**self).try_matvec_scaled_normalized_into(alpha, x, beta, centers, scales, out)
-    }
-}
-
-impl<M, V> MatTransposeVec<V> for &mut M
-where
-    M: MatTransposeVec<V> + ?Sized,
-{
-    fn mat_transpose_vec(&self, x: &V) -> Result<V, Self::Error> {
-        (**self).mat_transpose_vec(x)
-    }
-
-    fn mat_transpose_vec_normalized<F: crate::Scalar>(
-        &self,
-        x: &V,
-        centers: Option<&[F]>,
-        scales: Option<&[F]>,
-    ) -> Result<V, Self::Error>
-    where
-        V: crate::SumEntries<F> + crate::ScaledSubSlice<F> + crate::ElemDivAssign<F>,
-    {
-        (**self).mat_transpose_vec_normalized(x, centers, scales)
-    }
-}
-
-impl<M, X, Y> MatTransposeVecInto<X, Y> for &mut M
-where
-    M: MatTransposeVecInto<X, Y> + ?Sized,
-{
-    fn mat_transpose_vec_into(&self, x: &X, out: &mut Y) -> Result<(), Self::Error> {
-        (**self).mat_transpose_vec_into(x, out)
-    }
-    fn mat_transpose_vec_normalized_into<F: super::Scalar>(
-        &self,
-        x: &X,
-        centers: Option<&[F]>,
-        scales: Option<&[F]>,
-        out: &mut Y,
-    ) -> Result<(), Self::Error>
-    where
-        X: super::SumEntries<F>,
-        Y: super::ScaledSubSlice<F> + super::ElemDivAssign<F>,
-    {
-        (**self).mat_transpose_vec_normalized_into(x, centers, scales, out)
-    }
-}
-
-impl<M, X, Y, F> MatTransposeVecScaledInto<X, Y, F> for &mut M
-where
-    M: MatTransposeVecScaledInto<X, Y, F> + ?Sized,
-{
-    fn mat_transpose_vec_scaled_into(
-        &self,
-        alpha: F,
-        x: &X,
-        beta: F,
-        out: &mut Y,
-    ) -> Result<(), Self::Error> {
-        (**self).mat_transpose_vec_scaled_into(alpha, x, beta, out)
-    }
-
-    fn try_mat_transpose_vec_scaled_normalized_into(
-        &self,
-        alpha: F,
-        x: &X,
-        beta: F,
-        centers: Option<&[F]>,
-        scales: Option<&[F]>,
-        out: &mut Y,
-    ) -> Option<Result<(), Self::Error>>
-    where
-        F: crate::Scalar,
-        X: crate::VectorView<F>,
-        Y: crate::VectorViewMut<F>,
-    {
-        (**self).try_mat_transpose_vec_scaled_normalized_into(alpha, x, beta, centers, scales, out)
-    }
-}
+forward!(&M, self, **self);
+forward!(&mut M, self, **self);
+forward!(crate::WithExecution<M>, self, self.inner);

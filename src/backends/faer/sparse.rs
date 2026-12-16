@@ -194,6 +194,9 @@ macro_rules! impl_products {
 macro_rules! impl_column_stats {
     ($matrix:ty) => {
         impl<F: Scalar> ColumnStats<F> for $matrix {
+            #[cfg(feature = "parallel")]
+            crate::normalization::parallel::auto_stats!(self, self.symbolic().compute_nnz());
+
             crate::csc_stats::methods!(true);
         }
 

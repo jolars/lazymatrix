@@ -38,6 +38,20 @@ pub trait ColumnStats<F: Scalar>: MatrixErrorType {
         normalization_stats_with_quantiles(self, spec, None)
     }
 
+    /// Fit with the configured scheduling policy. The default keeps the
+    /// backend's ordinary scan, including any shared reductions.
+    #[cfg(feature = "parallel")]
+    fn normalization_stats_with_execution(
+        &self,
+        spec: crate::ColumnNormalization,
+        _execution: &crate::Execution,
+    ) -> Result<crate::ColumnNormalizationStats<F>, Self::Error>
+    where
+        F: Send + Sync,
+    {
+        self.normalization_stats(spec)
+    }
+
     /// Column medians, using linear interpolation for an even number of rows.
     ///
     /// Empty columns and columns containing `NaN` produce `NaN`. Infinities
@@ -193,124 +207,102 @@ where
     Ok((centers, scales))
 }
 
-impl<M, F> ColumnStats<F> for &M
-where
-    M: ColumnStats<F> + ?Sized,
-    F: Scalar,
-{
-    fn col_medians(&self) -> Result<Vec<F>, Self::Error> {
-        (**self).col_medians()
-    }
+macro_rules! forward_reductions {
+    ($this:ident, $inner:expr) => {
+        forward_reductions!(@methods $this, $inner;
+            col_medians(), col_quantile_ranges(range: QuantileRange),
+            col_means(), col_sds(df: usize), col_mins(), col_ranges(),
+            col_maxabs(), col_l1(), col_l2(), col_l2_centered(centers: &[F]),
+            col_l1_centered(centers: &[F]), col_maxabs_centered(centers: &[F])
+        );
+    };
+    (@methods $this:ident, $inner:expr; $($method:ident($($arg:ident: $ty:ty),*)),*) => {
+        $(fn $method(&$this, $($arg: $ty),*) -> Result<Vec<F>, Self::Error> {
+            $inner.$method($($arg),*)
+        })*
+    };
+}
 
-    fn col_quantile_ranges(&self, range: QuantileRange) -> Result<Vec<F>, Self::Error> {
-        (**self).col_quantile_ranges(range)
-    }
+macro_rules! forward_stats {
+    ($reference:ty) => {
+        impl<M: ColumnStats<F> + ?Sized, F: Scalar> ColumnStats<F> for $reference {
+            forward_reductions!(self, **self);
+
+            fn normalization_stats(
+                &self,
+                spec: ColumnNormalization,
+            ) -> Result<crate::ColumnNormalizationStats<F>, Self::Error> {
+                (**self).normalization_stats(spec)
+            }
+
+            #[cfg(feature = "parallel")]
+            fn normalization_stats_with_execution(
+                &self,
+                spec: crate::ColumnNormalization,
+                execution: &crate::Execution,
+            ) -> Result<crate::ColumnNormalizationStats<F>, Self::Error>
+            where
+                F: Send + Sync,
+            {
+                (**self).normalization_stats_with_execution(spec, execution)
+            }
+        }
+    };
+}
+forward_stats!(&M);
+forward_stats!(&mut M);
+
+#[cfg(not(feature = "parallel"))]
+impl<M: ColumnStats<F> + ?Sized, F: Scalar> ColumnStats<F> for crate::WithExecution<M> {
+    forward_reductions!(self, self.inner);
 
     fn normalization_stats(
         &self,
         spec: ColumnNormalization,
-    ) -> Result<crate::ColumnNormalizationStats<F>, Self::Error> {
-        (**self).normalization_stats(spec)
-    }
-
-    fn col_means(&self) -> Result<Vec<F>, Self::Error> {
-        (**self).col_means()
-    }
-
-    fn col_sds(&self, df: usize) -> Result<Vec<F>, Self::Error> {
-        (**self).col_sds(df)
-    }
-
-    fn col_mins(&self) -> Result<Vec<F>, Self::Error> {
-        (**self).col_mins()
-    }
-
-    fn col_ranges(&self) -> Result<Vec<F>, Self::Error> {
-        (**self).col_ranges()
-    }
-
-    fn col_maxabs(&self) -> Result<Vec<F>, Self::Error> {
-        (**self).col_maxabs()
-    }
-
-    fn col_l1(&self) -> Result<Vec<F>, Self::Error> {
-        (**self).col_l1()
-    }
-
-    fn col_l2(&self) -> Result<Vec<F>, Self::Error> {
-        (**self).col_l2()
-    }
-
-    fn col_l2_centered(&self, centers: &[F]) -> Result<Vec<F>, Self::Error> {
-        (**self).col_l2_centered(centers)
-    }
-
-    fn col_l1_centered(&self, centers: &[F]) -> Result<Vec<F>, Self::Error> {
-        (**self).col_l1_centered(centers)
-    }
-
-    fn col_maxabs_centered(&self, centers: &[F]) -> Result<Vec<F>, Self::Error> {
-        (**self).col_maxabs_centered(centers)
+    ) -> Result<ColumnNormalizationStats<F>, Self::Error> {
+        self.inner.normalization_stats(spec)
     }
 }
 
-impl<M, F> ColumnStats<F> for &mut M
-where
-    M: ColumnStats<F> + ?Sized,
-    F: Scalar,
+#[cfg(feature = "parallel")]
+impl<M: ColumnStats<F> + ?Sized, F: Scalar + Send + Sync> ColumnStats<F>
+    for crate::WithExecution<M>
 {
-    fn col_medians(&self) -> Result<Vec<F>, Self::Error> {
-        (**self).col_medians()
-    }
-
-    fn col_quantile_ranges(&self, range: QuantileRange) -> Result<Vec<F>, Self::Error> {
-        (**self).col_quantile_ranges(range)
-    }
+    forward_reductions!(self, self.inner);
 
     fn normalization_stats(
         &self,
         spec: ColumnNormalization,
-    ) -> Result<crate::ColumnNormalizationStats<F>, Self::Error> {
-        (**self).normalization_stats(spec)
+    ) -> Result<ColumnNormalizationStats<F>, Self::Error> {
+        self.inner
+            .normalization_stats_with_execution(spec, self.execution())
     }
 
-    fn col_means(&self) -> Result<Vec<F>, Self::Error> {
-        (**self).col_means()
+    fn normalization_stats_with_execution(
+        &self,
+        spec: crate::ColumnNormalization,
+        execution: &crate::Execution,
+    ) -> Result<crate::ColumnNormalizationStats<F>, Self::Error>
+    where
+        F: Send + Sync,
+    {
+        self.inner
+            .normalization_stats_with_execution(spec, self.execution().restrict(execution))
     }
+}
 
-    fn col_sds(&self, df: usize) -> Result<Vec<F>, Self::Error> {
-        (**self).col_sds(df)
-    }
-
-    fn col_mins(&self) -> Result<Vec<F>, Self::Error> {
-        (**self).col_mins()
-    }
-
-    fn col_ranges(&self) -> Result<Vec<F>, Self::Error> {
-        (**self).col_ranges()
-    }
-
-    fn col_maxabs(&self) -> Result<Vec<F>, Self::Error> {
-        (**self).col_maxabs()
-    }
-
-    fn col_l1(&self) -> Result<Vec<F>, Self::Error> {
-        (**self).col_l1()
-    }
-
-    fn col_l2(&self) -> Result<Vec<F>, Self::Error> {
-        (**self).col_l2()
-    }
-
-    fn col_l2_centered(&self, centers: &[F]) -> Result<Vec<F>, Self::Error> {
-        (**self).col_l2_centered(centers)
-    }
-
-    fn col_l1_centered(&self, centers: &[F]) -> Result<Vec<F>, Self::Error> {
-        (**self).col_l1_centered(centers)
-    }
-
-    fn col_maxabs_centered(&self, centers: &[F]) -> Result<Vec<F>, Self::Error> {
-        (**self).col_maxabs_centered(centers)
+#[cfg(feature = "parallel")]
+impl<M: ParallelColumnStats<F> + ?Sized, F: Scalar + Send + Sync> ParallelColumnStats<F>
+    for crate::WithExecution<M>
+{
+    fn normalization_stats_parallel(
+        &self,
+        spec: ColumnNormalization,
+    ) -> Result<ColumnNormalizationStats<F>, Self::Error> {
+        if self.execution().is_serial() {
+            self.normalization_stats(spec)
+        } else {
+            self.inner.normalization_stats_parallel(spec)
+        }
     }
 }

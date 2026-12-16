@@ -367,6 +367,7 @@ impl ColumnNormalization {
     /// backends. Column ranges use the same statistics as [`Self::fit`].
     /// Recipes with quantiles use the serial fitting path and its usual
     /// workspace. A sprs matrix in CSR orientation also fits serially.
+    /// [`crate::Execution::serial`] takes precedence over this request.
     /// Apply the returned parameters with [`ColumnNormalizationParams::apply`].
     ///
     /// # Errors

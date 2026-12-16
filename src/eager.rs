@@ -95,38 +95,33 @@ impl<M: MatrixShape, T> MatrixShape for EagerMatrix<M, T> {
     }
 }
 
-macro_rules! batched_products {
-    ($trait:ident, $product:ident, $normalized:ident) => {
-        impl<M: crate::$trait<F>, F: Scalar, T> crate::$trait<F> for EagerMatrix<M, T> {
-            fn $product<R, O>(&self, rhs: &R, out: &mut O) -> Result<(), Self::Error>
-            where
-                R: crate::MatrixRead<F> + ?Sized,
-                O: crate::MatrixRead<F> + MatrixWrite<F> + ?Sized,
-            {
-                self.data.$product(rhs, out)
-            }
-            fn $normalized<R, O>(
-                &self,
-                rhs: &R,
-                centers: Option<&[F]>,
-                scales: Option<&[F]>,
-                out: &mut O,
-            ) -> Result<(), Self::Error>
-            where
-                R: crate::MatrixRead<F> + ?Sized,
-                O: crate::MatrixRead<F> + MatrixWrite<F> + ?Sized,
-            {
-                self.data.$normalized(rhs, centers, scales, out)
-            }
-        }
-    };
+impl<M: MatMatInto<F>, F: Scalar, T> MatMatInto<F> for EagerMatrix<M, T> {
+    forward_batched!(
+        self,
+        self.data,
+        &crate::Execution::default(),
+        execution,
+        execution,
+        matmat_into,
+        matmat_normalized_into,
+        matmat_with_execution,
+        matmat_normalized_with_execution
+    );
 }
-batched_products!(MatMatInto, matmat_into, matmat_normalized_into);
-batched_products!(
-    MatTransposeMatInto,
-    mat_transpose_mat_into,
-    mat_transpose_mat_normalized_into
-);
+
+impl<M: MatTransposeMatInto<F>, F: Scalar, T> MatTransposeMatInto<F> for EagerMatrix<M, T> {
+    forward_batched!(
+        self,
+        self.data,
+        &crate::Execution::default(),
+        execution,
+        execution,
+        mat_transpose_mat_into,
+        mat_transpose_mat_normalized_into,
+        mat_transpose_mat_with_execution,
+        mat_transpose_mat_normalized_with_execution
+    );
+}
 
 impl<M, V, T> MatVec<V> for EagerMatrix<M, T>
 where
@@ -301,6 +296,19 @@ where
     fn col_quantile_ranges(&self, range: crate::QuantileRange) -> Result<Vec<F>, Self::Error> {
         self.data.col_quantile_ranges(range)
     }
+    #[cfg(feature = "parallel")]
+    fn normalization_stats_with_execution(
+        &self,
+        spec: crate::ColumnNormalization,
+        execution: &crate::Execution,
+    ) -> Result<crate::ColumnNormalizationStats<F>, Self::Error>
+    where
+        F: Send + Sync,
+    {
+        self.data
+            .normalization_stats_with_execution(spec, execution)
+    }
+
     fn normalization_stats(
         &self,
         spec: ColumnNormalization,
@@ -359,7 +367,20 @@ where
         W: VectorView<F> + ?Sized,
         O: MatrixWrite<F> + ?Sized,
     {
-        self.data.weighted_gram_into(weights, out)
+        self.weighted_gram_with_execution(weights, out, &crate::Execution::default())
+    }
+    fn weighted_gram_with_execution<W, O>(
+        &self,
+        weights: &W,
+        out: &mut O,
+        execution: &crate::Execution,
+    ) -> Result<(), Self::Error>
+    where
+        W: VectorView<F> + ?Sized,
+        O: MatrixWrite<F> + ?Sized,
+    {
+        self.data
+            .weighted_gram_with_execution(weights, out, execution)
     }
 }
 
@@ -379,8 +400,28 @@ where
         W: VectorView<F> + ?Sized,
         O: MatrixWrite<F> + ?Sized,
     {
+        self.weighted_gram_normalized_with_execution(
+            weights,
+            centers,
+            scales,
+            out,
+            &crate::Execution::default(),
+        )
+    }
+    fn weighted_gram_normalized_with_execution<W, O>(
+        &self,
+        weights: &W,
+        centers: Option<&[F]>,
+        scales: Option<&[F]>,
+        out: &mut O,
+        execution: &crate::Execution,
+    ) -> Result<(), Self::Error>
+    where
+        W: VectorView<F> + ?Sized,
+        O: MatrixWrite<F> + ?Sized,
+    {
         self.data
-            .weighted_gram_normalized_into(weights, centers, scales, out)
+            .weighted_gram_normalized_with_execution(weights, centers, scales, out, execution)
     }
 }
 

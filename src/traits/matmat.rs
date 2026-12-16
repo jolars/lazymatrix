@@ -64,7 +64,46 @@ pub trait MatMatInto<F: Scalar>: MatrixShape + MatrixErrorType {
         R: MatrixRead<F> + ?Sized,
         O: MatrixRead<F> + MatrixWrite<F> + ?Sized,
     {
-        crate::matmat::normalized(self, rhs, centers, scales, out)
+        crate::matmat::normalized(
+            self,
+            rhs,
+            centers,
+            scales,
+            out,
+            &crate::Execution::default(),
+        )
+    }
+
+    /// Apply [`Self::matmat_into`] with the caller's execution settings.
+    /// Serial implementations can use the default.
+    fn matmat_with_execution<R, O>(
+        &self,
+        rhs: &R,
+        out: &mut O,
+        _execution: &crate::Execution,
+    ) -> Result<(), Self::Error>
+    where
+        R: crate::MatrixRead<F> + ?Sized,
+        O: crate::MatrixRead<F> + crate::MatrixWrite<F> + ?Sized,
+    {
+        self.matmat_into(rhs, out)
+    }
+
+    /// Apply [`Self::matmat_normalized_into`] with the caller's execution settings.
+    /// Serial implementations can use the default.
+    fn matmat_normalized_with_execution<R, O>(
+        &self,
+        rhs: &R,
+        centers: Option<&[F]>,
+        scales: Option<&[F]>,
+        out: &mut O,
+        _execution: &crate::Execution,
+    ) -> Result<(), Self::Error>
+    where
+        R: crate::MatrixRead<F> + ?Sized,
+        O: crate::MatrixRead<F> + crate::MatrixWrite<F> + ?Sized,
+    {
+        self.matmat_normalized_into(rhs, centers, scales, out)
     }
 }
 
@@ -96,7 +135,46 @@ pub trait MatTransposeMatInto<F: Scalar>: MatrixShape + MatrixErrorType {
         R: MatrixRead<F> + ?Sized,
         O: MatrixRead<F> + MatrixWrite<F> + ?Sized,
     {
-        crate::matmat::transpose_normalized(self, rhs, centers, scales, out)
+        crate::matmat::transpose_normalized(
+            self,
+            rhs,
+            centers,
+            scales,
+            out,
+            &crate::Execution::default(),
+        )
+    }
+
+    /// Apply [`Self::mat_transpose_mat_into`] with the caller's execution settings.
+    /// Serial implementations can use the default.
+    fn mat_transpose_mat_with_execution<R, O>(
+        &self,
+        rhs: &R,
+        out: &mut O,
+        _execution: &crate::Execution,
+    ) -> Result<(), Self::Error>
+    where
+        R: crate::MatrixRead<F> + ?Sized,
+        O: crate::MatrixRead<F> + crate::MatrixWrite<F> + ?Sized,
+    {
+        self.mat_transpose_mat_into(rhs, out)
+    }
+
+    /// Apply [`Self::mat_transpose_mat_normalized_into`] with the caller's execution settings.
+    /// Serial implementations can use the default.
+    fn mat_transpose_mat_normalized_with_execution<R, O>(
+        &self,
+        rhs: &R,
+        centers: Option<&[F]>,
+        scales: Option<&[F]>,
+        out: &mut O,
+        _execution: &crate::Execution,
+    ) -> Result<(), Self::Error>
+    where
+        R: crate::MatrixRead<F> + ?Sized,
+        O: crate::MatrixRead<F> + crate::MatrixWrite<F> + ?Sized,
+    {
+        self.mat_transpose_mat_normalized_into(rhs, centers, scales, out)
     }
 }
 
@@ -139,43 +217,117 @@ pub trait MatTransposeMat<F: Scalar>: MatTransposeMatInto<F> {
 }
 impl<M: MatTransposeMatInto<F> + ?Sized, F: Scalar> MatTransposeMat<F> for M {}
 
-macro_rules! forward {
-    ($reference:ty, $trait:ident, $product:ident, $normalized:ident) => {
-        impl<M: $trait<F> + ?Sized, F: Scalar> $trait<F> for $reference {
-            fn $product<R, O>(&self, rhs: &R, out: &mut O) -> Result<(), Self::Error>
-            where
-                R: MatrixRead<F> + ?Sized,
-                O: MatrixRead<F> + MatrixWrite<F> + ?Sized,
-            {
-                (**self).$product(rhs, out)
-            }
-            fn $normalized<R, O>(
-                &self,
-                rhs: &R,
-                centers: Option<&[F]>,
-                scales: Option<&[F]>,
-                out: &mut O,
-            ) -> Result<(), Self::Error>
-            where
-                R: MatrixRead<F> + ?Sized,
-                O: MatrixRead<F> + MatrixWrite<F> + ?Sized,
-            {
-                (**self).$normalized(rhs, centers, scales, out)
-            }
+macro_rules! forward_batched {
+    ($this:ident, $inner:expr, $default:expr, $exec:ident, $policy:expr,
+     $product:ident, $normalized:ident, $configured:ident, $configured_normalized:ident) => {
+        fn $product<R, O>(
+            &$this,
+            rhs: &R,
+            out: &mut O,
+        ) -> Result<(), Self::Error>
+        where
+            R: crate::MatrixRead<F> + ?Sized,
+            O: crate::MatrixRead<F> + crate::MatrixWrite<F> + ?Sized,
+        {
+            $inner.$configured(rhs, out, $default)
+        }
+
+        fn $configured<R, O>(
+            &$this,
+            rhs: &R,
+            out: &mut O,
+            $exec: &crate::Execution,
+        ) -> Result<(), Self::Error>
+        where
+            R: crate::MatrixRead<F> + ?Sized,
+            O: crate::MatrixRead<F> + crate::MatrixWrite<F> + ?Sized,
+        {
+            $inner.$configured(rhs, out, $policy)
+        }
+
+        fn $normalized<R, O>(
+            &$this,
+            rhs: &R,
+            centers: Option<&[F]>,
+            scales: Option<&[F]>,
+            out: &mut O,
+        ) -> Result<(), Self::Error>
+        where
+            R: crate::MatrixRead<F> + ?Sized,
+            O: crate::MatrixRead<F> + crate::MatrixWrite<F> + ?Sized,
+        {
+            $inner.$configured_normalized(rhs, centers, scales, out, $default)
+        }
+
+        fn $configured_normalized<R, O>(
+            &$this,
+            rhs: &R,
+            centers: Option<&[F]>,
+            scales: Option<&[F]>,
+            out: &mut O,
+            $exec: &crate::Execution,
+        ) -> Result<(), Self::Error>
+        where
+            R: crate::MatrixRead<F> + ?Sized,
+            O: crate::MatrixRead<F> + crate::MatrixWrite<F> + ?Sized,
+        {
+            $inner.$configured_normalized(rhs, centers, scales, out, $policy)
         }
     };
 }
-forward!(&M, MatMatInto, matmat_into, matmat_normalized_into);
-forward!(&mut M, MatMatInto, matmat_into, matmat_normalized_into);
+pub(crate) use forward_batched;
+
+macro_rules! forward {
+    ($wrapper:ty, $this:ident, $inner:expr, $default:expr, $exec:ident, $policy:expr) => {
+        impl<M: MatMatInto<F> + ?Sized, F: Scalar> MatMatInto<F> for $wrapper {
+            forward_batched!(
+                $this,
+                $inner,
+                $default,
+                $exec,
+                $policy,
+                matmat_into,
+                matmat_normalized_into,
+                matmat_with_execution,
+                matmat_normalized_with_execution
+            );
+        }
+        impl<M: MatTransposeMatInto<F> + ?Sized, F: Scalar> MatTransposeMatInto<F> for $wrapper {
+            forward_batched!(
+                $this,
+                $inner,
+                $default,
+                $exec,
+                $policy,
+                mat_transpose_mat_into,
+                mat_transpose_mat_normalized_into,
+                mat_transpose_mat_with_execution,
+                mat_transpose_mat_normalized_with_execution
+            );
+        }
+    };
+}
 forward!(
     &M,
-    MatTransposeMatInto,
-    mat_transpose_mat_into,
-    mat_transpose_mat_normalized_into
+    self,
+    **self,
+    &crate::Execution::default(),
+    execution,
+    execution
 );
 forward!(
     &mut M,
-    MatTransposeMatInto,
-    mat_transpose_mat_into,
-    mat_transpose_mat_normalized_into
+    self,
+    **self,
+    &crate::Execution::default(),
+    execution,
+    execution
+);
+forward!(
+    crate::WithExecution<M>,
+    self,
+    self.inner,
+    self.execution(),
+    execution,
+    self.execution().restrict(execution)
 );

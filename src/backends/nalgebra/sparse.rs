@@ -183,6 +183,9 @@ where
 // --- column statistics over the CSC arrays ------------------------------------
 
 impl<F: Scalar + nalgebra::Scalar> ColumnStats<F> for CscMatrix<F> {
+    #[cfg(feature = "parallel")]
+    crate::normalization::parallel::auto_stats!(self, self.nnz());
+
     crate::csc_stats::methods!(false);
 }
 

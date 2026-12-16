@@ -97,6 +97,7 @@ pub use columns::{Columns, LogicalColumn, RawColumn, RawColumns, SparseColumns};
 pub use gram::{MatrixWrite, WeightedGramInto, WeightedGramKernel};
 pub use indexed_rows::IndexedRowSource;
 pub use materialize::{DenseNormalize, MaterializeDense, MatrixOwned};
+pub(crate) use matmat::forward_batched;
 pub use matmat::{MatMat, MatMatInto, MatTransposeMat, MatTransposeMatInto, MatrixRead};
 pub use operator::{
     MatTransposeVec, MatTransposeVecInto, MatTransposeVecScaledInto, MatVec, MatVecInto,

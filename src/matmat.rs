@@ -266,6 +266,7 @@ pub(crate) fn normalized<M, F, R, O>(
     centers: Option<&[F]>,
     scales: Option<&[F]>,
     out: &mut O,
+    execution: &crate::Execution,
 ) -> Result<(), M::Error>
 where
     M: MatMatInto<F> + ?Sized,
@@ -283,9 +284,9 @@ where
         return Ok(());
     }
     if let Some(scales) = scales {
-        forward(matrix, &ScaledRows { rhs, scales }, centers, out)
+        forward(matrix, &ScaledRows { rhs, scales }, centers, out, execution)
     } else {
-        forward(matrix, rhs, centers, out)
+        forward(matrix, rhs, centers, out, execution)
     }
 }
 
@@ -294,6 +295,7 @@ fn forward<M, F, R, O>(
     rhs: &R,
     centers: Option<&[F]>,
     out: &mut O,
+    execution: &crate::Execution,
 ) -> Result<(), M::Error>
 where
     M: MatMatInto<F> + ?Sized,
@@ -301,7 +303,7 @@ where
     R: MatrixRead<F> + ?Sized,
     O: MatrixRead<F> + MatrixWrite<F> + ?Sized,
 {
-    matrix.matmat_into(rhs, out)?;
+    matrix.matmat_with_execution(rhs, out, execution)?;
     if let Some(centers) = centers {
         for k in 0..rhs.ncols() {
             let correction: F = centers
@@ -323,6 +325,7 @@ pub(crate) fn transpose_normalized<M, F, R, O>(
     centers: Option<&[F]>,
     scales: Option<&[F]>,
     out: &mut O,
+    execution: &crate::Execution,
 ) -> Result<(), M::Error>
 where
     M: MatTransposeMatInto<F> + ?Sized,
@@ -335,7 +338,7 @@ where
     if rhs.ncols() == 0 || out.nrows() == 0 {
         return Ok(());
     }
-    matrix.mat_transpose_mat_into(rhs, out)?;
+    matrix.mat_transpose_mat_with_execution(rhs, out, execution)?;
     if centers.is_none() && scales.is_none() {
         return Ok(());
     }
@@ -355,35 +358,89 @@ where
     Ok(())
 }
 
+// A second normalization on a composed operator uses the regular correction
+// algorithm, with the caller's policy passed down to the raw product.
+macro_rules! configured_batched {
+    ($product:ident, $configured:ident, $normalized:ident, $helper:ident) => {
+        fn $product<R, O>(&self, rhs: &R, out: &mut O) -> Result<(), Self::Error>
+        where
+            R: crate::MatrixRead<F> + ?Sized,
+            O: crate::MatrixRead<F> + crate::MatrixWrite<F> + ?Sized,
+        {
+            self.$configured(rhs, out, &crate::Execution::default())
+        }
+
+        fn $normalized<R, O>(
+            &self,
+            rhs: &R,
+            centers: Option<&[F]>,
+            scales: Option<&[F]>,
+            out: &mut O,
+            execution: &crate::Execution,
+        ) -> Result<(), Self::Error>
+        where
+            R: crate::MatrixRead<F> + ?Sized,
+            O: crate::MatrixRead<F> + crate::MatrixWrite<F> + ?Sized,
+        {
+            crate::matmat::$helper(self, rhs, centers, scales, out, execution)
+        }
+    };
+}
+pub(crate) use configured_batched;
+
 impl<M: MatMatInto<F>, F: Scalar, S: AsRef<[F]>> MatMatInto<F>
     for LazyMatrix<M, crate::ColumnNormalizationParams<F, S>>
 {
-    fn matmat_into<R, O>(&self, rhs: &R, out: &mut O) -> Result<(), Self::Error>
+    crate::matmat::configured_batched!(
+        matmat_into,
+        matmat_with_execution,
+        matmat_normalized_with_execution,
+        normalized
+    );
+    fn matmat_with_execution<R, O>(
+        &self,
+        rhs: &R,
+        out: &mut O,
+        execution: &crate::Execution,
+    ) -> Result<(), Self::Error>
     where
-        R: MatrixRead<F> + ?Sized,
-        O: MatrixRead<F> + MatrixWrite<F> + ?Sized,
+        R: crate::MatrixRead<F> + ?Sized,
+        O: crate::MatrixRead<F> + crate::MatrixWrite<F> + ?Sized,
     {
-        self.data().matmat_normalized_into(
+        self.data().matmat_normalized_with_execution(
             rhs,
             self.normalization().centers(),
             self.normalization().scales(),
             out,
+            execution,
         )
     }
 }
 impl<M: MatTransposeMatInto<F>, F: Scalar, S: AsRef<[F]>> MatTransposeMatInto<F>
     for LazyMatrix<M, crate::ColumnNormalizationParams<F, S>>
 {
-    fn mat_transpose_mat_into<R, O>(&self, rhs: &R, out: &mut O) -> Result<(), Self::Error>
+    crate::matmat::configured_batched!(
+        mat_transpose_mat_into,
+        mat_transpose_mat_with_execution,
+        mat_transpose_mat_normalized_with_execution,
+        transpose_normalized
+    );
+    fn mat_transpose_mat_with_execution<R, O>(
+        &self,
+        rhs: &R,
+        out: &mut O,
+        execution: &crate::Execution,
+    ) -> Result<(), Self::Error>
     where
-        R: MatrixRead<F> + ?Sized,
-        O: MatrixRead<F> + MatrixWrite<F> + ?Sized,
+        R: crate::MatrixRead<F> + ?Sized,
+        O: crate::MatrixRead<F> + crate::MatrixWrite<F> + ?Sized,
     {
-        self.data().mat_transpose_mat_normalized_into(
+        self.data().mat_transpose_mat_normalized_with_execution(
             rhs,
             self.normalization().centers(),
             self.normalization().scales(),
             out,
+            execution,
         )
     }
 }
@@ -413,10 +470,21 @@ impl<M: MatrixWrite<F>, F: Scalar> MatrixWrite<F> for RowOffset<M> {
 }
 
 impl<M: MatMatInto<F>, F: Scalar> MatMatInto<F> for WithIntercept<M, F> {
-    fn matmat_into<R, O>(&self, rhs: &R, out: &mut O) -> Result<(), Self::Error>
+    crate::matmat::configured_batched!(
+        matmat_into,
+        matmat_with_execution,
+        matmat_normalized_with_execution,
+        normalized
+    );
+    fn matmat_with_execution<R, O>(
+        &self,
+        rhs: &R,
+        out: &mut O,
+        execution: &crate::Execution,
+    ) -> Result<(), Self::Error>
     where
-        R: MatrixRead<F> + ?Sized,
-        O: MatrixRead<F> + MatrixWrite<F> + ?Sized,
+        R: crate::MatrixRead<F> + ?Sized,
+        O: crate::MatrixRead<F> + crate::MatrixWrite<F> + ?Sized,
     {
         validate(self, rhs, out, false);
         if rhs.ncols() == 0 || out.nrows() == 0 {
@@ -430,7 +498,8 @@ impl<M: MatMatInto<F>, F: Scalar> MatMatInto<F> for WithIntercept<M, F> {
         if predictors.rows == 0 {
             zero(out);
         } else {
-            self.as_inner().matmat_into(&predictors, out)?;
+            self.as_inner()
+                .matmat_with_execution(&predictors, out, execution)?;
         }
         for k in 0..out.ncols() {
             let intercept = rhs.get(0, k);
@@ -442,10 +511,21 @@ impl<M: MatMatInto<F>, F: Scalar> MatMatInto<F> for WithIntercept<M, F> {
     }
 }
 impl<M: MatTransposeMatInto<F>, F: Scalar> MatTransposeMatInto<F> for WithIntercept<M, F> {
-    fn mat_transpose_mat_into<R, O>(&self, rhs: &R, out: &mut O) -> Result<(), Self::Error>
+    crate::matmat::configured_batched!(
+        mat_transpose_mat_into,
+        mat_transpose_mat_with_execution,
+        mat_transpose_mat_normalized_with_execution,
+        transpose_normalized
+    );
+    fn mat_transpose_mat_with_execution<R, O>(
+        &self,
+        rhs: &R,
+        out: &mut O,
+        execution: &crate::Execution,
+    ) -> Result<(), Self::Error>
     where
-        R: MatrixRead<F> + ?Sized,
-        O: MatrixRead<F> + MatrixWrite<F> + ?Sized,
+        R: crate::MatrixRead<F> + ?Sized,
+        O: crate::MatrixRead<F> + crate::MatrixWrite<F> + ?Sized,
     {
         validate(self, rhs, out, true);
         if rhs.ncols() == 0 {
@@ -458,7 +538,7 @@ impl<M: MatTransposeMatInto<F>, F: Scalar> MatTransposeMatInto<F> for WithInterc
         };
         if predictors.rows != 0 {
             self.as_inner()
-                .mat_transpose_mat_into(rhs, &mut predictors)?;
+                .mat_transpose_mat_with_execution(rhs, &mut predictors, execution)?;
         }
         for k in 0..out.ncols() {
             out.set(0, k, (0..rhs.nrows()).map(|i| rhs.get(i, k)).sum());

@@ -1,0 +1,163 @@
+//! Per-matrix execution settings.
+
+use crate::traits::*;
+use std::ops::Range;
+
+/// Controls how LazyMatrix schedules work on the CPU.
+///
+/// [`Execution::default()`](Default::default) lets eligible kernels use the
+/// active Rayon pool when the `parallel` feature is enabled. [`Self::serial`]
+/// keeps that work on the calling thread. Automatic execution uses Rayon's
+/// global pool outside a caller-provided pool. BLAS providers and custom
+/// backends control their own threading.
+///
+/// Attach the setting before fitting to use it for both fitting and products.
+///
+/// ```
+/// # #[cfg(feature = "ndarray_v0_17")]
+/// # {
+/// use lazymatrix::{ColumnNormalization, Execution, MatVec, MatrixShape};
+/// use ndarray::array;
+///
+/// let data = array![[1.0, 2.0], [3.0, 6.0]];
+/// let training = (&data).with_execution(Execution::serial());
+/// let design = ColumnNormalization::standardize().fit_apply(training).unwrap();
+/// assert_eq!(design.matvec(&array![1.0, 1.0]).unwrap(), array![-2.0, 2.0]);
+/// # }
+/// ```
+#[derive(Clone, Debug, Default)]
+pub struct Execution {
+    parallelism: Parallelism,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+enum Parallelism {
+    #[default]
+    Auto,
+    Serial,
+}
+
+impl Execution {
+    /// Disable parallel work scheduled by LazyMatrix, including faer kernels.
+    pub const fn serial() -> Self {
+        Self {
+            parallelism: Parallelism::Serial,
+        }
+    }
+
+    /// Whether this policy explicitly disables parallel execution.
+    pub const fn is_serial(&self) -> bool {
+        matches!(self.parallelism, Parallelism::Serial)
+    }
+
+    // A serial restriction on either side of a composed operator must hold.
+    pub(crate) fn restrict<'a>(&'a self, outer: &'a Self) -> &'a Self {
+        if self.is_serial() { self } else { outer }
+    }
+}
+
+/// A matrix or operator with an [`Execution`] policy.
+///
+/// Created by [`MatrixShape::with_execution`]. The adapter owns its handle,
+/// which may itself be a reference. A serial restriction on any layer of
+/// a composed operator takes precedence over automatic execution.
+///
+/// With `parallel`, column statistics on this adapter require `Send + Sync`
+/// scalars. Automatic fitting can split large scans on supported dense and
+/// CSC matrices. The matrix handle itself need not be thread-safe.
+#[derive(Clone, Debug)]
+pub struct WithExecution<M: ?Sized> {
+    execution: Execution,
+    pub(crate) inner: M,
+}
+
+impl<M> WithExecution<M> {
+    /// Wrap an owned or borrowed matrix without copying its entries.
+    pub const fn new(inner: M, execution: Execution) -> Self {
+        Self { inner, execution }
+    }
+
+    /// Replace the policy on this adapter.
+    pub fn with_execution(self, execution: Execution) -> Self {
+        Self::new(self.inner, execution)
+    }
+
+    /// Recover the original handle without copying data.
+    pub fn into_inner(self) -> M {
+        self.inner
+    }
+}
+
+impl<M: ?Sized> WithExecution<M> {
+    /// Borrow the original handle without the adapter's policy.
+    pub fn as_inner(&self) -> &M {
+        &self.inner
+    }
+
+    /// Borrow the configured policy.
+    pub fn execution(&self) -> &Execution {
+        &self.execution
+    }
+}
+
+impl<M, F> SparseRows<F> for WithExecution<M>
+where
+    M: SparseRows<F> + ?Sized,
+    F: Scalar,
+{
+    fn sparse_row(&self, i: usize) -> (&[usize], &[F]) {
+        self.inner.sparse_row(i)
+    }
+}
+
+impl<F: Scalar, M: IndexedRowSource<F> + ?Sized> IndexedRowSource<F> for WithExecution<M> {
+    const IS_DENSE: bool = M::IS_DENSE;
+
+    fn for_each_indexed_entry(
+        &self,
+        rows: &[usize],
+        visit: impl FnMut(usize, usize, F),
+    ) -> Result<(), Self::Error> {
+        self.inner.for_each_indexed_entry(rows, visit)
+    }
+}
+
+impl<M: MaterializeDense<F> + ?Sized, F: Scalar> MaterializeDense<F> for WithExecution<M> {
+    fn materialize_normalized_into<O: MatrixWrite<F> + ?Sized>(
+        &self,
+        centers: Option<&[F]>,
+        scales: Option<&[F]>,
+        out: &mut O,
+    ) -> Result<(), Self::Error> {
+        self.inner.materialize_normalized_into(centers, scales, out)
+    }
+}
+
+impl<M: MatrixWrite<F> + ?Sized, F: Scalar> MatrixWrite<F> for WithExecution<M> {
+    fn set(&mut self, row: usize, column: usize, value: F) {
+        self.inner.set(row, column, value);
+    }
+}
+
+impl<M: DenseNormalize<F> + ?Sized, F: Scalar> DenseNormalize<F> for WithExecution<M> {
+    fn normalize_in_place(&mut self, centers: Option<&[F]>, scales: Option<&[F]>) {
+        self.inner.normalize_in_place(centers, scales);
+    }
+}
+
+impl<M: ReadBlock<F> + ?Sized, F: Scalar> ReadBlock<F> for WithExecution<M> {
+    fn read_block<'buf>(
+        &self,
+        rows: Range<usize>,
+        columns: Range<usize>,
+        buffer: &'buf mut [F],
+    ) -> Result<DenseBlock<'buf, F>, Self::Error> {
+        self.inner.read_block(rows, columns, buffer)
+    }
+}
+
+impl<M: MatrixRead<F> + ?Sized, F: Scalar> MatrixRead<F> for WithExecution<M> {
+    fn get(&self, row: usize, column: usize) -> F {
+        self.inner.get(row, column)
+    }
+}

@@ -357,9 +357,21 @@ where
         W: VectorView<F> + ?Sized,
         O: MatrixWrite<F> + ?Sized,
     {
+        self.weighted_gram_with_execution(weights, out, &crate::Execution::default())
+    }
+    fn weighted_gram_with_execution<W, O>(
+        &self,
+        weights: &W,
+        out: &mut O,
+        execution: &crate::Execution,
+    ) -> Result<(), Self::Error>
+    where
+        W: VectorView<F> + ?Sized,
+        O: MatrixWrite<F> + ?Sized,
+    {
         crate::gram::validate(self.nrows(), self.ncols(), weights, None, None, out);
         self.inner
-            .weighted_gram_into(weights, &mut PredictorBlock(out))?;
+            .weighted_gram_with_execution(weights, &mut PredictorBlock(out), execution)?;
         let mut sums = vec![F::zero(); self.inner.ncols()];
         self.inner.weighted_column_sums_into(weights, &mut sums)?;
         // Keep the intercept block untouched until both fallible operations succeed.

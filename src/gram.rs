@@ -80,6 +80,7 @@ pub(crate) fn sparse_row_gram<F, M, W, O>(
     centers: Option<&[F]>,
     scales: Option<&[F]>,
     out: &mut O,
+    _execution: &crate::Execution,
 ) where
     F: Scalar + GramData,
     M: crate::SparseRows<F> + GramData + ?Sized,
@@ -91,6 +92,7 @@ pub(crate) fn sparse_row_gram<F, M, W, O>(
     #[cfg(feature = "parallel")]
     if should_parallelize_dense(n, p)
         && parallel_tiles(
+            _execution,
             p,
             weights,
             || [F::zero(); TILE * TILE],
@@ -348,6 +350,7 @@ mod sparse {
         centers: Option<&[F]>,
         scales: Option<&[F]>,
         out: &mut O,
+        _execution: &crate::Execution,
     ) where
         F: Scalar + GramData,
         W: VectorView<F> + ?Sized,
@@ -357,6 +360,7 @@ mod sparse {
         #[cfg(feature = "parallel")]
         if super::should_parallelize_dense(weights.len(), p)
             && super::parallel_tiles(
+                _execution,
                 p,
                 weights,
                 PanelTile::new,
@@ -380,6 +384,7 @@ mod sparse {
         centers: Option<&[F]>,
         scales: Option<&[F]>,
         out: &mut O,
+        execution: &crate::Execution,
     ) where
         F: Scalar + GramData,
         M: SparseColumns<F> + ?Sized,
@@ -439,7 +444,7 @@ mod sparse {
             && columns.iter().all(|column| column.safe)
             && nnz as f64 / (n as f64 * p as f64) >= 0.02
         {
-            tiled_gram(&columns, weights, centers, scales, out);
+            tiled_gram(&columns, weights, centers, scales, out, execution);
             return;
         }
         let weight_sums = centered.then(|| {
@@ -470,6 +475,7 @@ mod sparse {
         if pair_work >= 250_000.max(n.saturating_mul(8))
             && columns.iter().all(|column| column.safe)
             && super::parallel_tiles(
+                execution,
                 p,
                 weights,
                 || [None; TILE * TILE],

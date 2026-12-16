@@ -23,13 +23,7 @@ where
     F: Scalar + GramData + 'static,
     S: Data<Elem = F>,
 {
-    fn weighted_gram_into<W, O>(&self, weights: &W, out: &mut O) -> Result<(), Self::Error>
-    where
-        W: VectorView<F> + ?Sized,
-        O: MatrixWrite<F> + ?Sized,
-    {
-        self.weighted_gram_normalized_into(weights, None, None, out)
-    }
+    crate::gram::raw_gram!();
 }
 
 impl<F, S> WeightedGramKernel<F> for ArrayBase<S, Ix2>
@@ -37,12 +31,15 @@ where
     F: Scalar + GramData + 'static,
     S: Data<Elem = F>,
 {
-    fn weighted_gram_normalized_into<W, O>(
+    crate::gram::default_gram_kernel!();
+
+    fn weighted_gram_normalized_with_execution<W, O>(
         &self,
         weights: &W,
         centers: Option<&[F]>,
         scales: Option<&[F]>,
         out: &mut O,
+        _execution: &crate::Execution,
     ) -> Result<(), Self::Error>
     where
         W: VectorView<F> + ?Sized,
@@ -70,6 +67,7 @@ where
         if !super::BLAS
             && crate::gram::should_parallelize_dense(n, p)
             && crate::gram::parallel_tiles(
+                _execution,
                 p,
                 weights,
                 || GramTile::new(n, p),

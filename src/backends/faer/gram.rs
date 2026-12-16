@@ -36,6 +36,7 @@ fn dense_gram<F, W, O>(
     centers: Option<&[F]>,
     scales: Option<&[F]>,
     out: &mut O,
+    _execution: &crate::Execution,
 ) where
     F: Scalar + faer_traits::ComplexField,
     W: VectorView<F> + ?Sized,
@@ -54,6 +55,7 @@ fn dense_gram<F, W, O>(
     #[cfg(feature = "parallel")]
     if crate::gram::should_parallelize_dense(n, p)
         && crate::gram::parallel_tiles(
+            _execution,
             p,
             weights,
             || GramTile::new(n, p),
@@ -132,28 +134,25 @@ impl<F: Scalar + faer_traits::ComplexField> GramTile<F> {
 macro_rules! impl_dense_weighted_products {
     ($matrix:ty) => {
         impl<F: Scalar + faer_traits::ComplexField> WeightedGramInto<F> for $matrix {
-            fn weighted_gram_into<W, O>(&self, weights: &W, out: &mut O) -> Result<(), Self::Error>
-            where
-                W: VectorView<F> + ?Sized,
-                O: MatrixWrite<F> + ?Sized,
-            {
-                self.weighted_gram_normalized_into(weights, None, None, out)
-            }
+            crate::gram::raw_gram!();
         }
 
         impl<F: Scalar + faer_traits::ComplexField> WeightedGramKernel<F> for $matrix {
-            fn weighted_gram_normalized_into<W, O>(
+            crate::gram::default_gram_kernel!();
+
+            fn weighted_gram_normalized_with_execution<W, O>(
                 &self,
                 weights: &W,
                 centers: Option<&[F]>,
                 scales: Option<&[F]>,
                 out: &mut O,
+                execution: &crate::Execution,
             ) -> Result<(), Self::Error>
             where
                 W: VectorView<F> + ?Sized,
                 O: MatrixWrite<F> + ?Sized,
             {
-                dense_gram(self.as_ref(), weights, centers, scales, out);
+                dense_gram(self.as_ref(), weights, centers, scales, out, execution);
                 Ok(())
             }
         }
@@ -208,31 +207,28 @@ macro_rules! impl_sparse_weighted_products {
         where
             F: Scalar + GramData,
         {
-            fn weighted_gram_into<W, O>(&self, weights: &W, out: &mut O) -> Result<(), Self::Error>
-            where
-                W: VectorView<F> + ?Sized,
-                O: MatrixWrite<F> + ?Sized,
-            {
-                self.weighted_gram_normalized_into(weights, None, None, out)
-            }
+            crate::gram::raw_gram!();
         }
 
         impl<F> WeightedGramKernel<F> for $matrix
         where
             F: Scalar + GramData,
         {
-            fn weighted_gram_normalized_into<W, O>(
+            crate::gram::default_gram_kernel!();
+
+            fn weighted_gram_normalized_with_execution<W, O>(
                 &self,
                 weights: &W,
                 centers: Option<&[F]>,
                 scales: Option<&[F]>,
                 out: &mut O,
+                execution: &crate::Execution,
             ) -> Result<(), Self::Error>
             where
                 W: VectorView<F> + ?Sized,
                 O: MatrixWrite<F> + ?Sized,
             {
-                crate::gram::sparse_gram(self, weights, centers, scales, out);
+                crate::gram::sparse_gram(self, weights, centers, scales, out, execution);
                 Ok(())
             }
         }

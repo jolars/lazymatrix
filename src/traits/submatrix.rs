@@ -100,10 +100,10 @@ pub trait SubmatrixKernel<F: Scalar>: MatrixShape + MatrixErrorType {
 }
 
 macro_rules! forward {
-    ($reference:ty) => {
+    ($reference:ty, $this:ident, $inner:expr) => {
         impl<M: SubmatrixKernel<F> + ?Sized, F: Scalar> SubmatrixKernel<F> for $reference {
             fn submatrix_matvec_into<X: VectorView<F> + ?Sized, Y: VectorViewMut<F> + ?Sized>(
-                &self,
+                &$this,
                 rows: Range<usize>,
                 columns: Range<usize>,
                 centers: Option<&[F]>,
@@ -113,10 +113,10 @@ macro_rules! forward {
                 beta: F,
                 out: &mut Y,
             ) -> Result<(), Self::Error> {
-                (**self).submatrix_matvec_into(rows, columns, centers, scales, alpha, x, beta, out)
+                $inner.submatrix_matvec_into(rows, columns, centers, scales, alpha, x, beta, out)
             }
             fn submatrix_transpose_into<X: VectorView<F> + ?Sized, Y: VectorViewMut<F> + ?Sized>(
-                &self,
+                &$this,
                 rows: Range<usize>,
                 columns: Range<usize>,
                 centers: Option<&[F]>,
@@ -126,21 +126,21 @@ macro_rules! forward {
                 beta: F,
                 out: &mut Y,
             ) -> Result<(), Self::Error> {
-                (**self)
+                $inner
                     .submatrix_transpose_into(rows, columns, centers, scales, alpha, x, beta, out)
             }
             fn materialize_submatrix_into<O: MatrixWrite<F> + ?Sized>(
-                &self,
+                &$this,
                 rows: Range<usize>,
                 columns: Range<usize>,
                 centers: Option<&[F]>,
                 scales: Option<&[F]>,
                 out: &mut O,
             ) -> Result<(), Self::Error> {
-                (**self).materialize_submatrix_into(rows, columns, centers, scales, out)
+                $inner.materialize_submatrix_into(rows, columns, centers, scales, out)
             }
             fn submatrix_weighted_column_sums_into<W, O>(
-                &self,
+                &$this,
                 rows: Range<usize>,
                 columns: Range<usize>,
                 centers: Option<&[F]>,
@@ -152,12 +152,12 @@ macro_rules! forward {
                 W: VectorView<F> + ?Sized,
                 O: VectorViewMut<F> + ?Sized,
             {
-                (**self).submatrix_weighted_column_sums_into(
+                $inner.submatrix_weighted_column_sums_into(
                     rows, columns, centers, scales, weights, out,
                 )
             }
             fn submatrix_weighted_gram_into<W, O>(
-                &self,
+                &$this,
                 rows: Range<usize>,
                 columns: Range<usize>,
                 centers: Option<&[F]>,
@@ -169,10 +169,11 @@ macro_rules! forward {
                 W: VectorView<F> + ?Sized,
                 O: MatrixWrite<F> + ?Sized,
             {
-                (**self).submatrix_weighted_gram_into(rows, columns, centers, scales, weights, out)
+                $inner.submatrix_weighted_gram_into(rows, columns, centers, scales, weights, out)
             }
         }
     };
 }
-forward!(&M);
-forward!(&mut M);
+forward!(&M, self, **self);
+forward!(&mut M, self, **self);
+forward!(crate::WithExecution<M>, self, self.inner);

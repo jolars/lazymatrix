@@ -80,13 +80,13 @@ pub trait RowNormalizationKernel<F: Scalar>: MatrixShape + MatrixErrorType {
 }
 
 macro_rules! forward {
-    ($reference:ty) => {
+    ($reference:ty, $this:ident, $inner:expr) => {
         impl<M: RowStats<F> + ?Sized, F: Scalar> RowStats<F> for $reference {
             fn row_normalization_stats(
-                &self,
+                &$this,
                 spec: RowNormalization,
             ) -> Result<RowNormalizationStats<F>, Self::Error> {
-                (**self).row_normalization_stats(spec)
+                $inner.row_normalization_stats(spec)
             }
         }
 
@@ -97,29 +97,30 @@ macro_rules! forward {
                 X: VectorView<F> + ?Sized,
                 Y: VectorViewMut<F> + ?Sized,
             >(
-                &self,
+                &$this,
                 x: &X,
                 centers: Option<&[F]>,
                 scales: Option<&[F]>,
                 out: &mut Y,
             ) -> Result<(), Self::Error> {
-                (**self).row_normalized_matvec_into(x, centers, scales, out)
+                $inner.row_normalized_matvec_into(x, centers, scales, out)
             }
 
             fn row_normalized_transpose_into<
                 X: VectorView<F> + ?Sized,
                 Y: VectorViewMut<F> + ?Sized,
             >(
-                &self,
+                &$this,
                 x: &X,
                 centers: Option<&[F]>,
                 scales: Option<&[F]>,
                 out: &mut Y,
             ) -> Result<(), Self::Error> {
-                (**self).row_normalized_transpose_into(x, centers, scales, out)
+                $inner.row_normalized_transpose_into(x, centers, scales, out)
             }
         }
     };
 }
-forward!(&M);
-forward!(&mut M);
+forward!(&M, self, **self);
+forward!(&mut M, self, **self);
+forward!(crate::WithExecution<M>, self, self.inner);

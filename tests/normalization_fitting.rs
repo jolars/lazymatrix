@@ -83,6 +83,36 @@ impl<F: Scalar> lazymatrix::RowStats<F> for Statistics<F> {
 }
 
 #[test]
+fn execution_preserves_combined_scans_and_borrowed_handles() {
+    use lazymatrix::Execution;
+
+    let source = Statistics {
+        centers: vec![1.0_f64; 2],
+        scales: vec![2.0; 2],
+        calls: Cell::new(0),
+    };
+    let serial = (&source).with_execution(Execution::serial());
+    assert!(serial.execution().is_serial());
+    assert!(std::ptr::eq(*serial.as_inner(), &source));
+    assert_eq!(source.calls.get(), 0);
+
+    let design = ColumnNormalization::standardize()
+        .fit_apply(serial)
+        .unwrap();
+    assert_eq!(design.normalization().centers(), Some([1.0; 2].as_slice()));
+    assert_eq!(source.calls.get(), 1);
+    let (configured, params) = design.into_parts();
+    let automatic = configured.with_execution(Execution::default());
+    assert!(!automatic.execution().is_serial());
+    let reapplied = params.apply(&automatic);
+    assert_eq!(reapplied.ncols(), 2);
+    assert_eq!(source.calls.get(), 1);
+    RowNormalization::standardize().fit(&automatic).unwrap();
+    assert_eq!(source.calls.get(), 2);
+    assert!(std::ptr::eq(automatic.into_inner(), &source));
+}
+
+#[test]
 fn calibrated_quantile_endpoints_panic_before_reading_storage() {
     let source = Statistics {
         centers: vec![0.0_f64; 2],

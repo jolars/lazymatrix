@@ -420,6 +420,9 @@ where
     C: Dim,
     S: RawStorage<F, R, C>,
 {
+    #[cfg(feature = "parallel")]
+    crate::normalization::parallel::auto_stats!(self, self.len());
+
     crate::quantiles::buffered_stats_methods!(crate::quantiles::dense_columns);
 
     fn col_means(&self) -> Result<Vec<F>, Self::Error> {

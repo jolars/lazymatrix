@@ -165,52 +165,49 @@ pub trait SparseColumns<F: Scalar>: MatrixShape {
     fn sparse_column(&self, j: usize) -> (&[usize], &[F]);
 }
 
-impl<M, F> RawColumns<F> for &M
-where
-    M: RawColumns<F> + ?Sized,
-    F: Scalar,
-{
-    type Column<'a>
-        = M::Column<'a>
-    where
-        Self: 'a;
+macro_rules! forward {
+    ($wrapper:ty, $this:ident, $inner:expr) => {
+        impl<M, F> RawColumns<F> for $wrapper
+        where
+            M: RawColumns<F> + ?Sized,
+            F: Scalar,
+        {
+            type Column<'a>
+                = M::Column<'a>
+            where
+                Self: 'a;
 
-    fn raw_column(&self, j: usize) -> Self::Column<'_> {
-        (**self).raw_column(j)
-    }
+            fn raw_column(&$this, j: usize) -> Self::Column<'_> {
+                $inner.raw_column(j)
+            }
+        }
+
+        impl<M, F> SparseColumns<F> for $wrapper
+        where
+            M: SparseColumns<F> + ?Sized,
+            F: Scalar,
+        {
+            fn sparse_column(&$this, j: usize) -> (&[usize], &[F]) {
+                $inner.sparse_column(j)
+            }
+        }
+
+        impl<M, F> Columns<F> for $wrapper
+        where
+            M: Columns<F> + ?Sized,
+            F: Scalar,
+        {
+            type Column<'a>
+                = M::Column<'a>
+            where
+                Self: 'a;
+
+            fn column(&$this, j: usize) -> Self::Column<'_> {
+                $inner.column(j)
+            }
+        }
+    };
 }
-
-impl<M, F> SparseColumns<F> for &M
-where
-    M: SparseColumns<F> + ?Sized,
-    F: Scalar,
-{
-    fn sparse_column(&self, j: usize) -> (&[usize], &[F]) {
-        (**self).sparse_column(j)
-    }
-}
-
-impl<M, F> RawColumns<F> for &mut M
-where
-    M: RawColumns<F> + ?Sized,
-    F: Scalar,
-{
-    type Column<'a>
-        = M::Column<'a>
-    where
-        Self: 'a;
-
-    fn raw_column(&self, j: usize) -> Self::Column<'_> {
-        (**self).raw_column(j)
-    }
-}
-
-impl<M, F> SparseColumns<F> for &mut M
-where
-    M: SparseColumns<F> + ?Sized,
-    F: Scalar,
-{
-    fn sparse_column(&self, j: usize) -> (&[usize], &[F]) {
-        (**self).sparse_column(j)
-    }
-}
+forward!(&M, self, **self);
+forward!(&mut M, self, **self);
+forward!(crate::WithExecution<M>, self, self.inner);

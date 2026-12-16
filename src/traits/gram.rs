@@ -57,6 +57,21 @@ pub trait WeightedGramInto<F: Scalar>: MatrixShape + MatrixErrorType {
     where
         W: VectorView<F> + ?Sized,
         O: MatrixWrite<F> + ?Sized;
+
+    /// Apply [`Self::weighted_gram_into`] with a caller's execution settings.
+    /// Serial implementations can use the default.
+    fn weighted_gram_with_execution<W, O>(
+        &self,
+        weights: &W,
+        out: &mut O,
+        _execution: &crate::Execution,
+    ) -> Result<(), Self::Error>
+    where
+        W: VectorView<F> + ?Sized,
+        O: MatrixWrite<F> + ?Sized,
+    {
+        self.weighted_gram_into(weights, out)
+    }
 }
 
 /// Backend kernel for a weighted Gram product with explicit normalization.
@@ -87,72 +102,106 @@ pub trait WeightedGramKernel<F: Scalar>: MatrixShape + MatrixErrorType {
     where
         W: VectorView<F> + ?Sized,
         O: MatrixWrite<F> + ?Sized;
-}
 
-impl<M, F> WeightedGramInto<F> for &M
-where
-    M: WeightedGramInto<F> + ?Sized,
-    F: Scalar,
-{
-    fn weighted_gram_into<W, O>(&self, weights: &W, out: &mut O) -> Result<(), Self::Error>
-    where
-        W: VectorView<F> + ?Sized,
-        O: MatrixWrite<F> + ?Sized,
-    {
-        (**self).weighted_gram_into(weights, out)
-    }
-}
-
-impl<M, F> WeightedGramKernel<F> for &M
-where
-    M: WeightedGramKernel<F> + ?Sized,
-    F: Scalar,
-{
-    fn weighted_gram_normalized_into<W, O>(
+    /// Apply [`Self::weighted_gram_normalized_into`] with a caller's execution settings.
+    /// Serial implementations can use the default.
+    fn weighted_gram_normalized_with_execution<W, O>(
         &self,
         weights: &W,
         centers: Option<&[F]>,
         scales: Option<&[F]>,
         out: &mut O,
+        _execution: &crate::Execution,
     ) -> Result<(), Self::Error>
     where
         W: VectorView<F> + ?Sized,
         O: MatrixWrite<F> + ?Sized,
     {
-        (**self).weighted_gram_normalized_into(weights, centers, scales, out)
+        self.weighted_gram_normalized_into(weights, centers, scales, out)
     }
 }
 
-impl<M, F> WeightedGramInto<F> for &mut M
-where
-    M: WeightedGramInto<F> + ?Sized,
-    F: Scalar,
-{
-    fn weighted_gram_into<W, O>(&self, weights: &W, out: &mut O) -> Result<(), Self::Error>
-    where
-        W: VectorView<F> + ?Sized,
-        O: MatrixWrite<F> + ?Sized,
-    {
-        (**self).weighted_gram_into(weights, out)
-    }
-}
+macro_rules! forward {
+    ($wrapper:ty, $this:ident, $inner:expr, $default:expr, $execution:ident, $policy:expr) => {
+        impl<M: WeightedGramInto<F> + ?Sized, F: Scalar> WeightedGramInto<F> for $wrapper {
+            fn weighted_gram_into<W, O>(
+                &$this,
+                weights: &W,
+                out: &mut O,
+            ) -> Result<(), Self::Error>
+            where
+                W: VectorView<F> + ?Sized,
+                O: MatrixWrite<F> + ?Sized,
+            {
+                $inner.weighted_gram_with_execution(weights, out, $default)
+            }
 
-impl<M, F> WeightedGramKernel<F> for &mut M
-where
-    M: WeightedGramKernel<F> + ?Sized,
-    F: Scalar,
-{
-    fn weighted_gram_normalized_into<W, O>(
-        &self,
-        weights: &W,
-        centers: Option<&[F]>,
-        scales: Option<&[F]>,
-        out: &mut O,
-    ) -> Result<(), Self::Error>
-    where
-        W: VectorView<F> + ?Sized,
-        O: MatrixWrite<F> + ?Sized,
-    {
-        (**self).weighted_gram_normalized_into(weights, centers, scales, out)
-    }
+            fn weighted_gram_with_execution<W, O>(
+                &$this,
+                weights: &W,
+                out: &mut O,
+                $execution: &crate::Execution,
+            ) -> Result<(), Self::Error>
+            where
+                W: VectorView<F> + ?Sized,
+                O: MatrixWrite<F> + ?Sized,
+            {
+                $inner.weighted_gram_with_execution(weights, out, $policy)
+            }
+        }
+        impl<M: WeightedGramKernel<F> + ?Sized, F: Scalar> WeightedGramKernel<F> for $wrapper {
+            fn weighted_gram_normalized_into<W, O>(
+                &$this,
+                weights: &W,
+                centers: Option<&[F]>,
+                scales: Option<&[F]>,
+                out: &mut O,
+            ) -> Result<(), Self::Error>
+            where
+                W: VectorView<F> + ?Sized,
+                O: MatrixWrite<F> + ?Sized,
+            {
+                $inner.weighted_gram_normalized_with_execution(weights, centers, scales, out, $default)
+            }
+
+            fn weighted_gram_normalized_with_execution<W, O>(
+                &$this,
+                weights: &W,
+                centers: Option<&[F]>,
+                scales: Option<&[F]>,
+                out: &mut O,
+                $execution: &crate::Execution,
+            ) -> Result<(), Self::Error>
+            where
+                W: VectorView<F> + ?Sized,
+                O: MatrixWrite<F> + ?Sized,
+            {
+                $inner.weighted_gram_normalized_with_execution(weights, centers, scales, out, $policy)
+            }
+        }
+    };
 }
+forward!(
+    &M,
+    self,
+    **self,
+    &crate::Execution::default(),
+    execution,
+    execution
+);
+forward!(
+    &mut M,
+    self,
+    **self,
+    &crate::Execution::default(),
+    execution,
+    execution
+);
+forward!(
+    crate::WithExecution<M>,
+    self,
+    self.inner,
+    self.execution(),
+    execution,
+    self.execution().restrict(execution)
+);

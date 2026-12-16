@@ -68,7 +68,14 @@ macro_rules! dense {
                     crate::matmat::dense::product(self, rhs, centers, scales, out, $transpose);
                     Ok(())
                 } else {
-                    crate::matmat::$helper(self, rhs, centers, scales, out)
+                    crate::matmat::$helper(
+                        self,
+                        rhs,
+                        centers,
+                        scales,
+                        out,
+                        &crate::Execution::default(),
+                    )
                 }
             }
         }

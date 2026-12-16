@@ -274,8 +274,8 @@
 //!   CSR orientation for borrowed rows.
 //! * `zarrs` — synchronous chunked `ZarrMatrix` arrays over `Vec`, with
 //!   fallible products and statistics. Supports `f32` and `f64`.
-//! * `parallel` — enables `ColumnNormalization::fit_parallel` and Rayon
-//!   support for eligible dense faer products.
+//! * `parallel` — enables Rayon for eligible column fits, weighted Gram
+//!   products, and dense faer batched products.
 //!
 //! Unversioned features select the newest supported release. Use a versioned
 //! feature to stay on a particular release line:
@@ -293,6 +293,12 @@
 //! adapter does not remove support for existing types. Select a matching version
 //! feature for each direct backend dependency. The `*_all` features are internal
 //! markers and cannot be enabled without a version feature.
+//!
+//! Use [`MatrixShape::with_execution`] to set the CPU scheduling policy on
+//! an owned or borrowed matrix. [`Execution::serial`] keeps LazyMatrix work
+//! on the caller's thread, for example when fitting several folds in parallel.
+//! [`Execution::default()`](Default::default) lets eligible kernels use Rayon
+//! when `parallel` is enabled. Both settings work without that feature.
 //!
 //! With `parallel`, faer can use Rayon for dense batched products without lazy
 //! centering. Faer selects threading based on the kernel and workload. Centered
@@ -363,9 +369,11 @@
 //! Dense and CSC fitting sort one working column at a time. CSR and Zarr fitting
 //! use O(ncols) selection state and a data-dependent number of scans. These
 //! streaming costs also apply to [`IndexedRows`] for every storage orientation.
-//! Ordinary normalization fitting runs serially. With `parallel`, use
-//! `ColumnNormalization::fit_parallel` for explicitly threaded fitting on
-//! supported dense and CSC matrices. Recipes involving quantiles fit serially.
+//! Column fitting on unwrapped matrices runs serially. With `parallel`,
+//! `matrix.with_execution(Execution::default())` allows ordinary fitting to
+//! split large dense and CSC scans across workers. To request parallel fitting
+//! even for short scans, use `ColumnNormalization::fit_parallel`. Quantile
+//! recipes and matrices configured with [`Execution::serial`] always fit serially.
 //! Custom quantile-range recipes can set `unit_variance: true` to divide the
 //! scale by the corresponding standard normal quantile range. This targets unit
 //! variance for normally distributed data and requires bounds strictly inside
@@ -698,6 +706,7 @@ mod csr_stats;
 ))]
 mod dense_products;
 mod eager;
+mod execution;
 mod fused_normalization;
 mod gram;
 mod indexed_rows;
@@ -742,6 +751,7 @@ pub use backends::zarrs::{ZarrArray, ZarrMatrix, ZarrMatrixError};
 pub use column::{LazyColumn, LazySparseColumn, NormalizedColumn, SparseColumnRef};
 pub use column_selection::ColumnSelection;
 pub use eager::EagerMatrix;
+pub use execution::{Execution, WithExecution};
 pub use indexed_rows::{IndexedRawColumn, IndexedRows};
 pub use intercept::WithIntercept;
 pub use matrix::LazyMatrix;

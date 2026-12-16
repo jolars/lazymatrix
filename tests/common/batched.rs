@@ -155,6 +155,12 @@ where
         let tm = random_matrix(0xBA7C, n, p, density);
         let matrix = build(&tm);
         check_batched(&matrix, &tm.dense);
+        let serial = (&matrix).with_execution(lazymatrix::Execution::serial());
+        let scaled = LazyMatrix::from_column_parts(&serial, None, Some(vec![2.; p]));
+        let expected = materialize(&tm.dense, None, scaled.normalization().scales());
+        check_batched(&scaled, &expected);
+        let configured = Transpose::new(&scaled).with_execution(lazymatrix::Execution::default());
+        check_batched_products(&configured, &dense_transpose(&expected, p));
         for spec in [
             lazymatrix::RowNormalization::default(),
             lazymatrix::RowNormalization::standardize(),

@@ -34,24 +34,44 @@ Rust 1.89. The `zarrs` feature requires Rust 1.91; `zarrs_v0_22` retains Rust
 
 ## Parallel fitting and products
 
-Enable the `parallel` feature to call `ColumnNormalization::fit_parallel` on
-dense faer, nalgebra, and ndarray matrices, or on CSC faer, nalgebra-sparse, and
-sprs matrices. Apply the fitted parameters with `params.apply(matrix)`.
-Ordinary fitting and recipes that use quantiles run serially.
+Enable the `parallel` feature to let LazyMatrix use Rayon. Set the execution
+policy once on a matrix with `MatrixShape::with_execution`. For example, when
+cross-validation runs several folds concurrently, keep each fold's matrix
+operations on its own thread. The full-data refit can use the whole pool.
 
 ```rust
-use lazymatrix::ColumnNormalization;
+use lazymatrix::{ColumnNormalization, Execution, MatrixShape};
 
-let params = ColumnNormalization::standardize().fit_parallel(&training)?;
-let design = params.apply(&training);
+let recipe = ColumnNormalization::standardize();
+let fold = (&training).with_execution(Execution::serial());
+let design = recipe.fit_apply(fold)?;
+
+let all = (&data).with_execution(Execution::default());
+let refit = recipe.fit_apply(all)?;
 ```
 
-With `parallel`, faer can use Rayon for dense batched products without lazy
-centering. Faer decides when the multiplication is large enough to use multiple
-workers. Centered lazy dense products and faer sparse products run serially.
+The adapter owns the handle you pass in. Use a reference to share the same
+data between fits. You can also configure an already fitted operator without
+refitting. The policy stays with the handle, so you can reuse fitted parameters
+with a different policy.
+
+- `Execution::default()` lets LazyMatrix parallelize large column fits on dense
+  faer, nalgebra, and ndarray matrices and on CSC faer, nalgebra-sparse, and
+  sprs matrices. Quantile recipes, CSR fitting, and Zarr scans run serially.
+- `Execution::serial()` disables parallel work scheduled by LazyMatrix, even
+  when you call `ColumnNormalization::fit_parallel`. Both policies work
+  without the `parallel` feature.
+
+On an unwrapped matrix, ordinary fitting runs serially. Use
+`ColumnNormalization::fit_parallel` to request parallel fitting explicitly.
+With `parallel`, both unwrapped and automatically configured matrices can use
+Rayon for large weighted Gram products and for dense faer batched products
+without lazy centering.
+
 Cargo can enable `parallel` through any dependency that uses the same LazyMatrix
-release. To set a Rayon worker budget, run the whole workload inside
-`rayon::ThreadPool::install` on a pool sized by the application.
+release. To set a Rayon worker budget, run the workload inside
+`rayon::ThreadPool::install` on a pool sized by the application. Configure
+BLAS threads separately.
 
 ## Optional BLAS acceleration
 

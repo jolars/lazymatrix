@@ -1,5 +1,58 @@
 use crate::{MatrixWrite, Scalar};
 
+// All in-memory backends implement one normalized kernel. Raw calls pass
+// identity parameters, and unconfigured calls use automatic execution.
+macro_rules! raw_gram {
+    () => {
+        fn weighted_gram_into<W, O>(&self, weights: &W, out: &mut O) -> Result<(), Self::Error>
+        where
+            W: crate::VectorView<F> + ?Sized,
+            O: crate::MatrixWrite<F> + ?Sized,
+        {
+            self.weighted_gram_normalized_into(weights, None, None, out)
+        }
+
+        fn weighted_gram_with_execution<W, O>(
+            &self,
+            weights: &W,
+            out: &mut O,
+            execution: &crate::Execution,
+        ) -> Result<(), Self::Error>
+        where
+            W: crate::VectorView<F> + ?Sized,
+            O: crate::MatrixWrite<F> + ?Sized,
+        {
+            self.weighted_gram_normalized_with_execution(weights, None, None, out, execution)
+        }
+    };
+}
+pub(crate) use raw_gram;
+
+macro_rules! default_gram_kernel {
+    () => {
+        fn weighted_gram_normalized_into<W, O>(
+            &self,
+            weights: &W,
+            centers: Option<&[F]>,
+            scales: Option<&[F]>,
+            out: &mut O,
+        ) -> Result<(), Self::Error>
+        where
+            W: crate::VectorView<F> + ?Sized,
+            O: crate::MatrixWrite<F> + ?Sized,
+        {
+            self.weighted_gram_normalized_with_execution(
+                weights,
+                centers,
+                scales,
+                out,
+                &crate::Execution::default(),
+            )
+        }
+    };
+}
+pub(crate) use default_gram_kernel;
+
 pub(crate) const TILE: usize = 32;
 
 pub(crate) fn upper_tiles(columns: usize) -> impl Iterator<Item = (usize, usize)> {
@@ -46,6 +99,7 @@ pub(crate) fn should_parallelize_dense(rows: usize, columns: usize) -> bool {
 
 #[cfg(feature = "parallel")]
 pub(crate) fn parallel_tiles<F, W, S>(
+    execution: &crate::Execution,
     columns: usize,
     weights: &W,
     new_workspace: impl FnMut() -> S,
@@ -60,7 +114,7 @@ where
     use rayon::prelude::*;
 
     let blocks = columns.div_ceil(TILE);
-    if blocks < 2 {
+    if execution.is_serial() || blocks < 2 {
         return false;
     }
     let workers = rayon::current_num_threads().min(blocks.saturating_mul(blocks + 1) / 2);

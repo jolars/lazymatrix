@@ -62,54 +62,35 @@ pub trait WeightedColumnSumsKernel<F: Scalar>: MatrixShape + MatrixErrorType {
         O: VectorViewMut<F> + ?Sized;
 }
 
-impl<M: WeightedColumnSumsInto<F> + ?Sized, F: Scalar> WeightedColumnSumsInto<F> for &M {
-    fn weighted_column_sums_into<W, O>(&self, weights: &W, out: &mut O) -> Result<(), Self::Error>
-    where
-        W: VectorView<F> + ?Sized,
-        O: VectorViewMut<F> + ?Sized,
-    {
-        (**self).weighted_column_sums_into(weights, out)
-    }
-}
+macro_rules! forward {
+    ($wrapper:ty, $this:ident, $inner:expr) => {
+        impl<M: WeightedColumnSumsInto<F> + ?Sized, F: Scalar> WeightedColumnSumsInto<F> for $wrapper {
+            fn weighted_column_sums_into<W, O>(&$this, weights: &W, out: &mut O) -> Result<(), Self::Error>
+            where
+                W: VectorView<F> + ?Sized,
+                O: VectorViewMut<F> + ?Sized,
+            {
+                $inner.weighted_column_sums_into(weights, out)
+            }
+        }
 
-impl<M: WeightedColumnSumsKernel<F> + ?Sized, F: Scalar> WeightedColumnSumsKernel<F> for &M {
-    fn weighted_column_sums_normalized_into<W, O>(
-        &self,
-        weights: &W,
-        centers: Option<&[F]>,
-        scales: Option<&[F]>,
-        out: &mut O,
-    ) -> Result<(), Self::Error>
-    where
-        W: VectorView<F> + ?Sized,
-        O: VectorViewMut<F> + ?Sized,
-    {
-        (**self).weighted_column_sums_normalized_into(weights, centers, scales, out)
-    }
+        impl<M: WeightedColumnSumsKernel<F> + ?Sized, F: Scalar> WeightedColumnSumsKernel<F> for $wrapper {
+            fn weighted_column_sums_normalized_into<W, O>(
+                &$this,
+                weights: &W,
+                centers: Option<&[F]>,
+                scales: Option<&[F]>,
+                out: &mut O,
+            ) -> Result<(), Self::Error>
+            where
+                W: VectorView<F> + ?Sized,
+                O: VectorViewMut<F> + ?Sized,
+            {
+                $inner.weighted_column_sums_normalized_into(weights, centers, scales, out)
+            }
+        }
+    };
 }
-
-impl<M: WeightedColumnSumsInto<F> + ?Sized, F: Scalar> WeightedColumnSumsInto<F> for &mut M {
-    fn weighted_column_sums_into<W, O>(&self, weights: &W, out: &mut O) -> Result<(), Self::Error>
-    where
-        W: VectorView<F> + ?Sized,
-        O: VectorViewMut<F> + ?Sized,
-    {
-        (**self).weighted_column_sums_into(weights, out)
-    }
-}
-
-impl<M: WeightedColumnSumsKernel<F> + ?Sized, F: Scalar> WeightedColumnSumsKernel<F> for &mut M {
-    fn weighted_column_sums_normalized_into<W, O>(
-        &self,
-        weights: &W,
-        centers: Option<&[F]>,
-        scales: Option<&[F]>,
-        out: &mut O,
-    ) -> Result<(), Self::Error>
-    where
-        W: VectorView<F> + ?Sized,
-        O: VectorViewMut<F> + ?Sized,
-    {
-        (**self).weighted_column_sums_normalized_into(weights, centers, scales, out)
-    }
-}
+forward!(&M, self, **self);
+forward!(&mut M, self, **self);
+forward!(crate::WithExecution<M>, self, self.inner);

@@ -12,13 +12,7 @@ where
     IS: Deref<Target = [usize]>,
     DS: Deref<Target = [F]>,
 {
-    fn weighted_gram_into<W, O>(&self, weights: &W, out: &mut O) -> Result<(), Self::Error>
-    where
-        W: VectorView<F> + ?Sized,
-        O: MatrixWrite<F> + ?Sized,
-    {
-        self.weighted_gram_normalized_into(weights, None, None, out)
-    }
+    crate::gram::raw_gram!();
 }
 
 impl<F, IP, IS, DS, Iptr> WeightedGramKernel<F> for SprsCsr<CsMatBase<F, usize, IP, IS, DS, Iptr>>
@@ -29,18 +23,21 @@ where
     IS: Deref<Target = [usize]>,
     DS: Deref<Target = [F]>,
 {
-    fn weighted_gram_normalized_into<W, O>(
+    crate::gram::default_gram_kernel!();
+
+    fn weighted_gram_normalized_with_execution<W, O>(
         &self,
         weights: &W,
         centers: Option<&[F]>,
         scales: Option<&[F]>,
         out: &mut O,
+        execution: &crate::Execution,
     ) -> Result<(), Self::Error>
     where
         W: VectorView<F> + ?Sized,
         O: MatrixWrite<F> + ?Sized,
     {
-        crate::gram::sparse_row_gram(&self.borrowed(), weights, centers, scales, out);
+        crate::gram::sparse_row_gram(&self.borrowed(), weights, centers, scales, out, execution);
         Ok(())
     }
 }
@@ -53,13 +50,7 @@ where
     IS: Deref<Target = [usize]>,
     DS: Deref<Target = [F]>,
 {
-    fn weighted_gram_into<W, O>(&self, weights: &W, out: &mut O) -> Result<(), Self::Error>
-    where
-        W: VectorView<F> + ?Sized,
-        O: MatrixWrite<F> + ?Sized,
-    {
-        self.weighted_gram_normalized_into(weights, None, None, out)
-    }
+    crate::gram::raw_gram!();
 }
 
 impl<F, IP, IS, DS, Iptr> WeightedGramKernel<F> for SprsCsc<CsMatBase<F, usize, IP, IS, DS, Iptr>>
@@ -70,18 +61,21 @@ where
     IS: Deref<Target = [usize]>,
     DS: Deref<Target = [F]>,
 {
-    fn weighted_gram_normalized_into<W, O>(
+    crate::gram::default_gram_kernel!();
+
+    fn weighted_gram_normalized_with_execution<W, O>(
         &self,
         weights: &W,
         centers: Option<&[F]>,
         scales: Option<&[F]>,
         out: &mut O,
+        execution: &crate::Execution,
     ) -> Result<(), Self::Error>
     where
         W: VectorView<F> + ?Sized,
         O: MatrixWrite<F> + ?Sized,
     {
-        crate::gram::sparse_gram(self, weights, centers, scales, out);
+        crate::gram::sparse_gram(self, weights, centers, scales, out, execution);
         Ok(())
     }
 }

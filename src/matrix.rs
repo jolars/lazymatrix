@@ -643,6 +643,18 @@ where
         W: crate::VectorView<F> + ?Sized,
         O: crate::MatrixWrite<F> + ?Sized,
     {
+        self.weighted_gram_with_execution(weights, out, &crate::Execution::default())
+    }
+    fn weighted_gram_with_execution<W, O>(
+        &self,
+        weights: &W,
+        out: &mut O,
+        execution: &crate::Execution,
+    ) -> Result<(), Self::Error>
+    where
+        W: crate::VectorView<F> + ?Sized,
+        O: crate::MatrixWrite<F> + ?Sized,
+    {
         crate::gram::validate(
             self.nrows(),
             self.ncols(),
@@ -651,11 +663,12 @@ where
             self.normalization.scales(),
             out,
         );
-        self.data.weighted_gram_normalized_into(
+        self.data.weighted_gram_normalized_with_execution(
             weights,
             self.normalization.centers(),
             self.normalization.scales(),
             out,
+            execution,
         )
     }
 }

@@ -2,8 +2,8 @@
 
 use crate::{
     MatMatInto, MatTransposeMatInto, MatTransposeVec, MatTransposeVecInto,
-    MatTransposeVecScaledInto, MatVec, MatVecInto, MatVecScaledInto, MatrixErrorType, MatrixRead,
-    MatrixShape, MatrixWrite, Scalar,
+    MatTransposeVecScaledInto, MatVec, MatVecInto, MatVecScaledInto, MatrixErrorType, MatrixShape,
+    Scalar,
 };
 
 /// A borrowed view of an operator's transpose.
@@ -139,21 +139,44 @@ impl<M: MatVecScaledInto<X, Y, F> + ?Sized, X, Y, F> MatTransposeVecScaledInto<X
 }
 
 impl<M: MatTransposeMatInto<F> + ?Sized, F: Scalar> MatMatInto<F> for Transpose<'_, M> {
-    fn matmat_into<R, O>(&self, rhs: &R, out: &mut O) -> Result<(), Self::Error>
+    crate::matmat::configured_batched!(
+        matmat_into,
+        matmat_with_execution,
+        matmat_normalized_with_execution,
+        normalized
+    );
+    fn matmat_with_execution<R, O>(
+        &self,
+        rhs: &R,
+        out: &mut O,
+        execution: &crate::Execution,
+    ) -> Result<(), Self::Error>
     where
-        R: MatrixRead<F> + ?Sized,
-        O: MatrixRead<F> + MatrixWrite<F> + ?Sized,
+        R: crate::MatrixRead<F> + ?Sized,
+        O: crate::MatrixRead<F> + crate::MatrixWrite<F> + ?Sized,
     {
-        self.inner.mat_transpose_mat_into(rhs, out)
+        self.inner
+            .mat_transpose_mat_with_execution(rhs, out, execution)
     }
 }
 
 impl<M: MatMatInto<F> + ?Sized, F: Scalar> MatTransposeMatInto<F> for Transpose<'_, M> {
-    fn mat_transpose_mat_into<R, O>(&self, rhs: &R, out: &mut O) -> Result<(), Self::Error>
+    crate::matmat::configured_batched!(
+        mat_transpose_mat_into,
+        mat_transpose_mat_with_execution,
+        mat_transpose_mat_normalized_with_execution,
+        transpose_normalized
+    );
+    fn mat_transpose_mat_with_execution<R, O>(
+        &self,
+        rhs: &R,
+        out: &mut O,
+        execution: &crate::Execution,
+    ) -> Result<(), Self::Error>
     where
-        R: MatrixRead<F> + ?Sized,
-        O: MatrixRead<F> + MatrixWrite<F> + ?Sized,
+        R: crate::MatrixRead<F> + ?Sized,
+        O: crate::MatrixRead<F> + crate::MatrixWrite<F> + ?Sized,
     {
-        self.inner.matmat_into(rhs, out)
+        self.inner.matmat_with_execution(rhs, out, execution)
     }
 }

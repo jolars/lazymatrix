@@ -329,11 +329,11 @@ impl<O: RectangularProducts + ?Sized> RectangularProducts for Submatrix<'_, O> {
 }
 
 macro_rules! forward {
-    ($reference:ty) => {
+    ($reference:ty, $this:ident, $inner:expr) => {
         impl<O: RectangularProducts + ?Sized> RectangularProducts for $reference {
             type Scalar = O::Scalar;
             fn rectangle_matvec_into<X, Y>(
-                &self,
+                &$this,
                 rows: Range<usize>,
                 columns: Range<usize>,
                 alpha: Self::Scalar,
@@ -345,10 +345,10 @@ macro_rules! forward {
                 X: VectorView<Self::Scalar> + ?Sized,
                 Y: VectorViewMut<Self::Scalar> + ?Sized,
             {
-                (**self).rectangle_matvec_into(rows, columns, alpha, x, beta, out)
+                $inner.rectangle_matvec_into(rows, columns, alpha, x, beta, out)
             }
             fn rectangle_transpose_into<X, Y>(
-                &self,
+                &$this,
                 rows: Range<usize>,
                 columns: Range<usize>,
                 alpha: Self::Scalar,
@@ -360,10 +360,11 @@ macro_rules! forward {
                 X: VectorView<Self::Scalar> + ?Sized,
                 Y: VectorViewMut<Self::Scalar> + ?Sized,
             {
-                (**self).rectangle_transpose_into(rows, columns, alpha, x, beta, out)
+                $inner.rectangle_transpose_into(rows, columns, alpha, x, beta, out)
             }
         }
     };
 }
-forward!(&O);
-forward!(&mut O);
+forward!(&O, self, **self);
+forward!(&mut O, self, **self);
+forward!(crate::WithExecution<O>, self, self.inner);

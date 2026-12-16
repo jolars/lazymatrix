@@ -99,6 +99,9 @@ where
     IS: Deref<Target = [I]>,
     DS: Deref<Target = [F]>,
 {
+    #[cfg(feature = "parallel")]
+    crate::normalization::parallel::auto_stats!(self, self.nnz());
+
     fn normalization_stats(
         &self,
         spec: crate::ColumnNormalization,

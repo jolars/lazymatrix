@@ -118,21 +118,22 @@ pub(crate) fn validate_traversal<M: MatrixShape + ?Sized>(
 }
 
 macro_rules! forward {
-    ($reference:ty) => {
+    ($reference:ty, $this:ident, $inner:expr) => {
         impl<M: MatrixTraversal<F> + ?Sized, F: Scalar> MatrixTraversal<F> for $reference {
-            fn traversal_layout(&self) -> TraversalLayout {
-                (**self).traversal_layout()
+            fn traversal_layout(&$this) -> TraversalLayout {
+                $inner.traversal_layout()
             }
             fn for_each_entry(
-                &self,
+                &$this,
                 rows: Range<usize>,
                 columns: Range<usize>,
                 visitor: impl FnMut(usize, usize, F),
             ) -> Result<(), Self::Error> {
-                (**self).for_each_entry(rows, columns, visitor)
+                $inner.for_each_entry(rows, columns, visitor)
             }
         }
     };
 }
-forward!(&M);
-forward!(&mut M);
+forward!(&M, self, **self);
+forward!(&mut M, self, **self);
+forward!(crate::WithExecution<M>, self, self.inner);

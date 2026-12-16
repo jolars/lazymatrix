@@ -6,15 +6,12 @@ use faer::sparse::{
 };
 use faer::{Accum, Mat, MatMut, MatRef, Par};
 
-fn dense_parallelism() -> Par {
+fn dense_parallelism(_execution: &crate::Execution) -> Par {
     #[cfg(feature = "parallel")]
-    {
-        Par::rayon(0)
+    if !_execution.is_serial() {
+        return Par::rayon(0);
     }
-    #[cfg(not(feature = "parallel"))]
-    {
-        Par::Seq
-    }
+    Par::Seq
 }
 
 macro_rules! dense {
@@ -24,16 +21,54 @@ macro_rules! dense {
                 self[(row, column)]
             }
         }
-        impl<F: Scalar + faer_traits::ComplexField> MatMatInto<F> for $matrix {
-            fn matmat_into<R, O>(&self, rhs: &R, out: &mut O) -> Result<(), Self::Error>
+        dense_product!(
+            $matrix,
+            MatMatInto,
+            matmat_into,
+            matmat_normalized_into,
+            matmat_with_execution,
+            matmat_normalized_with_execution,
+            normalized,
+            false
+        );
+        dense_product!(
+            $matrix,
+            MatTransposeMatInto,
+            mat_transpose_mat_into,
+            mat_transpose_mat_normalized_into,
+            mat_transpose_mat_with_execution,
+            mat_transpose_mat_normalized_with_execution,
+            transpose_normalized,
+            true
+        );
+    };
+}
+
+macro_rules! dense_product {
+    ($matrix:ty, $trait:ident, $product:ident, $normalized:ident, $configured:ident,
+     $configured_normalized:ident, $helper:ident, $transpose:expr) => {
+        impl<F: Scalar + faer_traits::ComplexField> $trait<F> for $matrix {
+            fn $product<R, O>(&self, rhs: &R, out: &mut O) -> Result<(), Self::Error>
             where
                 R: MatrixRead<F> + ?Sized,
                 O: MatrixRead<F> + MatrixWrite<F> + ?Sized,
             {
-                native(self, rhs, out, false);
+                self.$configured(rhs, out, &crate::Execution::default())
+            }
+            fn $configured<R, O>(
+                &self,
+                rhs: &R,
+                out: &mut O,
+                execution: &crate::Execution,
+            ) -> Result<(), Self::Error>
+            where
+                R: MatrixRead<F> + ?Sized,
+                O: MatrixRead<F> + MatrixWrite<F> + ?Sized,
+            {
+                native(self, rhs, out, $transpose, execution);
                 Ok(())
             }
-            fn matmat_normalized_into<R, O>(
+            fn $normalized<R, O>(
                 &self,
                 rhs: &R,
                 centers: Option<&[F]>,
@@ -44,39 +79,25 @@ macro_rules! dense {
                 R: MatrixRead<F> + ?Sized,
                 O: MatrixRead<F> + MatrixWrite<F> + ?Sized,
             {
-                if centers.is_some() {
-                    crate::matmat::dense::product(self, rhs, centers, scales, out, false);
-                    Ok(())
-                } else {
-                    crate::matmat::normalized(self, rhs, centers, scales, out)
-                }
+                self.$configured_normalized(rhs, centers, scales, out, &crate::Execution::default())
             }
-        }
-        impl<F: Scalar + faer_traits::ComplexField> MatTransposeMatInto<F> for $matrix {
-            fn mat_transpose_mat_into<R, O>(&self, rhs: &R, out: &mut O) -> Result<(), Self::Error>
-            where
-                R: MatrixRead<F> + ?Sized,
-                O: MatrixRead<F> + MatrixWrite<F> + ?Sized,
-            {
-                native(self, rhs, out, true);
-                Ok(())
-            }
-            fn mat_transpose_mat_normalized_into<R, O>(
+            fn $configured_normalized<R, O>(
                 &self,
                 rhs: &R,
                 centers: Option<&[F]>,
                 scales: Option<&[F]>,
                 out: &mut O,
+                execution: &crate::Execution,
             ) -> Result<(), Self::Error>
             where
                 R: MatrixRead<F> + ?Sized,
                 O: MatrixRead<F> + MatrixWrite<F> + ?Sized,
             {
                 if centers.is_some() {
-                    crate::matmat::dense::product(self, rhs, centers, scales, out, true);
+                    crate::matmat::dense::product(self, rhs, centers, scales, out, $transpose);
                     Ok(())
                 } else {
-                    crate::matmat::transpose_normalized(self, rhs, centers, scales, out)
+                    crate::matmat::$helper(self, rhs, centers, scales, out, execution)
                 }
             }
         }
@@ -86,13 +107,19 @@ dense!(Mat<F>);
 dense!(MatRef<'_, F>);
 dense!(MatMut<'_, F>);
 
-fn native<F, M, R, O>(matrix: &M, rhs: &R, out: &mut O, transpose: bool)
-where
+fn native<F, M, R, O>(
+    matrix: &M,
+    rhs: &R,
+    out: &mut O,
+    transpose: bool,
+    execution: &crate::Execution,
+) where
     F: Scalar + faer_traits::ComplexField,
     M: MatrixRead<F> + ?Sized,
     R: MatrixRead<F> + ?Sized,
     O: MatrixRead<F> + MatrixWrite<F> + ?Sized,
 {
+    let parallelism = dense_parallelism(execution);
     crate::matmat::dense::native(
         matrix,
         rhs,
@@ -105,7 +132,7 @@ where
                 left.as_ref().submatrix(0, 0, rows, depth),
                 right.as_ref().submatrix(0, 0, depth, responses),
                 F::one(),
-                dense_parallelism(),
+                parallelism,
             );
         },
     );
