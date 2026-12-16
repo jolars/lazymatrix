@@ -449,6 +449,14 @@ macro_rules! backend_suite {
                 common::check_column_reduction_view(&matrix, &input, &raw, &values);
             }
 
+            #[cfg(feature = "parallel")]
+            #[test]
+            fn parallel_weighted_gram_matches_serial() {
+                let tm = common::random_matrix(679, 701, 129, 0.25);
+                common::check_parallel_gram(build(&tm), false);
+                common::check_parallel_gram(build(&tm), true);
+            }
+
             #[test]
             fn nalgebra_gram_writes_owned_and_borrowed_f32_outputs() {
                 use lazymatrix::WeightedGramInto;

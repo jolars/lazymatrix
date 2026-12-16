@@ -1,9 +1,12 @@
 use super::ndarray;
 
-use crate::gram::{dense_gram_direct, dense_is_finite, normalize, validate};
+use crate::gram::{
+    GramData, TILE, dense_gram_direct, dense_is_finite, normalize, upper_tiles, validate,
+    write_tile,
+};
 use crate::{MatrixWrite, Scalar, VectorView, WeightedGramInto, WeightedGramKernel};
 use ndarray::linalg::general_mat_mul;
-use ndarray::{Array2, ArrayBase, Data, DataMut, Ix2, s};
+use ndarray::{Array2, ArrayBase, ArrayView2, Data, DataMut, Ix2, s};
 
 impl<F, S> MatrixWrite<F> for ArrayBase<S, Ix2>
 where
@@ -17,7 +20,7 @@ where
 
 impl<F, S> WeightedGramInto<F> for ArrayBase<S, Ix2>
 where
-    F: Scalar + 'static,
+    F: Scalar + GramData + 'static,
     S: Data<Elem = F>,
 {
     fn weighted_gram_into<W, O>(&self, weights: &W, out: &mut O) -> Result<(), Self::Error>
@@ -31,7 +34,7 @@ where
 
 impl<F, S> WeightedGramKernel<F> for ArrayBase<S, Ix2>
 where
-    F: Scalar + 'static,
+    F: Scalar + GramData + 'static,
     S: Data<Elem = F>,
 {
     fn weighted_gram_normalized_into<W, O>(
@@ -62,52 +65,85 @@ where
             dense_gram_direct((n, p), |i, j| self[(i, j)], weights, centers, scales, out);
             return Ok(());
         }
-        // Bounded panels allow GEMM without retaining a normalized design.
-        const ROWS: usize = 256;
-        const COLS: usize = 32;
-        let mut left = Array2::<F>::zeros((n.min(ROWS), p.min(COLS)));
-        let mut right = left.clone();
-        let mut block = Array2::<F>::zeros((p.min(COLS), p.min(COLS)));
-        for j in (0..p).step_by(COLS) {
-            let nj = (p - j).min(COLS);
-            for k in (j..p).step_by(COLS) {
-                let nk = (p - k).min(COLS);
-                block.fill(F::zero());
-                for row in (0..n).step_by(ROWS) {
-                    let nr = (n - row).min(ROWS);
-                    for i in 0..nr {
-                        for a in 0..nj {
-                            left[(i, a)] =
-                                normalize(self[(row + i, j + a)], j + a, centers, scales)
-                                    * weights.get(row + i);
-                        }
-                        for b in 0..nk {
-                            right[(i, b)] =
-                                normalize(self[(row + i, k + b)], k + b, centers, scales);
-                        }
-                    }
-                    general_mat_mul(
-                        F::one(),
-                        &left.slice(s![..nr, ..nj]).t(),
-                        &right.slice(s![..nr, ..nk]),
-                        F::one(),
-                        &mut block.slice_mut(s![..nj, ..nk]),
-                    );
-                }
-                for a in 0..nj {
-                    for b in 0..nk {
-                        if j + a <= k + b {
-                            let value = block[(a, b)];
-                            out.set(j + a, k + b, value);
-                            if j + a != k + b {
-                                out.set(k + b, j + a, value);
-                            }
-                        }
-                    }
-                }
-            }
+        let matrix = self.view();
+        #[cfg(feature = "parallel")]
+        if !super::BLAS
+            && crate::gram::should_parallelize_dense(n, p)
+            && crate::gram::parallel_tiles(
+                p,
+                weights,
+                || GramTile::new(n, p),
+                |workspace, weights, j, k| {
+                    workspace.compute(matrix, weights, centers, scales, j, k)
+                },
+                |workspace, j, k| write_tile(p, j, k, out, |a, b| workspace.block[(a, b)]),
+            )
+        {
+            return Ok(());
+        }
+
+        let mut workspace = GramTile::new(n, p);
+        for (j, k) in upper_tiles(p) {
+            workspace.compute(matrix, weights, centers, scales, j, k);
+            write_tile(p, j, k, out, |a, b| workspace.block[(a, b)]);
         }
         Ok(())
+    }
+}
+
+const ROWS: usize = 256;
+
+// Bounded panels allow GEMM without retaining a normalized design.
+struct GramTile<F> {
+    left: Array2<F>,
+    right: Array2<F>,
+    block: Array2<F>,
+}
+
+impl<F: Scalar + 'static> GramTile<F> {
+    fn new(rows: usize, columns: usize) -> Self {
+        let columns = columns.min(TILE);
+        let left = Array2::zeros((rows.min(ROWS), columns));
+        Self {
+            right: left.clone(),
+            left,
+            block: Array2::zeros((columns, columns)),
+        }
+    }
+
+    fn compute<W: VectorView<F> + ?Sized>(
+        &mut self,
+        matrix: ArrayView2<'_, F>,
+        weights: &W,
+        centers: Option<&[F]>,
+        scales: Option<&[F]>,
+        j: usize,
+        k: usize,
+    ) {
+        let (n, p) = matrix.dim();
+        let nj = (p - j).min(TILE);
+        let nk = (p - k).min(TILE);
+        self.block.fill(F::zero());
+        for row in (0..n).step_by(ROWS) {
+            let nr = (n - row).min(ROWS);
+            for i in 0..nr {
+                for a in 0..nj {
+                    self.left[(i, a)] = normalize(matrix[(row + i, j + a)], j + a, centers, scales)
+                        * weights.get(row + i);
+                }
+                for b in 0..nk {
+                    self.right[(i, b)] =
+                        normalize(matrix[(row + i, k + b)], k + b, centers, scales);
+                }
+            }
+            general_mat_mul(
+                F::one(),
+                &self.left.slice(s![..nr, ..nj]).t(),
+                &self.right.slice(s![..nr, ..nk]),
+                F::one(),
+                &mut self.block.slice_mut(s![..nj, ..nk]),
+            );
+        }
     }
 }
 

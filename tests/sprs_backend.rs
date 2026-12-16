@@ -362,6 +362,24 @@ fn eager_conversion_supports_f32_views_and_other_index_widths() {
     common::check_materialize_f32(&matrix, &[0.0, 0.0, 0.0, 0.0, 0.0, 4.0]);
 }
 
+#[cfg(feature = "parallel")]
+#[test]
+fn parallel_weighted_gram_matches_serial() {
+    let tm = common::random_matrix(679, 521, 129, 0.2);
+    let csr = build(&tm).to_csr();
+    common::check_parallel_gram(SprsCsr::try_new(csr.view()).unwrap(), true);
+
+    // Stay below the density cutoff for CSC panels while exercising sparse pairs.
+    let mut tm = common::random_matrix(679, 1_301, 353, 0.017);
+    // Opposite-signed weights make the first diagonal entry overflow to NaN.
+    // The pair is initially eligible for sparse merging and falls back on overflow.
+    tm.triplets
+        .retain(|&(i, j, _)| j != 0 || !matches!(i, 0 | 3));
+    tm.triplets.extend([(0, 0, 1e200), (3, 0, 1e200)]);
+    let csc = build(&tm);
+    common::check_parallel_gram(SprsCsc::try_new(csc.view()).unwrap(), true);
+}
+
 #[test]
 fn sprs_gram_accepts_sliced_columns_and_explicit_zeros() {
     use lazymatrix::WeightedGramInto;

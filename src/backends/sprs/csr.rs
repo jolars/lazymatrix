@@ -1,6 +1,6 @@
 use std::ops::Deref;
 
-use sprs::{CsMatBase, SpIndex};
+use sprs::{CsMatBase, CsMatViewI, SpIndex};
 
 use crate::{
     ColumnStats, MatTransposeVec, MatTransposeVecInto, MatTransposeVecScaledInto, MatVec,
@@ -75,6 +75,12 @@ where
     IS: Deref<Target = [I]>,
     DS: Deref<Target = [F]>,
 {
+    pub(super) fn borrowed(&self) -> SprsCsr<CsMatViewI<'_, F, I, Iptr>> {
+        SprsCsr {
+            inner: self.inner.view(),
+        }
+    }
+
     /// Wrap CSR storage without copying, or return the original CSC input.
     ///
     /// To convert CSC storage explicitly, call sprs's `to_csr` or `into_csr`

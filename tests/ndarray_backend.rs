@@ -394,6 +394,14 @@ macro_rules! backend_suite {
                 check_fused_views!(&chain);
             }
 
+            #[cfg(feature = "parallel")]
+            #[test]
+            fn parallel_weighted_gram_matches_serial() {
+                let tm = common::random_matrix(679, 521, 129, 1.0);
+                let matrix = build(&tm);
+                common::check_parallel_gram(matrix.slice(s![..;-1, ..;-1]), true);
+            }
+
             #[test]
             fn ndarray_backend_suite() {
                 for build in [build, build_fortran] {

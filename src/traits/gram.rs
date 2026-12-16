@@ -36,8 +36,12 @@ pub trait MatrixWrite<F: Scalar>: MatrixShape {
 /// again for each column-panel pair. Sparse coalescing and chunk decoding add
 /// their own bounded workspace; chunk buffers may include outer shards.
 ///
-/// Gram kernels run serially; an externally enabled BLAS library may use its
-/// own threads.
+/// With `parallel`, Rayon can compute independent output tiles for large
+/// products on dense faer and ndarray matrices, CSC matrices, and `SprsCsr`.
+/// The ndarray, CSC, and `SprsCsr` adapters require `Send + Sync` scalars in
+/// these builds. Parallel products copy the row weights once. A matching
+/// ndarray BLAS feature leaves threading to the BLAS provider. Traversal-based
+/// Gram products run serially.
 ///
 /// # Errors
 ///

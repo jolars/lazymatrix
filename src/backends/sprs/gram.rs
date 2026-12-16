@@ -6,7 +6,7 @@ use std::ops::Deref;
 
 impl<F, IP, IS, DS, Iptr> WeightedGramInto<F> for SprsCsr<CsMatBase<F, usize, IP, IS, DS, Iptr>>
 where
-    F: Scalar,
+    F: Scalar + crate::gram::GramData,
     Iptr: SpIndex,
     IP: Deref<Target = [Iptr]>,
     IS: Deref<Target = [usize]>,
@@ -23,7 +23,7 @@ where
 
 impl<F, IP, IS, DS, Iptr> WeightedGramKernel<F> for SprsCsr<CsMatBase<F, usize, IP, IS, DS, Iptr>>
 where
-    F: Scalar,
+    F: Scalar + crate::gram::GramData,
     Iptr: SpIndex,
     IP: Deref<Target = [Iptr]>,
     IS: Deref<Target = [usize]>,
@@ -40,14 +40,14 @@ where
         W: VectorView<F> + ?Sized,
         O: MatrixWrite<F> + ?Sized,
     {
-        crate::gram::sparse_row_gram(self, weights, centers, scales, out);
+        crate::gram::sparse_row_gram(&self.borrowed(), weights, centers, scales, out);
         Ok(())
     }
 }
 
 impl<F, IP, IS, DS, Iptr> WeightedGramInto<F> for SprsCsc<CsMatBase<F, usize, IP, IS, DS, Iptr>>
 where
-    F: Scalar,
+    F: Scalar + crate::gram::GramData,
     Iptr: SpIndex,
     IP: Deref<Target = [Iptr]>,
     IS: Deref<Target = [usize]>,
@@ -64,7 +64,7 @@ where
 
 impl<F, IP, IS, DS, Iptr> WeightedGramKernel<F> for SprsCsc<CsMatBase<F, usize, IP, IS, DS, Iptr>>
 where
-    F: Scalar,
+    F: Scalar + crate::gram::GramData,
     Iptr: SpIndex,
     IP: Deref<Target = [Iptr]>,
     IS: Deref<Target = [usize]>,

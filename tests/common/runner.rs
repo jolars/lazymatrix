@@ -70,6 +70,45 @@ impl lazymatrix::MatrixWrite<f64> for GramOutput {
     }
 }
 
+#[cfg(feature = "parallel")]
+pub fn check_parallel_gram<M>(matrix: M, centered: bool)
+where
+    M: lazymatrix::WeightedGramKernel<f64> + Sync,
+{
+    use lazymatrix::WeightedGramInto;
+
+    let (n, p) = (matrix.nrows(), matrix.ncols());
+    let centers = centered.then(|| (0..p).map(|j| (j % 5) as f64).collect());
+    let scales = (0..p).map(|j| 1.0 + (j % 3) as f64).collect();
+    let lazy = LazyMatrix::from_column_parts(matrix, centers, Some(scales));
+    let weights: Vec<_> = (0..n).map(|i| (i % 7) as f64 - 2.5).collect();
+
+    let gram = |threads| {
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(threads)
+            .build()
+            .unwrap();
+        pool.install(|| {
+            let mut out = GramOutput(vec![vec![f64::NAN; p]; p]);
+            lazy.weighted_gram_into(&weights, &mut out).unwrap();
+            out.0
+        })
+    };
+    for (i, (serial, parallel)) in gram(1).into_iter().zip(gram(4)).enumerate() {
+        for (j, (serial, parallel)) in serial.into_iter().zip(parallel).enumerate() {
+            if serial.is_nan() {
+                assert!(parallel.is_nan(), "Gram entry ({i}, {j}) should be NaN");
+            } else {
+                assert_eq!(
+                    serial.to_bits(),
+                    parallel.to_bits(),
+                    "Gram entry ({i}, {j})"
+                );
+            }
+        }
+    }
+}
+
 pub fn assert_gram(actual: &GramOutput, normalized: &[Vec<f64>], weights: &[f64]) {
     for j in 0..actual.ncols() {
         for k in 0..actual.ncols() {

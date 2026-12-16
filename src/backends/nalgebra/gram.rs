@@ -19,7 +19,7 @@ where
 
 impl<F> WeightedGramInto<F> for CscMatrix<F>
 where
-    F: Scalar,
+    F: Scalar + crate::gram::GramData,
 {
     fn weighted_gram_into<W, O>(&self, weights: &W, out: &mut O) -> Result<(), Self::Error>
     where
@@ -32,7 +32,7 @@ where
 
 impl<F> WeightedGramKernel<F> for CscMatrix<F>
 where
-    F: Scalar,
+    F: Scalar + crate::gram::GramData,
 {
     fn weighted_gram_normalized_into<W, O>(
         &self,
