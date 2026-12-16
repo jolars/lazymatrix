@@ -9,7 +9,7 @@ impl<F: Scalar, S: Data<Elem = F>> MatrixRead<F> for ArrayBase<S, Ix2> {
 }
 
 macro_rules! products {
-    ($trait:ident, $product:ident, $normalized:ident, $helper:ident, $transpose:expr) => {
+    ($trait:ident, $product:ident, $normalized:ident, $configured:ident, $helper:ident, $transpose:expr) => {
         impl<F: Scalar + 'static, S: Data<Elem = F>> $trait<F> for ArrayBase<S, Ix2> {
             fn $product<R, O>(&self, rhs: &R, out: &mut O) -> Result<(), Self::Error>
             where
@@ -48,18 +48,25 @@ macro_rules! products {
                 R: MatrixRead<F> + ?Sized,
                 O: MatrixRead<F> + MatrixWrite<F> + ?Sized,
             {
+                self.$configured(rhs, centers, scales, out, &crate::Execution::default())
+            }
+            fn $configured<R, O>(
+                &self,
+                rhs: &R,
+                centers: Option<&[F]>,
+                scales: Option<&[F]>,
+                out: &mut O,
+                execution: &crate::Execution,
+            ) -> Result<(), Self::Error>
+            where
+                R: MatrixRead<F> + ?Sized,
+                O: MatrixRead<F> + MatrixWrite<F> + ?Sized,
+            {
                 if centers.is_some() {
                     crate::matmat::dense::product(self, rhs, centers, scales, out, $transpose);
                     Ok(())
                 } else {
-                    crate::matmat::$helper(
-                        self,
-                        rhs,
-                        centers,
-                        scales,
-                        out,
-                        &crate::Execution::default(),
-                    )
+                    crate::matmat::$helper(self, rhs, centers, scales, out, execution)
                 }
             }
         }
@@ -69,6 +76,7 @@ products!(
     MatMatInto,
     matmat_into,
     matmat_normalized_into,
+    matmat_normalized_with_execution,
     normalized,
     false
 );
@@ -76,6 +84,7 @@ products!(
     MatTransposeMatInto,
     mat_transpose_mat_into,
     mat_transpose_mat_normalized_into,
+    mat_transpose_mat_normalized_with_execution,
     transpose_normalized,
     true
 );

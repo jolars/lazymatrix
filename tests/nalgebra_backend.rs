@@ -77,6 +77,9 @@ macro_rules! backend_suite {
                     .collect();
                 let centered = LazyMatrix::from_column_parts(raw, Some(vec![1e12; 2]), None);
                 common::batched::check_batched(&centered, &values);
+                let serial =
+                    lazymatrix::WithExecution::new(&centered, lazymatrix::Execution::serial());
+                common::batched::check_batched(&serial, &values);
                 let rhs = DMatrix::from_fn(4, 4, |i, j| (i + j) as f64);
                 let input = rhs.view_with_steps((0, 0), (2, 2), (1, 1));
                 let expected: DMatrix<f64> = centered.matmat(&input).unwrap();

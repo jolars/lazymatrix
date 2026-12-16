@@ -20,7 +20,7 @@ where
 }
 
 macro_rules! dense {
-    ($trait:ident, $product:ident, $normalized:ident, $helper:ident, $transpose:expr) => {
+    ($trait:ident, $product:ident, $normalized:ident, $configured:ident, $helper:ident, $transpose:expr) => {
         impl<F, R, C, S> $trait<F> for Matrix<F, R, C, S>
         where
             F: Scalar + nalgebra::Scalar + ClosedAddAssign + ClosedMulAssign,
@@ -64,18 +64,25 @@ macro_rules! dense {
                 X: MatrixRead<F> + ?Sized,
                 O: MatrixRead<F> + MatrixWrite<F> + ?Sized,
             {
+                self.$configured(rhs, centers, scales, out, &crate::Execution::default())
+            }
+            fn $configured<X, O>(
+                &self,
+                rhs: &X,
+                centers: Option<&[F]>,
+                scales: Option<&[F]>,
+                out: &mut O,
+                execution: &crate::Execution,
+            ) -> Result<(), Self::Error>
+            where
+                X: MatrixRead<F> + ?Sized,
+                O: MatrixRead<F> + MatrixWrite<F> + ?Sized,
+            {
                 if centers.is_some() {
                     crate::matmat::dense::product(self, rhs, centers, scales, out, $transpose);
                     Ok(())
                 } else {
-                    crate::matmat::$helper(
-                        self,
-                        rhs,
-                        centers,
-                        scales,
-                        out,
-                        &crate::Execution::default(),
-                    )
+                    crate::matmat::$helper(self, rhs, centers, scales, out, execution)
                 }
             }
         }
@@ -85,6 +92,7 @@ dense!(
     MatMatInto,
     matmat_into,
     matmat_normalized_into,
+    matmat_normalized_with_execution,
     normalized,
     false
 );
@@ -92,6 +100,7 @@ dense!(
     MatTransposeMatInto,
     mat_transpose_mat_into,
     mat_transpose_mat_normalized_into,
+    mat_transpose_mat_normalized_with_execution,
     transpose_normalized,
     true
 );

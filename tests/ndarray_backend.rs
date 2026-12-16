@@ -93,6 +93,8 @@ macro_rules! backend_suite {
                 let values: Vec<Vec<_>> = (0..3).map(|i| (0..2).map(|j| raw[(i, j)] - 1e12).collect()).collect();
                 let centered = LazyMatrix::from_column_parts(raw, Some(vec![1e12; 2]), None);
                 common::batched::check_batched(&centered, &values);
+                let serial = lazymatrix::WithExecution::new(&centered, lazymatrix::Execution::serial());
+                common::batched::check_batched(&serial, &values);
                 let rhs = Array2::from_shape_fn((4, 4), |(i, j)| (i + j) as f64);
                 let input = rhs.slice(s![..;-2, ..;2]);
                 let expected: Array2<f64> = centered.matmat(&input).unwrap();

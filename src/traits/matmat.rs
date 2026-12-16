@@ -90,20 +90,26 @@ pub trait MatMatInto<F: Scalar>: MatrixShape + MatrixErrorType {
     }
 
     /// Apply [`Self::matmat_normalized_into`] with the caller's execution settings.
-    /// Serial implementations can use the default.
+    /// The default forwards serial execution to the raw kernel. Backends with
+    /// specialized normalization should override this hook for serial calls too.
     fn matmat_normalized_with_execution<R, O>(
         &self,
         rhs: &R,
         centers: Option<&[F]>,
         scales: Option<&[F]>,
         out: &mut O,
-        _execution: &crate::Execution,
+        execution: &crate::Execution,
     ) -> Result<(), Self::Error>
     where
         R: crate::MatrixRead<F> + ?Sized,
         O: crate::MatrixRead<F> + crate::MatrixWrite<F> + ?Sized,
     {
-        self.matmat_normalized_into(rhs, centers, scales, out)
+        // Preserve existing normalization overrides for unconfigured calls.
+        if execution.is_serial() {
+            crate::matmat::normalized(self, rhs, centers, scales, out, execution)
+        } else {
+            self.matmat_normalized_into(rhs, centers, scales, out)
+        }
     }
 }
 
@@ -161,20 +167,26 @@ pub trait MatTransposeMatInto<F: Scalar>: MatrixShape + MatrixErrorType {
     }
 
     /// Apply [`Self::mat_transpose_mat_normalized_into`] with the caller's execution settings.
-    /// Serial implementations can use the default.
+    /// The default forwards serial execution to the raw kernel. Backends with
+    /// specialized normalization should override this hook for serial calls too.
     fn mat_transpose_mat_normalized_with_execution<R, O>(
         &self,
         rhs: &R,
         centers: Option<&[F]>,
         scales: Option<&[F]>,
         out: &mut O,
-        _execution: &crate::Execution,
+        execution: &crate::Execution,
     ) -> Result<(), Self::Error>
     where
         R: crate::MatrixRead<F> + ?Sized,
         O: crate::MatrixRead<F> + crate::MatrixWrite<F> + ?Sized,
     {
-        self.mat_transpose_mat_normalized_into(rhs, centers, scales, out)
+        // Preserve existing normalization overrides for unconfigured calls.
+        if execution.is_serial() {
+            crate::matmat::transpose_normalized(self, rhs, centers, scales, out, execution)
+        } else {
+            self.mat_transpose_mat_normalized_into(rhs, centers, scales, out)
+        }
     }
 }
 

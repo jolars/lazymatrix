@@ -2,7 +2,7 @@ use std::cell::Cell;
 use std::fmt;
 
 use lazymatrix::{
-    DenseBlock, LazyMatrix, MatMat, MatMatInto, MatTransposeMat, MatTransposeMatInto,
+    DenseBlock, Execution, LazyMatrix, MatMat, MatMatInto, MatTransposeMat, MatTransposeMatInto,
     MatrixErrorType, MatrixOwned, MatrixRead, MatrixShape, MatrixWrite, Transpose, WithIntercept,
 };
 
@@ -65,6 +65,7 @@ struct Source {
     data: Dense,
     fail: Cell<bool>,
     calls: Cell<usize>,
+    serial: Cell<Option<bool>>,
 }
 impl MatrixShape for Source {
     fn nrows(&self) -> usize {
@@ -79,6 +80,20 @@ impl MatrixErrorType for Source {
 }
 
 impl MatMatInto<f64> for Source {
+    fn matmat_with_execution<R, O>(
+        &self,
+        rhs: &R,
+        out: &mut O,
+        execution: &Execution,
+    ) -> Result<(), ReadError>
+    where
+        R: MatrixRead<f64> + ?Sized,
+        O: MatrixRead<f64> + MatrixWrite<f64> + ?Sized,
+    {
+        self.serial.set(Some(execution.is_serial()));
+        self.matmat_into(rhs, out)
+    }
+
     fn matmat_into<R, O>(&self, rhs: &R, out: &mut O) -> Result<(), ReadError>
     where
         R: MatrixRead<f64> + ?Sized,
@@ -105,6 +120,20 @@ impl MatMatInto<f64> for Source {
     }
 }
 impl MatTransposeMatInto<f64> for Source {
+    fn mat_transpose_mat_with_execution<R, O>(
+        &self,
+        rhs: &R,
+        out: &mut O,
+        execution: &Execution,
+    ) -> Result<(), ReadError>
+    where
+        R: MatrixRead<f64> + ?Sized,
+        O: MatrixRead<f64> + MatrixWrite<f64> + ?Sized,
+    {
+        self.serial.set(Some(execution.is_serial()));
+        self.mat_transpose_mat_into(rhs, out)
+    }
+
     fn mat_transpose_mat_into<R, O>(&self, rhs: &R, out: &mut O) -> Result<(), ReadError>
     where
         R: MatrixRead<f64> + ?Sized,
@@ -131,11 +160,27 @@ impl MatTransposeMatInto<f64> for Source {
     }
 }
 
+#[test]
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+fn default_normalized_products_forward_execution_to_raw_kernels() {
+    let source = source();
+    for execution in [Execution::serial(), Execution::default()] {
+        let expected = Some(execution.is_serial());
+        let data = (&source).with_execution(execution);
+        let lazy = LazyMatrix::from_column_parts(data, Some(vec![1., 2.]), Some(vec![2., 4.]));
+        let y: Dense = lazy.matmat(&Dense::new(2, 1, &[2., -1.])).unwrap();
+        assert_eq!(source.serial.take(), expected);
+        let _: Dense = lazy.mat_transpose_mat(&y).unwrap();
+        assert_eq!(source.serial.take(), expected);
+    }
+}
+
 fn source() -> Source {
     Source {
         data: Dense::new(3, 2, &[1., 4., 2., 6., 4., 10.]),
         fail: Cell::new(false),
         calls: Cell::new(0),
+        serial: Cell::new(None),
     }
 }
 
