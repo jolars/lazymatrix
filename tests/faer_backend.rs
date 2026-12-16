@@ -573,6 +573,36 @@ macro_rules! backend_suite {
 
             #[cfg(feature = "parallel")]
             #[test]
+            fn parallel_dense_weighted_gram_matches_serial() {
+                use lazymatrix::WeightedGramInto;
+
+                // Exercise partial row and column tiles and a partial worker batch.
+                let (n, p) = (521, 129);
+                let matrix = Mat::from_fn(n, p, |i, j| ((3 * i + 7 * j) % 17) as f64);
+                let centers = (0..p).map(|j| (j % 5) as f64).collect();
+                let scales = (0..p).map(|j| 1.0 + (j % 3) as f64).collect();
+                let lazy =
+                    LazyMatrix::from_column_parts(matrix.as_ref(), Some(centers), Some(scales));
+                let weights: Vec<_> = (0..n).map(|i| (i % 7) as f64 - 2.5).collect();
+
+                let gram = |threads| {
+                    let pool = rayon::ThreadPoolBuilder::new()
+                        .num_threads(threads)
+                        .build()
+                        .unwrap();
+                    pool.install(|| {
+                        let mut out = Mat::zeros(p, p);
+                        lazy.weighted_gram_into(&weights, &mut out.as_mut())
+                            .unwrap();
+                        out
+                    })
+                };
+
+                assert_eq!(gram(1), gram(4));
+            }
+
+            #[cfg(feature = "parallel")]
+            #[test]
             fn parallel_column_fit() {
                 let tm = common::random_matrix(321, 13, 11, 0.3);
                 common::check_parallel_column_fit(&build_dense(&tm).as_ref().transpose());

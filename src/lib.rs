@@ -296,9 +296,12 @@
 //!
 //! With `parallel`, faer can use Rayon for dense batched products without lazy
 //! centering. Faer selects threading based on the kernel and workload. Centered
-//! lazy dense products and faer sparse products run serially. To set a Rayon
-//! worker budget, run the workload in an application-owned pool using
-//! `rayon::ThreadPool::install`.
+//! lazy dense batched products and faer sparse products run serially.
+//! Large dense faer weighted Gram products distribute output tiles across Rayon
+//! workers, including with lazy column centering or scaling. This path copies
+//! the row weights once and uses bounded panel workspace per worker.
+//! To set a Rayon worker budget, run the workload in an application-owned pool
+//! using `rayon::ThreadPool::install`.
 //!
 //! Enable `ndarray-blas` for BLAS acceleration with ndarray 0.17, or select
 //! `ndarray_v0_15-blas`, `ndarray_v0_16-blas`, or `ndarray_v0_17-blas` for a
