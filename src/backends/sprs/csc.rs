@@ -210,16 +210,6 @@ impl<M: MatTransposeVecScaledInto<X, Y, F>, X, Y, F> MatTransposeVecScaledInto<X
     }
 }
 
-#[cfg(feature = "parallel")]
-impl<M: crate::ParallelColumnStats<F>, F: Scalar> crate::ParallelColumnStats<F> for SprsCsc<M> {
-    fn normalization_stats_parallel(
-        &self,
-        spec: crate::ColumnNormalization,
-    ) -> Result<crate::ColumnNormalizationStats<F>, Self::Error> {
-        self.inner.normalization_stats_parallel(spec)
-    }
-}
-
 impl<M: ColumnStats<F>, F: Scalar> ColumnStats<F> for SprsCsc<M> {
     fn col_medians(&self) -> Result<Vec<F>, Self::Error> {
         self.inner.col_medians()
@@ -227,15 +217,11 @@ impl<M: ColumnStats<F>, F: Scalar> ColumnStats<F> for SprsCsc<M> {
     fn col_quantile_ranges(&self, range: crate::QuantileRange) -> Result<Vec<F>, Self::Error> {
         self.inner.col_quantile_ranges(range)
     }
-    #[cfg(feature = "parallel")]
     fn normalization_stats_with_execution(
         &self,
         spec: crate::ColumnNormalization,
         execution: &crate::Execution,
-    ) -> Result<crate::ColumnNormalizationStats<F>, Self::Error>
-    where
-        F: Send + Sync,
-    {
+    ) -> Result<crate::ColumnNormalizationStats<F>, Self::Error> {
         self.inner
             .normalization_stats_with_execution(spec, execution)
     }

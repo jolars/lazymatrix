@@ -62,9 +62,8 @@ impl Execution {
 /// which may itself be a reference. A serial restriction on any layer of
 /// a composed operator takes precedence over automatic execution.
 ///
-/// With `parallel`, column statistics on this adapter require `Send + Sync`
-/// scalars. Automatic fitting can split large scans on supported dense and
-/// CSC matrices. The matrix handle itself need not be thread-safe.
+/// The adapter preserves the underlying matrix's column statistics capabilities.
+/// The matrix handle itself need not be thread-safe.
 #[derive(Clone, Debug)]
 pub struct WithExecution<M: ?Sized> {
     execution: Execution,
@@ -161,3 +160,28 @@ impl<M: MatrixRead<F> + ?Sized, F: Scalar> MatrixRead<F> for WithExecution<M> {
         self.inner.get(row, column)
     }
 }
+
+// Only the data shared with Rayon workers needs thread-safe bounds.
+#[cfg(any(
+    feature = "faer_all",
+    feature = "ndarray_all",
+    feature = "nalgebra_all",
+    feature = "sprs_all"
+))]
+mod bounds {
+    #[cfg(feature = "parallel")]
+    pub(crate) trait ParallelData: Send + Sync {}
+    #[cfg(feature = "parallel")]
+    impl<T: Send + Sync + ?Sized> ParallelData for T {}
+    #[cfg(not(feature = "parallel"))]
+    pub(crate) trait ParallelData {}
+    #[cfg(not(feature = "parallel"))]
+    impl<T: ?Sized> ParallelData for T {}
+}
+#[cfg(any(
+    feature = "faer_all",
+    feature = "ndarray_all",
+    feature = "nalgebra_all",
+    feature = "sprs_all"
+))]
+pub(crate) use bounds::ParallelData;

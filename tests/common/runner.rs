@@ -4537,8 +4537,23 @@ fn assert_quantile_values(actual: &[f64], expected: &[f64], epsilon: f64) {
     }
 }
 
+/// Exercise the automatic path above the scan threshold with uneven ranges.
 #[cfg(feature = "parallel")]
-pub fn check_parallel_column_fit<M: lazymatrix::ParallelColumnStats<f64> + Sync>(matrix: &M) {
+pub fn check_large_column_fit<M: ColumnStats<f64> + MatrixShape + Sync>(matrix: &M) {
+    let recipe = ColumnNormalization::standardize();
+    let serial = matrix.with_execution(lazymatrix::Execution::serial());
+    let expected = recipe.fit(&serial).unwrap();
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(3)
+        .build()
+        .unwrap();
+    let fitted = pool.install(|| recipe.fit(matrix).unwrap());
+    assert_eq!(fitted.centers(), expected.centers());
+    assert_eq!(fitted.scales(), expected.scales());
+}
+
+#[cfg(feature = "parallel")]
+pub fn check_parallel_column_fit<M: ColumnStats<f64> + MatrixShape + Sync>(matrix: &M) {
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(3)
         .build()
@@ -4563,11 +4578,10 @@ pub fn check_parallel_column_fit<M: lazymatrix::ParallelColumnStats<f64> + Sync>
                 },
             ] {
                 let recipe = ColumnNormalization::new(center, scale);
-                let serial = recipe.fit(matrix).unwrap();
                 let configured = matrix.with_execution(lazymatrix::Execution::serial());
+                let serial = recipe.fit(&configured).unwrap();
                 for parallel in [
-                    recipe.fit_parallel(&matrix).unwrap(),
-                    recipe.fit_parallel(&configured).unwrap(),
+                    recipe.fit(matrix).unwrap(),
                     recipe
                         .fit(&matrix.with_execution(lazymatrix::Execution::default()))
                         .unwrap(),

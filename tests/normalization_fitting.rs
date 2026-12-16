@@ -20,6 +20,7 @@ struct Statistics<F> {
     centers: Vec<F>,
     scales: Vec<F>,
     calls: Cell<usize>,
+    serial: Cell<Option<bool>>,
 }
 
 impl<F> MatrixShape for Statistics<F> {
@@ -46,6 +47,15 @@ macro_rules! unused_statistics {
 }
 
 impl<F: Scalar> ColumnStats<F> for Statistics<F> {
+    fn normalization_stats_with_execution(
+        &self,
+        spec: ColumnNormalization,
+        execution: &lazymatrix::Execution,
+    ) -> Result<ColumnNormalizationStats<F>, Self::Error> {
+        self.serial.set(Some(execution.is_serial()));
+        self.normalization_stats(spec)
+    }
+
     fn normalization_stats(
         &self,
         spec: ColumnNormalization,
@@ -90,6 +100,7 @@ fn execution_preserves_combined_scans_and_borrowed_handles() {
         centers: vec![1.0_f64; 2],
         scales: vec![2.0; 2],
         calls: Cell::new(0),
+        serial: Cell::new(None),
     };
     let serial = (&source).with_execution(Execution::serial());
     assert!(serial.execution().is_serial());
@@ -101,6 +112,7 @@ fn execution_preserves_combined_scans_and_borrowed_handles() {
         .unwrap();
     assert_eq!(design.normalization().centers(), Some([1.0; 2].as_slice()));
     assert_eq!(source.calls.get(), 1);
+    assert_eq!(source.serial.take(), Some(true));
     let (configured, params) = design.into_parts();
     let automatic = configured.with_execution(Execution::default());
     assert!(!automatic.execution().is_serial());
@@ -109,6 +121,15 @@ fn execution_preserves_combined_scans_and_borrowed_handles() {
     assert_eq!(source.calls.get(), 1);
     RowNormalization::standardize().fit(&automatic).unwrap();
     assert_eq!(source.calls.get(), 2);
+    let recipe = ColumnNormalization::standardize();
+    recipe.fit(&source).unwrap();
+    assert_eq!(source.serial.take(), Some(false));
+    recipe.fit(&automatic).unwrap();
+    assert_eq!(source.serial.take(), Some(false));
+    recipe
+        .fit_with_overrides(&source, ColumnNormalizationOverrides::default())
+        .unwrap();
+    assert_eq!(source.serial.take(), Some(false));
     assert!(std::ptr::eq(automatic.into_inner(), &source));
 }
 
@@ -118,6 +139,7 @@ fn calibrated_quantile_endpoints_panic_before_reading_storage() {
         centers: vec![0.0_f64; 2],
         scales: vec![1.0; 2],
         calls: Cell::new(0),
+        serial: Cell::new(None),
     };
     for range in [QuantileRange::new(0.0, 0.75), QuantileRange::new(0.25, 1.0)] {
         let scale = Scaling::QuantileRange {
@@ -174,6 +196,7 @@ fn row_fitting_forwards_shared_hooks_and_replaces_only_zero_scales() {
         centers: vec![1.0, 2.0],
         scales: vec![-0.0, f64::INFINITY],
         calls: Cell::new(0),
+        serial: Cell::new(None),
     };
     let spec = RowNormalization::standardize();
     let params = spec.fit(&&source).unwrap();
@@ -239,6 +262,7 @@ fn check_fitting<F: Scalar>() {
             centers: vec![value(1.0), value(2.0)],
             scales: vec![-F::zero(), value(2.0)],
             calls: Cell::new(0),
+            serial: Cell::new(None),
         };
         let params = ColumnNormalization::standardize().fit(&source).unwrap();
         let fitted = LazyMatrix::from_parts(&source, params);
@@ -337,6 +361,7 @@ fn check_application<F: Scalar>() {
         centers: vec![value(1.0), value(2.0)],
         scales: vec![value(-2.0), value(3.0)],
         calls: Cell::new(0),
+        serial: Cell::new(None),
     };
     let params = fit_recipe(&source, ColumnNormalization::standardize()).unwrap();
     let centers = params.centers().unwrap().as_ptr();
@@ -997,6 +1022,7 @@ fn custom_fitting_errors_wrap_backend_failures_and_leave_product_errors_unchange
         centers: vec![1., 2.],
         scales: vec![1., 2.],
         calls: Cell::new(0),
+        serial: Cell::new(None),
     };
     assert_eq!(
         fit_recipe(&source, MinimumRows(3)),

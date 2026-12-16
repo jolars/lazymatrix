@@ -341,11 +341,28 @@ where
 
 impl<F, S> ColumnStats<F> for ArrayBase<S, Ix2>
 where
-    F: Scalar,
+    F: Scalar + crate::execution::ParallelData,
     S: Data<Elem = F>,
 {
     #[cfg(feature = "parallel")]
-    crate::normalization::parallel::auto_stats!(self, self.len());
+    fn normalization_stats_with_execution(
+        &self,
+        spec: crate::ColumnNormalization,
+        execution: &crate::Execution,
+    ) -> Result<crate::ColumnNormalizationStats<F>, Self::Error> {
+        let matrix = self.view();
+        crate::normalization::parallel::fit_ranges(
+            &matrix,
+            spec,
+            execution,
+            self.len(),
+            |columns| {
+                matrix
+                    .slice_axis(ndarray::Axis(1), ndarray::Slice::from(columns))
+                    .normalization_stats(spec)
+            },
+        )
+    }
 
     crate::quantiles::buffered_stats_methods!(crate::quantiles::dense_columns);
 
@@ -447,25 +464,6 @@ where
                     .map(|&value| (value - centers[j]).abs()),
             )
         }))
-    }
-}
-
-#[cfg(feature = "parallel")]
-impl<F, S> crate::ParallelColumnStats<F> for ArrayBase<S, Ix2>
-where
-    F: Scalar + Send + Sync,
-    S: Data<Elem = F>,
-{
-    fn normalization_stats_parallel(
-        &self,
-        spec: crate::ColumnNormalization,
-    ) -> Result<crate::ColumnNormalizationStats<F>, Self::Error> {
-        let matrix = self.view();
-        crate::normalization::parallel::fit_ranges(&matrix, spec, |columns| {
-            matrix
-                .slice_axis(ndarray::Axis(1), ndarray::Slice::from(columns))
-                .normalization_stats(spec)
-        })
     }
 }
 

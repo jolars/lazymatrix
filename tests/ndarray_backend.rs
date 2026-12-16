@@ -68,6 +68,8 @@ macro_rules! backend_suite {
                 common::check_parallel_column_fit(&build(&tm).slice(s![..;-2, ..;-2]));
                 common::check_parallel_column_fit(&Array2::zeros((0, 4)));
                 common::check_parallel_column_fit(&Array2::zeros((4, 0)));
+                let large = Array2::from_shape_fn((4096, 64), |(i, j)| ((i + j) % 17) as f64);
+                common::check_large_column_fit(&large.slice(s![..;-1, ..;-1]));
             }
 
             #[test]

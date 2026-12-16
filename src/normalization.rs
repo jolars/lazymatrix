@@ -320,8 +320,9 @@ impl ColumnNormalization {
 
     /// Fit owned column parameters without retaining or modifying the data.
     ///
-    /// Uses [`crate::ColumnStats::normalization_stats`] so backends can share
-    /// scans. Norm scales use centered values when centering is active. Exact
+    /// With `parallel`, eligible dense and CSC backends can split large scans
+    /// across the active Rayon pool. Use [`crate::Execution::serial`] to opt out.
+    /// Norm scales use centered values when centering is active. Exact
     /// zero scales become one; negative and nonfinite values are preserved.
     /// No normalized design matrix is materialized.
     ///
@@ -358,43 +359,9 @@ impl ColumnNormalization {
         M: crate::ColumnStats<F> + crate::MatrixShape + ?Sized,
         F: crate::Scalar,
     {
-        self.fit_with(data, M::normalization_stats)
-    }
-
-    /// Fit column parameters on the active Rayon pool.
-    ///
-    /// Available with the `parallel` feature for supported dense and CSC
-    /// backends. Column ranges use the same statistics as [`Self::fit`].
-    /// Recipes with quantiles use the serial fitting path and its usual
-    /// workspace. A sprs matrix in CSR orientation also fits serially.
-    /// [`crate::Execution::serial`] takes precedence over this request.
-    /// Apply the returned parameters with [`ColumnNormalizationParams::apply`].
-    ///
-    /// # Errors
-    /// Returns the backend error if computing normalization statistics fails.
-    ///
-    /// # Panics
-    /// Panics under the same conditions as [`Self::fit`].
-    #[cfg(feature = "parallel")]
-    pub fn fit_parallel<M, F>(self, data: &M) -> Result<ColumnNormalizationParams<F>, M::Error>
-    where
-        M: crate::ParallelColumnStats<F> + ?Sized,
-        F: crate::Scalar,
-    {
-        self.fit_with(data, M::normalization_stats_parallel)
-    }
-
-    fn fit_with<M, F>(
-        self,
-        data: &M,
-        stats: impl FnOnce(&M, Self) -> Result<ColumnNormalizationStats<F>, M::Error>,
-    ) -> Result<ColumnNormalizationParams<F>, M::Error>
-    where
-        M: crate::MatrixShape + crate::MatrixErrorType + ?Sized,
-        F: crate::Scalar,
-    {
         self.scale.validate_quantile_range();
-        let (centers, scales) = stats(data, self)?;
+        let (centers, scales) =
+            data.normalization_stats_with_execution(self, &crate::Execution::default())?;
         Ok(ColumnNormalizationParams::from_parts(
             data.ncols(),
             centers,

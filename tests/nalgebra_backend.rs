@@ -37,6 +37,9 @@ macro_rules! backend_suite {
                 let dense = build_dense(&tm);
                 common::check_parallel_column_fit(&dense.view_with_steps((0, 0), (7, 6), (1, 1)));
                 common::check_parallel_column_fit(&build(&tm));
+                let large = common::random_matrix(322, 4096, 64, 1.);
+                common::check_large_column_fit(&build_dense(&large));
+                common::check_large_column_fit(&build(&large));
             }
 
             #[test]

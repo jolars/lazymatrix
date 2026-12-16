@@ -415,13 +415,30 @@ where
 
 impl<F, R, C, S> ColumnStats<F> for Matrix<F, R, C, S>
 where
-    F: Scalar + nalgebra::Scalar,
+    F: Scalar + crate::execution::ParallelData + nalgebra::Scalar,
     R: Dim,
     C: Dim,
     S: RawStorage<F, R, C>,
 {
     #[cfg(feature = "parallel")]
-    crate::normalization::parallel::auto_stats!(self, self.len());
+    fn normalization_stats_with_execution(
+        &self,
+        spec: crate::ColumnNormalization,
+        execution: &crate::Execution,
+    ) -> Result<crate::ColumnNormalizationStats<F>, Self::Error> {
+        let matrix = self.columns(0, self.ncols());
+        crate::normalization::parallel::fit_ranges(
+            &matrix,
+            spec,
+            execution,
+            self.len(),
+            |columns| {
+                matrix
+                    .columns(columns.start, columns.len())
+                    .normalization_stats(spec)
+            },
+        )
+    }
 
     crate::quantiles::buffered_stats_methods!(crate::quantiles::dense_columns);
 
@@ -518,27 +535,6 @@ where
         Ok(collect_columns(self.ncols(), |j| {
             max_or_nan((0..self.nrows()).map(|i| (self[(i, j)] - centers[j]).abs()))
         }))
-    }
-}
-
-#[cfg(feature = "parallel")]
-impl<F, R, C, S> crate::ParallelColumnStats<F> for Matrix<F, R, C, S>
-where
-    F: Scalar + nalgebra::Scalar + Send + Sync,
-    R: Dim,
-    C: Dim,
-    S: RawStorage<F, R, C>,
-{
-    fn normalization_stats_parallel(
-        &self,
-        spec: crate::ColumnNormalization,
-    ) -> Result<crate::ColumnNormalizationStats<F>, Self::Error> {
-        let matrix = self.columns(0, self.ncols());
-        crate::normalization::parallel::fit_ranges(&matrix, spec, |columns| {
-            matrix
-                .columns(columns.start, columns.len())
-                .normalization_stats(spec)
-        })
     }
 }
 

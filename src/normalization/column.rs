@@ -231,7 +231,7 @@ impl ColumnNormalization {
                 .col_maxabs_centered(centers)
                 .map(|scales| (None, Some(scales))),
             _ if requested == Self::default() => Ok((None, None)),
-            _ => data.normalization_stats(requested),
+            _ => data.normalization_stats_with_execution(requested, &crate::Execution::default()),
         }
         .map_err(ColumnNormalizationFitError::Backend)?;
 

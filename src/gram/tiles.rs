@@ -80,16 +80,7 @@ pub(crate) fn write_tile<F: Scalar, O: MatrixWrite<F> + ?Sized>(
     }
 }
 
-// Require thread-safe scalars and borrowed input only in builds that can
-// dispatch work to Rayon. Weight views and destinations stay on the caller.
-#[cfg(feature = "parallel")]
-pub(crate) trait GramData: Send + Sync {}
-#[cfg(feature = "parallel")]
-impl<T: Send + Sync + ?Sized> GramData for T {}
-#[cfg(not(feature = "parallel"))]
-pub(crate) trait GramData {}
-#[cfg(not(feature = "parallel"))]
-impl<T: ?Sized> GramData for T {}
+pub(crate) use crate::execution::ParallelData as GramData;
 
 #[cfg(feature = "parallel")]
 pub(crate) fn should_parallelize_dense(rows: usize, columns: usize) -> bool {

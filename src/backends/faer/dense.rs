@@ -426,13 +426,27 @@ macro_rules! impl_dense_stats {
     ($matrix:ty) => {
         impl<F> ColumnStats<F> for $matrix
         where
-            F: Scalar,
+            F: Scalar + crate::execution::ParallelData,
         {
             #[cfg(feature = "parallel")]
-            crate::normalization::parallel::auto_stats!(
-                self,
-                self.nrows().saturating_mul(self.ncols())
-            );
+            fn normalization_stats_with_execution(
+                &self,
+                spec: crate::ColumnNormalization,
+                execution: &crate::Execution,
+            ) -> Result<crate::ColumnNormalizationStats<F>, Self::Error> {
+                let matrix = self.as_ref();
+                crate::normalization::parallel::fit_ranges(
+                    &matrix,
+                    spec,
+                    execution,
+                    self.nrows().saturating_mul(self.ncols()),
+                    |columns| {
+                        matrix
+                            .subcols(columns.start, columns.len())
+                            .normalization_stats(spec)
+                    },
+                )
+            }
 
             crate::quantiles::buffered_stats_methods!(crate::quantiles::dense_columns);
 
@@ -516,21 +530,6 @@ macro_rules! impl_dense_stats {
                 Ok(collect_columns(self.ncols(), |j| {
                     max_or_nan((0..self.nrows()).map(|i| (self[(i, j)] - centers[j]).abs()))
                 }))
-            }
-        }
-
-        #[cfg(feature = "parallel")]
-        impl<F: Scalar + Send + Sync> crate::ParallelColumnStats<F> for $matrix {
-            fn normalization_stats_parallel(
-                &self,
-                spec: crate::ColumnNormalization,
-            ) -> Result<crate::ColumnNormalizationStats<F>, Self::Error> {
-                let matrix = self.as_ref();
-                crate::normalization::parallel::fit_ranges(&matrix, spec, |columns| {
-                    matrix
-                        .subcols(columns.start, columns.len())
-                        .normalization_stats(spec)
-                })
             }
         }
     };

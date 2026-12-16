@@ -17,9 +17,10 @@ macro_rules! check_serial {
         let x = Mat::from_fn(n, p, |i, j| ((i + j) % 17) as f64);
         let recipe = ColumnNormalization::standardize();
         let serial = (&x).with_execution(Execution::serial());
-        let params = recipe.fit_parallel(&serial).unwrap();
+        // Neither small inputs nor quantiles should consult the worker pool.
+        recipe.fit(&x.as_ref().subcols(0, 2)).unwrap();
+        ColumnNormalization::robust().fit(&x).unwrap();
         let fitted = recipe.fit_apply(&serial).unwrap();
-        assert_eq!(fitted.normalization().centers(), params.centers());
 
         let mut gram = Mat::zeros(p, p);
         fitted.weighted_gram_into(&vec![1.; n], &mut gram).unwrap();

@@ -9,6 +9,8 @@ use crate::{Scalar, Scaling};
 pub(crate) fn fit_ranges<M, F>(
     matrix: &M,
     spec: ColumnNormalization,
+    execution: &crate::Execution,
+    stored_values: usize,
     fit_range: impl Fn(Range<usize>) -> Result<ColumnNormalizationStats<F>, M::Error> + Sync,
 ) -> Result<ColumnNormalizationStats<F>, M::Error>
 where
@@ -20,7 +22,10 @@ where
     let center = spec.center != Centering::None;
     let scale = spec.scale != Scaling::None;
     // Keep quantile scratch bounded by a single working column.
-    if ncols <= 1
+    // Count stored entries so implicit zeros cannot trigger parallel work.
+    if execution.is_serial()
+        || stored_values < 256 * 1024
+        || ncols <= 1
         || (!center && !scale)
         || spec.center == Centering::Median
         || matches!(spec.scale, Scaling::QuantileRange { .. })
@@ -54,25 +59,3 @@ where
     }
     Ok((centers, scales))
 }
-
-// Avoid splitting short scans. Estimate work from stored entries for sparse
-// matrices so a large number of implicit zeros cannot trigger dispatch.
-macro_rules! auto_stats {
-    ($this:ident, $values:expr) => {
-        fn normalization_stats_with_execution(
-            &$this,
-            spec: crate::ColumnNormalization,
-            execution: &crate::Execution,
-        ) -> Result<crate::ColumnNormalizationStats<F>, Self::Error>
-        where
-            F: Send + Sync,
-        {
-            if execution.is_serial() || $values < 256 * 1024 {
-                $this.normalization_stats(spec)
-            } else {
-                crate::ParallelColumnStats::normalization_stats_parallel($this, spec)
-            }
-        }
-    };
-}
-pub(crate) use auto_stats;

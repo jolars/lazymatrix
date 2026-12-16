@@ -193,21 +193,22 @@ macro_rules! impl_products {
 
 macro_rules! impl_column_stats {
     ($matrix:ty) => {
-        impl<F: Scalar> ColumnStats<F> for $matrix {
+        impl<F: Scalar + crate::execution::ParallelData> ColumnStats<F> for $matrix {
             #[cfg(feature = "parallel")]
-            crate::normalization::parallel::auto_stats!(self, self.symbolic().compute_nnz());
-
-            crate::csc_stats::methods!(true);
-        }
-
-        #[cfg(feature = "parallel")]
-        impl<F: Scalar + Send + Sync> crate::ParallelColumnStats<F> for $matrix {
-            fn normalization_stats_parallel(
+            fn normalization_stats_with_execution(
                 &self,
                 spec: crate::ColumnNormalization,
+                execution: &crate::Execution,
             ) -> Result<crate::ColumnNormalizationStats<F>, Self::Error> {
-                crate::csc_stats::fit_parallel::<_, F, true>(&self.rb(), spec)
+                crate::csc_stats::fit_ranges::<_, F, true>(
+                    &self.rb(),
+                    spec,
+                    execution,
+                    self.symbolic().compute_nnz(),
+                )
             }
+
+            crate::csc_stats::methods!(true);
         }
     };
 }

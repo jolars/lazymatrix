@@ -66,33 +66,9 @@ where
     }
 }
 
-#[cfg(feature = "parallel")]
-impl<F, I, IP, IS, DS, Iptr> crate::ParallelColumnStats<F> for CsMatBase<F, I, IP, IS, DS, Iptr>
-where
-    F: Scalar + Send + Sync,
-    I: SpIndex,
-    Iptr: SpIndex,
-    IP: Deref<Target = [Iptr]>,
-    IS: Deref<Target = [I]>,
-    DS: Deref<Target = [F]>,
-{
-    fn normalization_stats_parallel(
-        &self,
-        spec: crate::ColumnNormalization,
-    ) -> Result<crate::ColumnNormalizationStats<F>, Self::Error> {
-        if self.is_csr() {
-            return self.normalization_stats(spec);
-        }
-        let matrix = self.view();
-        crate::normalization::parallel::fit_ranges(&matrix, spec, |columns| {
-            matrix.slice_outer_rbr(columns).normalization_stats(spec)
-        })
-    }
-}
-
 impl<F, I, IP, IS, DS, Iptr> ColumnStats<F> for CsMatBase<F, I, IP, IS, DS, Iptr>
 where
-    F: Scalar,
+    F: Scalar + crate::execution::ParallelData,
     I: SpIndex,
     Iptr: SpIndex,
     IP: Deref<Target = [Iptr]>,
@@ -100,7 +76,23 @@ where
     DS: Deref<Target = [F]>,
 {
     #[cfg(feature = "parallel")]
-    crate::normalization::parallel::auto_stats!(self, self.nnz());
+    fn normalization_stats_with_execution(
+        &self,
+        spec: crate::ColumnNormalization,
+        execution: &crate::Execution,
+    ) -> Result<crate::ColumnNormalizationStats<F>, Self::Error> {
+        if self.is_csr() {
+            return self.normalization_stats(spec);
+        }
+        let matrix = self.view();
+        crate::normalization::parallel::fit_ranges(
+            &matrix,
+            spec,
+            execution,
+            self.nnz(),
+            |columns| matrix.slice_outer_rbr(columns).normalization_stats(spec),
+        )
+    }
 
     fn normalization_stats(
         &self,

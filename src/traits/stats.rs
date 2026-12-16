@@ -17,6 +17,10 @@ use crate::{Centering, ColumnNormalization, ColumnNormalizationStats, QuantileRa
 /// un-centered norms of a zero-row column are zero; and a stored `NaN`
 /// propagates through every statistic. Each method returns the backend error if
 /// reading or decoding the data fails.
+///
+/// With `parallel`, the dense, CSC and sprs adapters require `Send + Sync`
+/// scalars. Custom backends can override [`Self::normalization_stats_with_execution`]
+/// to schedule work while respecting the caller's execution policy.
 pub trait ColumnStats<F: Scalar>: MatrixErrorType {
     /// Compute the centers and raw scales requested by `spec`.
     ///
@@ -38,17 +42,15 @@ pub trait ColumnStats<F: Scalar>: MatrixErrorType {
         normalization_stats_with_quantiles(self, spec, None)
     }
 
-    /// Fit with the configured scheduling policy. The default keeps the
-    /// backend's ordinary scan, including any shared reductions.
-    #[cfg(feature = "parallel")]
+    /// Compute statistics for [`ColumnNormalization::fit`] and related recipes.
+    /// Unwrapped matrices receive the default execution policy. The default
+    /// implementation delegates to [`Self::normalization_stats`] so backends
+    /// can share scans without implementing execution control.
     fn normalization_stats_with_execution(
         &self,
         spec: crate::ColumnNormalization,
         _execution: &crate::Execution,
-    ) -> Result<crate::ColumnNormalizationStats<F>, Self::Error>
-    where
-        F: Send + Sync,
-    {
+    ) -> Result<crate::ColumnNormalizationStats<F>, Self::Error> {
         self.normalization_stats(spec)
     }
 
@@ -126,41 +128,6 @@ pub trait ColumnStats<F: Scalar>: MatrixErrorType {
     fn col_maxabs_centered(&self, centers: &[F]) -> Result<Vec<F>, Self::Error>;
 }
 
-/// Column normalization fitting on the active Rayon pool.
-///
-/// Available with the `parallel` feature. Implementations retain the same
-/// statistics and backend error type as [`ColumnStats`].
-#[cfg(feature = "parallel")]
-pub trait ParallelColumnStats<F: Scalar>: ColumnStats<F> + super::MatrixShape {
-    /// Compute the centers and raw scales requested by `spec`.
-    ///
-    /// The output and error contract is the same as
-    /// [`ColumnStats::normalization_stats`]. Implementations may use a serial
-    /// scan when a recipe or storage layout is unsuitable for parallel fitting.
-    fn normalization_stats_parallel(
-        &self,
-        spec: ColumnNormalization,
-    ) -> Result<ColumnNormalizationStats<F>, Self::Error>;
-}
-
-#[cfg(feature = "parallel")]
-macro_rules! forward_parallel_stats {
-    ($reference:ty) => {
-        impl<M: ParallelColumnStats<F> + ?Sized, F: Scalar> ParallelColumnStats<F> for $reference {
-            fn normalization_stats_parallel(
-                &self,
-                spec: ColumnNormalization,
-            ) -> Result<ColumnNormalizationStats<F>, Self::Error> {
-                (**self).normalization_stats_parallel(spec)
-            }
-        }
-    };
-}
-#[cfg(feature = "parallel")]
-forward_parallel_stats!(&M);
-#[cfg(feature = "parallel")]
-forward_parallel_stats!(&mut M);
-
 pub(crate) fn normalization_stats_with_quantiles<M, F>(
     matrix: &M,
     spec: ColumnNormalization,
@@ -235,15 +202,11 @@ macro_rules! forward_stats {
                 (**self).normalization_stats(spec)
             }
 
-            #[cfg(feature = "parallel")]
             fn normalization_stats_with_execution(
                 &self,
                 spec: crate::ColumnNormalization,
                 execution: &crate::Execution,
-            ) -> Result<crate::ColumnNormalizationStats<F>, Self::Error>
-            where
-                F: Send + Sync,
-            {
+            ) -> Result<crate::ColumnNormalizationStats<F>, Self::Error> {
                 (**self).normalization_stats_with_execution(spec, execution)
             }
         }
@@ -252,22 +215,7 @@ macro_rules! forward_stats {
 forward_stats!(&M);
 forward_stats!(&mut M);
 
-#[cfg(not(feature = "parallel"))]
 impl<M: ColumnStats<F> + ?Sized, F: Scalar> ColumnStats<F> for crate::WithExecution<M> {
-    forward_reductions!(self, self.inner);
-
-    fn normalization_stats(
-        &self,
-        spec: ColumnNormalization,
-    ) -> Result<ColumnNormalizationStats<F>, Self::Error> {
-        self.inner.normalization_stats(spec)
-    }
-}
-
-#[cfg(feature = "parallel")]
-impl<M: ColumnStats<F> + ?Sized, F: Scalar + Send + Sync> ColumnStats<F>
-    for crate::WithExecution<M>
-{
     forward_reductions!(self, self.inner);
 
     fn normalization_stats(
@@ -282,27 +230,8 @@ impl<M: ColumnStats<F> + ?Sized, F: Scalar + Send + Sync> ColumnStats<F>
         &self,
         spec: crate::ColumnNormalization,
         execution: &crate::Execution,
-    ) -> Result<crate::ColumnNormalizationStats<F>, Self::Error>
-    where
-        F: Send + Sync,
-    {
+    ) -> Result<crate::ColumnNormalizationStats<F>, Self::Error> {
         self.inner
             .normalization_stats_with_execution(spec, self.execution().restrict(execution))
-    }
-}
-
-#[cfg(feature = "parallel")]
-impl<M: ParallelColumnStats<F> + ?Sized, F: Scalar + Send + Sync> ParallelColumnStats<F>
-    for crate::WithExecution<M>
-{
-    fn normalization_stats_parallel(
-        &self,
-        spec: ColumnNormalization,
-    ) -> Result<ColumnNormalizationStats<F>, Self::Error> {
-        if self.execution().is_serial() {
-            self.normalization_stats(spec)
-        } else {
-            self.inner.normalization_stats_parallel(spec)
-        }
     }
 }

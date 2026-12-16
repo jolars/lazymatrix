@@ -182,21 +182,19 @@ where
 
 // --- column statistics over the CSC arrays ------------------------------------
 
-impl<F: Scalar + nalgebra::Scalar> ColumnStats<F> for CscMatrix<F> {
+impl<F: Scalar + nalgebra::Scalar + crate::execution::ParallelData> ColumnStats<F>
+    for CscMatrix<F>
+{
     #[cfg(feature = "parallel")]
-    crate::normalization::parallel::auto_stats!(self, self.nnz());
-
-    crate::csc_stats::methods!(false);
-}
-
-#[cfg(feature = "parallel")]
-impl<F: Scalar + nalgebra::Scalar + Send + Sync> crate::ParallelColumnStats<F> for CscMatrix<F> {
-    fn normalization_stats_parallel(
+    fn normalization_stats_with_execution(
         &self,
         spec: crate::ColumnNormalization,
+        execution: &crate::Execution,
     ) -> Result<crate::ColumnNormalizationStats<F>, Self::Error> {
-        crate::csc_stats::fit_parallel::<_, F, false>(self, spec)
+        crate::csc_stats::fit_ranges::<_, F, false>(self, spec, execution, self.nnz())
     }
+
+    crate::csc_stats::methods!(false);
 }
 
 impl<F> crate::MatrixErrorType for CscMatrix<F> {

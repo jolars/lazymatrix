@@ -142,15 +142,17 @@ macro_rules! methods {
 pub(crate) use methods;
 
 #[cfg(feature = "parallel")]
-pub(crate) fn fit_parallel<M, F, const COALESCE: bool>(
+pub(crate) fn fit_ranges<M, F, const COALESCE: bool>(
     matrix: &M,
     spec: crate::ColumnNormalization,
+    execution: &crate::Execution,
+    stored_values: usize,
 ) -> Result<crate::ColumnNormalizationStats<F>, std::convert::Infallible>
 where
     M: crate::ColumnStats<F, Error = std::convert::Infallible> + SparseColumns<F> + Sync,
     F: Scalar + Send + Sync,
 {
-    crate::normalization::parallel::fit_ranges(matrix, spec, |columns| {
+    crate::normalization::parallel::fit_ranges(matrix, spec, execution, stored_values, |columns| {
         ColumnRange::<_, COALESCE> { matrix, columns }.normalization_stats(spec)
     })
 }

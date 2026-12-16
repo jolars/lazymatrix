@@ -296,15 +296,11 @@ where
     fn col_quantile_ranges(&self, range: crate::QuantileRange) -> Result<Vec<F>, Self::Error> {
         self.data.col_quantile_ranges(range)
     }
-    #[cfg(feature = "parallel")]
     fn normalization_stats_with_execution(
         &self,
         spec: crate::ColumnNormalization,
         execution: &crate::Execution,
-    ) -> Result<crate::ColumnNormalizationStats<F>, Self::Error>
-    where
-        F: Send + Sync,
-    {
+    ) -> Result<crate::ColumnNormalizationStats<F>, Self::Error> {
         self.data
             .normalization_stats_with_execution(spec, execution)
     }

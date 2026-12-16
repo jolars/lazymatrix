@@ -34,8 +34,8 @@ Rust 1.89. The `zarrs` feature requires Rust 1.91; `zarrs_v0_22` retains Rust
 
 ## Parallel fitting and products
 
-Enable the `parallel` feature to let LazyMatrix use Rayon. Set the execution
-policy once on a matrix with `MatrixShape::with_execution`. For example, when
+Enable the `parallel` feature to let LazyMatrix use Rayon automatically. Use
+`MatrixShape::with_execution` to opt out for a matrix. For example, when
 cross-validation runs several folds concurrently, keep each fold's matrix
 operations on its own thread. The full-data refit can use the whole pool.
 
@@ -46,8 +46,7 @@ let recipe = ColumnNormalization::standardize();
 let fold = (&training).with_execution(Execution::serial());
 let design = recipe.fit_apply(fold)?;
 
-let all = (&data).with_execution(Execution::default());
-let refit = recipe.fit_apply(all)?;
+let refit = recipe.fit_apply(&data)?;
 ```
 
 The adapter owns the handle you pass in. Use a reference to share the same
@@ -55,18 +54,15 @@ data between fits. You can also configure an already fitted operator without
 refitting. The policy stays with the handle, so you can reuse fitted parameters
 with a different policy.
 
-- `Execution::default()` lets LazyMatrix parallelize large column fits on dense
-  faer, nalgebra, and ndarray matrices and on CSC faer, nalgebra-sparse, and
-  sprs matrices. Quantile recipes, CSR fitting, and Zarr scans run serially.
-- `Execution::serial()` disables parallel work scheduled by LazyMatrix, even
-  when you call `ColumnNormalization::fit_parallel`. Both policies work
-  without the `parallel` feature.
+With `parallel`, ordinary fitting can split large scans on dense faer,
+nalgebra, and ndarray matrices and on CSC faer, nalgebra-sparse, and sprs
+matrices. Quantile recipes, CSR fitting, and Zarr scans run serially.
+Large weighted Gram products and dense faer batched products without lazy
+centering can also use Rayon.
 
-On an unwrapped matrix, ordinary fitting runs serially. Use
-`ColumnNormalization::fit_parallel` to request parallel fitting explicitly.
-With `parallel`, both unwrapped and automatically configured matrices can use
-Rayon for large weighted Gram products and for dense faer batched products
-without lazy centering.
+`Execution::default()` selects the same automatic behavior as an unwrapped
+matrix. `Execution::serial()` disables parallel work scheduled by LazyMatrix.
+Both settings are available without the `parallel` feature.
 
 Cargo can enable `parallel` through any dependency that uses the same LazyMatrix
 release. To set a Rayon worker budget, run the workload inside
