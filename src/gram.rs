@@ -701,6 +701,7 @@ mod row_tests {
             Some(&[1.0; 3]),
             Some(&[2.0, 1.0, 0.5]),
             &mut out,
+            &crate::Execution::serial(),
         );
         assert_eq!(
             out.0,

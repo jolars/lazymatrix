@@ -3,7 +3,7 @@ mod oracle;
 
 fn check_generic_stats<F, S>(matrix: &ndarray::ArrayBase<S, ndarray::Ix2>, means: &[F])
 where
-    F: lazymatrix::Scalar,
+    F: lazymatrix::Scalar + Send + Sync,
     S: ndarray::Data<Elem = F>,
 {
     use lazymatrix::{ColumnNormalization, ColumnStats};
