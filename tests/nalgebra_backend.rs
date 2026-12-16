@@ -42,6 +42,78 @@ macro_rules! backend_suite {
                 common::check_large_column_fit(&build(&large));
             }
 
+            #[cfg(feature = "parallel")]
+            #[test]
+            fn parallel_transpose_matches_serial() {
+                use lazymatrix::{
+                    Execution, MatTransposeVec, MatTransposeVecInto, MatTransposeVecScaledInto,
+                    MatrixShape,
+                };
+
+                fn check<M>(matrix: &M, center: f64)
+                where
+                    M: MatTransposeVec<DVector<f64>>
+                        + MatTransposeVecInto<DVector<f64>>
+                        + MatTransposeVecScaledInto<DVector<f64>, DVector<f64>, f64>,
+                {
+                    let p = matrix.ncols();
+                    let input = DVector::from_fn(matrix.nrows(), |i, _| (i % 7) as f64 - 2.0);
+                    for (centers, scales) in [
+                        (None, None),
+                        (None, Some(vec![-2.0; p])),
+                        (Some(vec![center; p]), None),
+                        (Some(vec![center; p]), Some(vec![-2.0; p])),
+                    ] {
+                        let parallel = LazyMatrix::from_column_parts(matrix, centers, scales);
+                        let serial = (&parallel).with_execution(Execution::serial());
+                        let expected = serial.mat_transpose_vec(&input).unwrap();
+                        let result = parallel.mat_transpose_vec(&input).unwrap();
+                        common::assert_close(result.as_slice(), expected.as_slice(), 1e-10);
+                        let mut result = DVector::from_element(p, f64::NAN);
+                        parallel
+                            .mat_transpose_vec_into(&input, &mut result)
+                            .unwrap();
+                        common::assert_close(result.as_slice(), expected.as_slice(), 1e-10);
+                        for (alpha, beta) in [(0.0, 0.0), (2.0, 0.0), (2.0, -0.5)] {
+                            let initial = if beta == 0.0 { f64::NAN } else { 2.0 };
+                            let mut result = DVector::from_element(p, initial);
+                            let mut expected = result.clone();
+                            parallel
+                                .mat_transpose_vec_scaled_into(alpha, &input, beta, &mut result)
+                                .unwrap();
+                            serial
+                                .mat_transpose_vec_scaled_into(alpha, &input, beta, &mut expected)
+                                .unwrap();
+                            common::assert_close(result.as_slice(), expected.as_slice(), 1e-10);
+                        }
+                    }
+                }
+
+                let (n, p) = (8192, 128);
+                let dense =
+                    DMatrix::from_fn(n + 2, p + 1, |i, j| 1e9 + ((i + 3 * j) % 17) as f64 / 8.0);
+                let mut offsets = vec![0];
+                let mut indices = Vec::new();
+                let mut values = Vec::new();
+                for j in 0..p {
+                    let count = if j % 3 == 0 { n } else { j % 7 };
+                    indices.extend(0..count);
+                    values.extend((0..count).map(|i| ((i + j) % 11) as f64 / 8.0));
+                    offsets.push(indices.len());
+                }
+                let sparse = CscMatrix::try_from_csc_data(n, p, offsets, indices, values).unwrap();
+                rayon::ThreadPoolBuilder::new()
+                    .num_threads(3)
+                    .build()
+                    .unwrap()
+                    .install(|| {
+                        check(&dense, 1e9);
+                        check(&dense.view((1, 1), (n, p)), 1e9);
+                        check(&dense.view_with_steps((1, 0), (n / 2, p), (1, 0)), 1e9);
+                        check(&sparse, 0.25);
+                    });
+            }
+
             #[test]
             fn batched_products() {
                 use lazymatrix::{MatMat, MatrixRead};

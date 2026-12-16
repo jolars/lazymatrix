@@ -2,8 +2,8 @@
 //!
 //! Implements the vector traits on [`nalgebra::DVector`] and the operator,
 //! statistics, and sparse-column traits on [`nalgebra_sparse::CscMatrix`]. The
-//! matrix–vector products delegate to `spmm_csc_dense` (`Op::NoOp` /
-//! `Op::Transpose`); the transpose never materializes. Column statistics and
+//! Serial products delegate to `spmm_csc_dense`. Transpose products can also
+//! split CSC columns across Rayon workers without materializing a transpose. Column statistics and
 //! borrowed column access use the CSC arrays via [`CscMatrix::csc_data`],
 //! treating absent entries as zero.
 
@@ -69,7 +69,11 @@ where
 
 impl<F> MatTransposeVec<DVector<F>> for CscMatrix<F>
 where
-    F: Scalar + nalgebra::Scalar + ClosedAddAssign + ClosedMulAssign,
+    F: Scalar
+        + crate::execution::ParallelData
+        + nalgebra::Scalar
+        + ClosedAddAssign
+        + ClosedMulAssign,
 {
     fn mat_transpose_vec(&self, x: &DVector<F>) -> Result<DVector<F>, Self::Error> {
         let mut out = DVector::zeros(self.ncols());
@@ -129,7 +133,11 @@ where
 
 impl<F> MatTransposeVecInto<DVector<F>> for CscMatrix<F>
 where
-    F: Scalar + nalgebra::Scalar + ClosedAddAssign + ClosedMulAssign,
+    F: Scalar
+        + crate::execution::ParallelData
+        + nalgebra::Scalar
+        + ClosedAddAssign
+        + ClosedMulAssign,
 {
     fn mat_transpose_vec_into(
         &self,
@@ -142,7 +150,11 @@ where
 
 impl<F> MatTransposeVecScaledInto<DVector<F>, DVector<F>, F> for CscMatrix<F>
 where
-    F: Scalar + nalgebra::Scalar + ClosedAddAssign + ClosedMulAssign,
+    F: Scalar
+        + crate::execution::ParallelData
+        + nalgebra::Scalar
+        + ClosedAddAssign
+        + ClosedMulAssign,
 {
     fn mat_transpose_vec_scaled_into(
         &self,
@@ -163,6 +175,32 @@ where
         );
         if alpha == F::zero() {
             crate::traits::scale_output(beta, out);
+            return Ok(());
+        }
+        #[cfg(feature = "parallel")]
+        if let Some(workers) = crate::execution::vector_workers(self.nnz(), self.ncols()) {
+            let (offsets, indices, values) = self.csc_data();
+            let input = x.as_slice();
+            // Count output entries as well as stored values when balancing work.
+            let cost = |j: usize| offsets[j].saturating_add(j);
+            let write = |j: usize, out: &mut F| {
+                let range = offsets[j]..offsets[j + 1];
+                // Match nalgebra's serial CSC transpose accumulation, including
+                // the initial zero and the order in which alpha and beta are applied.
+                let dot = values[range.clone()]
+                    .iter()
+                    .zip(&indices[range])
+                    .fold(F::zero(), |sum, (&value, &row)| sum + value * input[row]);
+                let previous = if beta == F::zero() { F::zero() } else { *out };
+                *out = beta * previous + alpha * dot;
+            };
+            crate::execution::for_each_weighted_output(
+                out.as_mut_slice(),
+                0,
+                workers,
+                &cost,
+                &write,
+            );
             return Ok(());
         }
         // The backend multiplies old output by beta, so zero beta alone retains NaNs.

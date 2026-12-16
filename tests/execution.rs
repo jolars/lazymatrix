@@ -2,7 +2,12 @@
 //! the end detects even a worker-count query during a serial operation.
 #![cfg(all(
     feature = "parallel",
-    any(feature = "faer_all", feature = "ndarray_all", feature = "sprs_all")
+    any(
+        feature = "faer_all",
+        feature = "nalgebra_all",
+        feature = "ndarray_all",
+        feature = "sprs_all"
+    )
 ))]
 
 #[path = "common/backend_aliases.rs"]
@@ -53,6 +58,32 @@ fn serial_fitting_and_products_leave_rayon_uninitialized() {
     check_serial!(faer_0_23);
     #[cfg(feature = "faer_v0_24")]
     check_serial!(faer_0_24);
+
+    #[cfg(feature = "nalgebra_all")]
+    {
+        use backend_aliases::nalgebra::{DMatrix, DVector};
+        use backend_aliases::nalgebra_sparse::CscMatrix;
+        use lazymatrix::MatTransposeVec;
+
+        let (n, p) = (4096, 128);
+        let x = DMatrix::from_element(n, p, 3.0);
+        let centered = LazyMatrix::from_column_parts(&x, Some(vec![2.0; p]), None);
+        let serial = (&centered).with_execution(Execution::serial());
+        let op = (&serial).with_execution(Execution::default());
+        let input = DVector::from_element(n, 1.0);
+        assert_eq!(op.mat_transpose_vec(&input).unwrap()[p - 1], 4096.0);
+
+        let x = CscMatrix::try_from_csc_data(
+            n,
+            p,
+            (0..=p).map(|j| j * n).collect(),
+            (0..p).flat_map(|_| 0..n).collect(),
+            vec![3.0; n * p],
+        )
+        .unwrap();
+        let serial = (&x).with_execution(Execution::serial());
+        assert_eq!(serial.mat_transpose_vec(&input).unwrap()[p - 1], 12288.0);
+    }
 
     #[cfg(feature = "ndarray_all")]
     {

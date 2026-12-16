@@ -1,10 +1,11 @@
 # Parallel vector products
 
 The [benchmark](parallel_vectors.rs) measures row-major ndarray forward products
-and sprs CSC transpose products with reusable contiguous vectors. It runs each
-case inside a Rayon pool with one, two, four, or eight workers. The one-worker
-case uses the serial kernel. Timings exclude matrix construction, pool startup,
-and creation of the column normalization parameters.
+and sprs CSC transpose products with reusable contiguous vectors. With a
+nalgebra feature enabled, it also measures dense and CSC nalgebra transpose
+products. It runs each case inside a Rayon pool with one, two, four, or eight
+workers. The one-worker case uses the serial kernel. Timings exclude matrix
+construction, pool startup, and creation of the column normalization parameters.
 
 The inputs use `f64`, with no BLAS provider enabled. Centered cases use an
 explicit center of one for every column. The smaller CSC fixture stores every
@@ -32,8 +33,30 @@ The centered ndarray path also packs column parameters once per call, so its
 speedup includes the effect of packing. The large raw ndarray fixture was
 fastest with four workers in this run.
 
+## Nalgebra
+
+The nalgebra 0.35.0 and nalgebra-sparse 0.12.0 measurements use the same shapes,
+sparse patterns, sampling settings, and CPU. Times are in microseconds.
+
+  | Product               | Shape          | Normalization | 1 worker | 2 workers | 4 workers | 8 workers |
+  | --------------------- | -------------- | ------------- | -------: | --------: | --------: | --------: |
+  | Dense transpose       | 4,096 × 64     | Raw           |    158.8 |      80.2 |      40.8 |      23.8 |
+  | Dense transpose       | 4,096 × 64     | Centered      |    154.9 |      81.0 |      39.9 |      23.7 |
+  | Dense transpose       | 32,768 × 512   | Raw           |   12,249 |     6,178 |     3,556 |     2,062 |
+  | Dense transpose       | 32,768 × 512   | Centered      |   13,765 |     6,562 |     3,641 |     1,994 |
+  | CSC transpose         | 4,096 × 256    | Raw           |    307.4 |     150.6 |      79.9 |      45.0 |
+  | CSC transpose         | 4,096 × 256    | Centered      |    307.9 |     150.2 |      79.8 |      45.3 |
+  | CSC transpose, skewed | 32,768 × 1,024 | Raw           |    4,537 |     2,384 |     1,344 |       897 |
+  | CSC transpose, skewed | 32,768 × 1,024 | Centered      |    4,737 |     2,343 |     1,294 |     1,051 |
+
 ## Reproduce
 
 ```sh
 cargo bench --locked --features parallel,ndarray_v0_17,sprs_v0_11 --bench parallel_vectors
+```
+
+To run the nalgebra cases:
+
+```sh
+cargo bench --locked --features parallel,ndarray_v0_17,sprs_v0_11,nalgebra_v0_35 --bench parallel_vectors -- nalgebra
 ```

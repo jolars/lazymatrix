@@ -199,7 +199,7 @@ where
 
 impl<F, R, C, S> MatTransposeVec<DVector<F>> for Matrix<F, R, C, S>
 where
-    F: Scalar + nalgebra::Scalar,
+    F: Scalar + crate::execution::ParallelData + nalgebra::Scalar,
     R: Dim,
     C: Dim,
     S: RawStorage<F, R, C>,
@@ -319,7 +319,7 @@ where
 
 impl<F, R, C, S> MatTransposeVecInto<DVector<F>> for Matrix<F, R, C, S>
 where
-    F: Scalar + nalgebra::Scalar,
+    F: Scalar + crate::execution::ParallelData + nalgebra::Scalar,
     R: Dim,
     C: Dim,
     S: RawStorage<F, R, C>,
@@ -344,17 +344,7 @@ where
         DVector<F>: crate::ScaledSubSlice<N> + crate::ElemDivAssign<N>,
     {
         if let Some(centers) = centers {
-            crate::dense_products::transpose(
-                (self.nrows(), self.ncols()),
-                |i, j| self[(i, j)],
-                self.strides().0 <= self.strides().1,
-                centers,
-                scales,
-                F::one(),
-                x,
-                F::zero(),
-                out,
-            );
+            centered_transpose(self, centers, scales, F::one(), x, F::zero(), out);
             Ok(())
         } else {
             crate::traits::mat_transpose_vec_normalized_into(self, x, centers, scales, out)
@@ -364,7 +354,7 @@ where
 
 impl<F, R, C, S> MatTransposeVecScaledInto<DVector<F>, DVector<F>, F> for Matrix<F, R, C, S>
 where
-    F: Scalar + nalgebra::Scalar,
+    F: Scalar + crate::execution::ParallelData + nalgebra::Scalar,
     R: Dim,
     C: Dim,
     S: RawStorage<F, R, C>,
@@ -376,6 +366,10 @@ where
         beta: F,
         out: &mut DVector<F>,
     ) -> Result<(), Self::Error> {
+        #[cfg(feature = "parallel")]
+        if try_parallel_transpose(self, alpha, x, beta, None::<&[F]>, None, out) {
+            return Ok(());
+        }
         crate::dense_products::raw_matvec(
             (self.ncols(), self.nrows()),
             |i, j| self[(j, i)],
@@ -398,19 +392,103 @@ where
         out: &mut DVector<F>,
     ) -> Option<Result<(), Self::Error>> {
         let centers = centers?;
-        crate::dense_products::transpose(
-            (self.nrows(), self.ncols()),
-            |i, j| self[(i, j)],
-            self.strides().0 <= self.strides().1,
-            centers,
-            scales,
-            alpha,
-            x,
-            beta,
-            out,
-        );
+        centered_transpose(self, centers, scales, alpha, x, beta, out);
         Some(Ok(()))
     }
+}
+
+fn centered_transpose<F, N, R, C, S>(
+    matrix: &Matrix<F, R, C, S>,
+    centers: &[N],
+    scales: Option<&[N]>,
+    alpha: F,
+    x: &DVector<F>,
+    beta: F,
+    out: &mut DVector<F>,
+) where
+    F: Scalar + crate::execution::ParallelData + nalgebra::Scalar,
+    N: Scalar,
+    R: Dim,
+    C: Dim,
+    S: RawStorage<F, R, C>,
+{
+    #[cfg(feature = "parallel")]
+    if try_parallel_transpose(matrix, alpha, x, beta, Some(centers), scales, out) {
+        return;
+    }
+    crate::dense_products::transpose(
+        (matrix.nrows(), matrix.ncols()),
+        |i, j| matrix[(i, j)],
+        matrix.strides().0 <= matrix.strides().1,
+        centers,
+        scales,
+        alpha,
+        x,
+        beta,
+        out,
+    );
+}
+
+#[cfg(feature = "parallel")]
+fn try_parallel_transpose<F, N, R, C, S>(
+    matrix: &Matrix<F, R, C, S>,
+    alpha: F,
+    x: &DVector<F>,
+    beta: F,
+    centers: Option<&[N]>,
+    scales: Option<&[N]>,
+    out: &mut DVector<F>,
+) -> bool
+where
+    F: Scalar + nalgebra::Scalar + Send + Sync,
+    N: Scalar,
+    R: Dim,
+    C: Dim,
+    S: RawStorage<F, R, C>,
+{
+    use rayon::prelude::*;
+
+    let (rows, cols) = matrix.shape();
+    if matrix.strides().0 != 1 || alpha == F::zero() || x.len() != rows || out.len() != cols {
+        return false;
+    }
+    let Some(workers) = crate::execution::vector_workers(matrix.len(), cols) else {
+        return false;
+    };
+    crate::gram::validate_normalization(cols, centers, scales);
+    let params = centers.map(|centers| {
+        (0..cols)
+            .map(|j| crate::dense_products::parameters(j, centers, scales))
+            .collect::<Vec<_>>()
+    });
+    let view = matrix.columns(0, cols);
+    let input = x.as_slice();
+    let width = cols.div_ceil(workers);
+    out.as_mut_slice()
+        .par_chunks_mut(width)
+        .enumerate()
+        .for_each(|(part, output)| {
+            for (offset, out) in output.iter_mut().enumerate() {
+                let j = part * width + offset;
+                let column = view.column(j);
+                let values = column.contiguous_values().unwrap();
+                let sum: F = match &params {
+                    Some(params) => values
+                        .iter()
+                        .zip(input)
+                        .map(|(&value, &x)| crate::dense_products::normalized(value, params[j]) * x)
+                        .sum(),
+                    None => values.iter().zip(input).map(|(&value, &x)| value * x).sum(),
+                };
+                let product = alpha * sum;
+                *out = if beta == F::zero() {
+                    product
+                } else {
+                    product + beta * *out
+                };
+            }
+        });
+    true
 }
 
 impl<F, R, C, S> ColumnStats<F> for Matrix<F, R, C, S>

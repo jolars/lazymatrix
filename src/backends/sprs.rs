@@ -408,7 +408,7 @@ where
                             alpha * product + beta * *out
                         };
                     };
-                    transpose_ranges(output, 0, workers, &cost, &write);
+                    crate::execution::for_each_weighted_output(output, 0, workers, &cost, &write);
                     return Ok(());
                 }
             }
@@ -417,42 +417,6 @@ where
             .matvec_scaled_into(alpha, x, beta, out)?;
         Ok(())
     }
-}
-
-#[cfg(feature = "parallel")]
-fn transpose_ranges<F: Send>(
-    output: &mut [F],
-    start: usize,
-    workers: usize,
-    cost: &(impl Fn(usize) -> usize + Sync),
-    write: &(impl Fn(usize, &mut F) + Sync),
-) {
-    if workers == 1 || output.len() <= 1 {
-        for (offset, out) in output.iter_mut().enumerate() {
-            write(start + offset, out);
-        }
-        return;
-    }
-    let left_workers = workers / 2;
-    let first = cost(start);
-    let work = cost(start + output.len()) - first;
-    let target = first + work / workers * left_workers;
-    // Find a column boundary; a single large column keeps its reduction order.
-    let mut lo = 1;
-    let mut hi = output.len() - 1;
-    while lo < hi {
-        let mid = lo + (hi - lo) / 2;
-        if cost(start + mid) < target {
-            lo = mid + 1;
-        } else {
-            hi = mid;
-        }
-    }
-    let (left, right) = output.split_at_mut(lo);
-    rayon::join(
-        || transpose_ranges(left, start, left_workers, cost, write),
-        || transpose_ranges(right, start + lo, workers - left_workers, cost, write),
-    );
 }
 
 impl<F, I, IP, IS, DS, Iptr, V> MatVec<V> for CsMatBase<F, I, IP, IS, DS, Iptr>

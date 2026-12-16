@@ -187,7 +187,11 @@ std::thread_local! {
 
 #[cfg(all(
     feature = "parallel",
-    any(feature = "ndarray_all", feature = "sprs_all")
+    any(
+        feature = "nalgebra_all",
+        feature = "ndarray_all",
+        feature = "sprs_all"
+    )
 ))]
 pub(crate) fn vector_workers(work: usize, outputs: usize) -> Option<usize> {
     if outputs < 2 || work < 256 * 1024 || SERIAL_VECTOR_PRODUCT.get() {
@@ -197,6 +201,45 @@ pub(crate) fn vector_workers(work: usize, outputs: usize) -> Option<usize> {
         .min(outputs)
         .min(work.div_ceil(32 * 1024));
     (workers > 1).then_some(workers)
+}
+
+#[cfg(all(
+    feature = "parallel",
+    any(feature = "nalgebra_all", feature = "sprs_all")
+))]
+pub(crate) fn for_each_weighted_output<F: Send>(
+    output: &mut [F],
+    start: usize,
+    workers: usize,
+    cost: &(impl Fn(usize) -> usize + Sync),
+    write: &(impl Fn(usize, &mut F) + Sync),
+) {
+    if workers == 1 || output.len() <= 1 {
+        for (offset, out) in output.iter_mut().enumerate() {
+            write(start + offset, out);
+        }
+        return;
+    }
+    let left_workers = workers / 2;
+    let first = cost(start);
+    let work = cost(start + output.len()) - first;
+    let target = first + work / workers * left_workers;
+    // Find a column boundary; a single large column keeps its reduction order.
+    let mut lo = 1;
+    let mut hi = output.len() - 1;
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        if cost(start + mid) < target {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    let (left, right) = output.split_at_mut(lo);
+    rayon::join(
+        || for_each_weighted_output(left, start, left_workers, cost, write),
+        || for_each_weighted_output(right, start + lo, workers - left_workers, cost, write),
+    );
 }
 
 // Only the data shared with Rayon workers needs thread-safe bounds.

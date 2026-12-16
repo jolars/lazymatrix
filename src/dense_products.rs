@@ -4,7 +4,7 @@ use crate::{Scalar, VectorView, VectorViewMut};
 
 const PANEL: usize = 128;
 
-fn parameters<F: Scalar, N: Scalar>(
+pub(crate) fn parameters<F: Scalar, N: Scalar>(
     j: usize,
     centers: &[N],
     scales: Option<&[N]>,
@@ -15,7 +15,7 @@ fn parameters<F: Scalar, N: Scalar>(
     )
 }
 
-fn normalized<F: Scalar>(value: F, (center, scale): (F, Option<F>)) -> F {
+pub(crate) fn normalized<F: Scalar>(value: F, (center, scale): (F, Option<F>)) -> F {
     let centered = value - center;
     // Dividing entries first preserves overflow and nonfinite arithmetic even
     // when a coefficient is zero or its prescaled value would underflow.
