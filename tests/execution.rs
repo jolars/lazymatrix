@@ -15,8 +15,8 @@ mod backend_aliases;
 
 #[cfg(feature = "faer_all")]
 use lazymatrix::{
-    ColumnNormalization, MatMat, MatTransposeMat, MatTransposeVec, Transpose, WeightedGramInto,
-    WithIntercept,
+    ColumnNormalization, MatMat, MatTransposeMat, MatTransposeVec, MatVec, Transpose,
+    WeightedGramInto, WithIntercept,
 };
 use lazymatrix::{Execution, LazyMatrix, MatrixShape};
 
@@ -54,6 +54,12 @@ macro_rules! check_serial {
             nrows as f64
         );
 
+        let csr = sparse
+            .as_ref()
+            .transpose()
+            .with_execution(Execution::serial());
+        assert_eq!(csr.matvec(&input).unwrap()[p - 1], nrows as f64);
+
         let mut gram = Mat::zeros(p, p);
         fitted.weighted_gram_into(&vec![1.; n], &mut gram).unwrap();
         approx::assert_relative_eq!(gram[(0, 0)], n as f64, epsilon = 1e-8);
@@ -85,7 +91,7 @@ fn serial_fitting_and_products_leave_rayon_uninitialized() {
     {
         use backend_aliases::nalgebra::{DMatrix, DVector};
         use backend_aliases::nalgebra_sparse::CscMatrix;
-        use lazymatrix::MatTransposeVec;
+        use lazymatrix::{MatTransposeVec, MatVec};
 
         let (n, p) = (4096, 128);
         let x = DMatrix::from_element(n, p, 3.0);
@@ -105,6 +111,8 @@ fn serial_fitting_and_products_leave_rayon_uninitialized() {
         .unwrap();
         let serial = (&x).with_execution(Execution::serial());
         assert_eq!(serial.mat_transpose_vec(&input).unwrap()[p - 1], 12288.0);
+        let csr = x.transpose_as_csr().with_execution(Execution::serial());
+        assert_eq!(csr.matvec(&input).unwrap()[p - 1], 12288.0);
     }
 
     #[cfg(feature = "ndarray_all")]
@@ -128,7 +136,7 @@ fn serial_fitting_and_products_leave_rayon_uninitialized() {
 
     #[cfg(feature = "sprs_all")]
     {
-        use lazymatrix::MatTransposeVec;
+        use lazymatrix::{MatTransposeVec, MatVec};
         let x = backend_aliases::sprs::CsMat::new_csc(
             (4096, 128),
             (0..=128).map(|j| j * 4096).collect(),
@@ -141,6 +149,8 @@ fn serial_fitting_and_products_leave_rayon_uninitialized() {
             centered.mat_transpose_vec(&vec![1.0; 4096]).unwrap()[127],
             4096.0
         );
+        let csr = x.transpose_view().with_execution(Execution::serial());
+        assert_eq!(csr.matvec(&vec![1.0; 4096]).unwrap()[127], 12288.0);
     }
 
     rayon::ThreadPoolBuilder::new()

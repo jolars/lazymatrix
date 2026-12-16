@@ -44,6 +44,14 @@ macro_rules! backend_suite {
 
             #[cfg(feature = "parallel")]
             #[test]
+            fn parallel_csr_forward_matches_serial() {
+                let (n, p, offsets, indices, values) = common::parallel_csr_data();
+                let matrix = CsrMatrix::try_from_csr_data(n, p, offsets, indices, values).unwrap();
+                common::check_parallel_csr_forward::<_, DVector<f64>>(&matrix);
+            }
+
+            #[cfg(feature = "parallel")]
+            #[test]
             fn parallel_transpose_matches_serial() {
                 use lazymatrix::{
                     Execution, MatTransposeVec, MatTransposeVecInto, MatTransposeVecScaledInto,

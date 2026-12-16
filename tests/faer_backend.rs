@@ -581,6 +581,35 @@ macro_rules! backend_suite {
 
             #[cfg(feature = "parallel")]
             #[test]
+            fn parallel_csr_forward_preserves_duplicates_and_capacity() {
+                let (n, p, offsets, indices, values) = common::parallel_csr_data();
+                let mut row_ptr = vec![1];
+                let mut row_nnz = Vec::with_capacity(n);
+                let mut col_idx = vec![usize::MAX];
+                let mut stored = vec![f64::NAN];
+                for range in offsets.windows(2) {
+                    let row = range[0]..range[1];
+                    row_nnz.push(row.len());
+                    col_idx.extend(indices[row.clone()].iter().map(|&j| p - 1 - j / 2));
+                    stored.extend_from_slice(&values[row]);
+                    col_idx.push(usize::MAX);
+                    stored.push(f64::NAN);
+                    row_ptr.push(col_idx.len());
+                }
+                let symbolic = SymbolicSparseRowMat::new_unsorted_checked(
+                    n,
+                    p,
+                    row_ptr,
+                    Some(row_nnz),
+                    col_idx,
+                );
+                let mut matrix = SparseRowMat::new(symbolic, stored);
+                common::check_parallel_csr_forward::<_, Col<f64>>(&matrix.as_ref());
+                common::check_parallel_csr_forward::<_, Col<f64>>(&matrix.rb_mut());
+            }
+
+            #[cfg(feature = "parallel")]
+            #[test]
             fn parallel_transpose_matches_serial() {
                 use faer::sparse::SymbolicSparseColMat;
                 use lazymatrix::{

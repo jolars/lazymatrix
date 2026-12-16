@@ -152,7 +152,9 @@ impl<F: Scalar> crate::MaterializeDense<F> for SparseRowMatMut<'_, usize, F> {
 
 macro_rules! impl_products {
     ($matrix:ty) => {
-        impl<F: Scalar + super::faer_traits::ComplexField> crate::MatVec<faer::Col<F>> for $matrix {
+        impl<F: Scalar + crate::execution::ParallelData + super::faer_traits::ComplexField>
+            crate::MatVec<faer::Col<F>> for $matrix
+        {
             fn matvec(&self, x: &faer::Col<F>) -> Result<faer::Col<F>, Self::Error> {
                 let mut out = faer::Col::zeros(self.nrows());
                 crate::MatVecInto::matvec_into(self, x, &mut out)?;
@@ -168,8 +170,8 @@ macro_rules! impl_products {
                 Ok(out)
             }
         }
-        impl<F: Scalar + super::faer_traits::ComplexField> crate::MatVecInto<faer::Col<F>>
-            for $matrix
+        impl<F: Scalar + crate::execution::ParallelData + super::faer_traits::ComplexField>
+            crate::MatVecInto<faer::Col<F>> for $matrix
         {
             fn matvec_into(
                 &self,
@@ -196,7 +198,7 @@ macro_rules! impl_products {
                 )
             }
         }
-        impl<F: Scalar + super::faer_traits::ComplexField>
+        impl<F: Scalar + crate::execution::ParallelData + super::faer_traits::ComplexField>
             crate::MatVecScaledInto<faer::Col<F>, faer::Col<F>, F> for $matrix
         {
             fn matvec_scaled_into(
@@ -218,6 +220,10 @@ macro_rules! impl_products {
                 );
                 if alpha == F::zero() {
                     crate::traits::scale_output(beta, out);
+                    return Ok(());
+                }
+                #[cfg(feature = "parallel")]
+                if try_parallel_forward(self.rb(), alpha, x, beta, out) {
                     return Ok(());
                 }
                 let accumulation = if beta == F::zero() {
@@ -279,6 +285,64 @@ macro_rules! impl_products {
             }
         }
     };
+}
+
+#[cfg(feature = "parallel")]
+pub(super) fn try_parallel_forward<F: Scalar + Send + Sync>(
+    matrix: SparseRowMatRef<'_, usize, F>,
+    alpha: F,
+    x: &faer::Col<F>,
+    beta: F,
+    out: &mut faer::Col<F>,
+) -> bool {
+    let symbolic = matrix.symbolic();
+    let Some(workers) = crate::execution::vector_workers(symbolic.compute_nnz(), symbolic.nrows())
+    else {
+        return false;
+    };
+
+    // Compressed pointers already count stored entries. For uncompressed
+    // rows, build the work offsets from occupied entries and skip capacity.
+    let occupied_offsets;
+    let offsets = if let Some(counts) = symbolic.row_nnz() {
+        let mut offsets = Vec::with_capacity(symbolic.nrows() + 1);
+        offsets.push(0usize);
+        for &count in counts {
+            offsets.push(offsets.last().unwrap() + count);
+        }
+        occupied_offsets = offsets;
+        &occupied_offsets
+    } else {
+        symbolic.row_ptr()
+    };
+    let input = x.as_ref().try_as_col_major().unwrap().as_slice();
+    let columns = matrix.col_idx();
+    let values = matrix.val();
+    let cost = |j: usize| offsets[j].saturating_add(j);
+    let write = |i, out: &mut F| {
+        let range = matrix.row_range(i);
+        // Keep faer's reduction order, including repeated stored column indices.
+        let dot = columns[range.clone()]
+            .iter()
+            .zip(&values[range])
+            .fold(F::zero(), |sum, (&col, &value)| sum + input[col] * value);
+        let product = alpha * dot;
+        *out = if beta == F::zero() {
+            product
+        } else if beta == F::one() {
+            *out + product
+        } else {
+            beta * *out + product
+        };
+    };
+    crate::execution::for_each_weighted_output(
+        out.try_as_col_major_mut().unwrap().as_slice_mut(),
+        0,
+        workers,
+        &cost,
+        &write,
+    );
+    true
 }
 
 impl_products!(SparseRowMat<usize, F>);

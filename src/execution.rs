@@ -225,7 +225,7 @@ pub(crate) fn for_each_weighted_output<F: Send>(
     let first = cost(start);
     let work = cost(start + output.len()) - first;
     let target = first + work / workers * left_workers;
-    // Find a column boundary; a single large column keeps its reduction order.
+    // Split between outputs so each dot product keeps its reduction order.
     let mut lo = 1;
     let mut hi = output.len() - 1;
     while lo < hi {

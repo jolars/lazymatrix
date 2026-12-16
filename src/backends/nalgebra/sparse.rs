@@ -178,29 +178,7 @@ where
             return Ok(());
         }
         #[cfg(feature = "parallel")]
-        if let Some(workers) = crate::execution::vector_workers(self.nnz(), self.ncols()) {
-            let (offsets, indices, values) = self.csc_data();
-            let input = x.as_slice();
-            // Count output entries as well as stored values when balancing work.
-            let cost = |j: usize| offsets[j].saturating_add(j);
-            let write = |j: usize, out: &mut F| {
-                let range = offsets[j]..offsets[j + 1];
-                // Match nalgebra's serial CSC transpose accumulation, including
-                // the initial zero and the order in which alpha and beta are applied.
-                let dot = values[range.clone()]
-                    .iter()
-                    .zip(&indices[range])
-                    .fold(F::zero(), |sum, (&value, &row)| sum + value * input[row]);
-                let previous = if beta == F::zero() { F::zero() } else { *out };
-                *out = beta * previous + alpha * dot;
-            };
-            crate::execution::for_each_weighted_output(
-                out.as_mut_slice(),
-                0,
-                workers,
-                &cost,
-                &write,
-            );
+        if super::csr::try_parallel_product(self.csc_data(), alpha, x, beta, out) {
             return Ok(());
         }
         // The backend multiplies old output by beta, so zero beta alone retains NaNs.

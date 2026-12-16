@@ -256,7 +256,7 @@ where
 
 impl<F, I, IP, IS, DS, Iptr, X, Y> MatVecInto<X, Y> for CsMatBase<F, I, IP, IS, DS, Iptr>
 where
-    F: Scalar,
+    F: Scalar + crate::execution::ParallelData,
     I: SpIndex,
     Iptr: SpIndex,
     IP: Deref<Target = [Iptr]>,
@@ -272,7 +272,7 @@ where
 
 impl<F, I, IP, IS, DS, Iptr, X, Y> MatVecScaledInto<X, Y, F> for CsMatBase<F, I, IP, IS, DS, Iptr>
 where
-    F: Scalar,
+    F: Scalar + crate::execution::ParallelData,
     I: SpIndex,
     Iptr: SpIndex,
     IP: Deref<Target = [Iptr]>,
@@ -306,6 +306,33 @@ where
             return Ok(());
         }
         if self.is_csr() {
+            #[cfg(feature = "parallel")]
+            if let (Some(input), Some(output)) =
+                (x.contiguous_values(), out.contiguous_values_mut())
+            {
+                if let Some(workers) = crate::execution::vector_workers(self.nnz(), self.rows()) {
+                    let pointers = self.indptr();
+                    let indices = self.indices();
+                    let values = self.data();
+                    // Include each output in the cost so empty rows still get scheduled.
+                    let cost = |j| pointers.index(j).index().saturating_add(j);
+                    let write = |j, out: &mut F| {
+                        let range = pointers.outer_inds_sz(j);
+                        let product: F = values[range.clone()]
+                            .iter()
+                            .zip(&indices[range])
+                            .map(|(&value, &col)| value * input[col.index()])
+                            .sum();
+                        *out = if beta == F::zero() {
+                            alpha * product
+                        } else {
+                            alpha * product + beta * *out
+                        };
+                    };
+                    crate::execution::for_each_weighted_output(output, 0, workers, &cost, &write);
+                    return Ok(());
+                }
+            }
             for (row, values) in self.outer_iterator().enumerate() {
                 let product: F = values.iter().map(|(col, &v)| v * x.get(col)).sum();
                 out.set(
@@ -384,35 +411,6 @@ where
             out.len(),
             "mat_transpose_vec_scaled_into: output dimension mismatch"
         );
-        #[cfg(feature = "parallel")]
-        if self.is_csc() && alpha != F::zero() {
-            if let (Some(input), Some(output)) =
-                (x.contiguous_values(), out.contiguous_values_mut())
-            {
-                if let Some(workers) = crate::execution::vector_workers(self.nnz(), self.cols()) {
-                    let pointers = self.indptr();
-                    let indices = self.indices();
-                    let values = self.data();
-                    // Include each output in the cost so empty columns still get scheduled.
-                    let cost = |j| pointers.index(j).index().saturating_add(j);
-                    let write = |j, out: &mut F| {
-                        let range = pointers.outer_inds_sz(j);
-                        let product: F = values[range.clone()]
-                            .iter()
-                            .zip(&indices[range])
-                            .map(|(&value, &row)| value * input[row.index()])
-                            .sum();
-                        *out = if beta == F::zero() {
-                            alpha * product
-                        } else {
-                            alpha * product + beta * *out
-                        };
-                    };
-                    crate::execution::for_each_weighted_output(output, 0, workers, &cost, &write);
-                    return Ok(());
-                }
-            }
-        }
         self.transpose_view()
             .matvec_scaled_into(alpha, x, beta, out)?;
         Ok(())
@@ -421,7 +419,7 @@ where
 
 impl<F, I, IP, IS, DS, Iptr, V> MatVec<V> for CsMatBase<F, I, IP, IS, DS, Iptr>
 where
-    F: Scalar,
+    F: Scalar + crate::execution::ParallelData,
     I: SpIndex,
     Iptr: SpIndex,
     IP: Deref<Target = [Iptr]>,

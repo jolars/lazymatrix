@@ -71,6 +71,86 @@ impl lazymatrix::MatrixWrite<f64> for GramOutput {
 }
 
 #[cfg(feature = "parallel")]
+pub fn parallel_csr_data() -> (usize, usize, Vec<usize>, Vec<usize>, Vec<f64>) {
+    let (n, p) = (1027, 1024);
+    let mut offsets = vec![0];
+    let mut indices = Vec::new();
+    let mut values = Vec::new();
+    for i in 0..n {
+        let count = if i < n / 2 { p } else { i % 7 };
+        indices.extend(0..count);
+        values.extend((0..count).map(|j| ((i + j) % 17) as f64 / 8.0));
+        offsets.push(indices.len());
+    }
+    (n, p, offsets, indices, values)
+}
+
+#[cfg(feature = "parallel")]
+pub fn check_parallel_csr_forward<M, V>(matrix: &M)
+where
+    M: MatVec<V> + MatVecInto<V> + lazymatrix::MatVecScaledInto<V, V, f64> + Sync,
+    V: Clone
+        + DotSlice<f64>
+        + ElemDivAssign<f64>
+        + SubScalarAssign<f64>
+        + lazymatrix::VectorOwned<f64, Owned = V>
+        + lazymatrix::VectorViewMut<f64>
+        + Send
+        + Sync,
+{
+    use lazymatrix::{Execution, MatVecScaledInto};
+
+    let (n, p) = (matrix.nrows(), matrix.ncols());
+    let input = V::owned_from_fn(p, |j| (j % 7) as f64 - 2.0);
+    let assert_result = |actual: &V, expected: &V| {
+        assert_close(
+            actual.contiguous_values().unwrap(),
+            expected.contiguous_values().unwrap(),
+            1e-10,
+        );
+    };
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(3)
+        .build()
+        .unwrap()
+        .install(|| {
+            for (centers, scales) in [
+                (None, None),
+                (Some(vec![0.25; p]), None),
+                (None, Some(vec![-2.0; p])),
+                (Some(vec![0.25; p]), Some(vec![-2.0; p])),
+            ] {
+                let parallel = LazyMatrix::from_column_parts(matrix, centers, scales);
+                let serial = (&parallel).with_execution(Execution::serial());
+                let expected = serial.matvec(&input).unwrap();
+                assert_result(&parallel.matvec(&input).unwrap(), &expected);
+                let mut out = V::owned_from_fn(n, |_| f64::NAN);
+                parallel.matvec_into(&input, &mut out).unwrap();
+                assert_result(&out, &expected);
+
+                let mut scratch = V::owned_from_fn(p, |_| f64::NAN);
+                for (alpha, beta) in [(0.0, 0.0), (2.0, 0.0), (2.0, 1.0), (2.0, -0.5)] {
+                    let initial = if beta == 0.0 { f64::NAN } else { 2.0 };
+                    let mut out = V::owned_from_fn(n, |_| initial);
+                    let mut expected = out.clone();
+                    serial
+                        .matvec_scaled_into(alpha, &input, beta, &mut expected)
+                        .unwrap();
+                    parallel
+                        .matvec_scaled_into(alpha, &input, beta, &mut out)
+                        .unwrap();
+                    assert_result(&out, &expected);
+                    let mut out = V::owned_from_fn(n, |_| initial);
+                    parallel
+                        .matvec_scaled_with_workspace(alpha, &input, beta, &mut out, &mut scratch)
+                        .unwrap();
+                    assert_result(&out, &expected);
+                }
+            }
+        });
+}
+
+#[cfg(feature = "parallel")]
 pub fn check_parallel_gram<M>(matrix: M, centered: bool)
 where
     M: lazymatrix::WeightedGramKernel<f64> + Sync,

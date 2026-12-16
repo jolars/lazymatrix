@@ -1,12 +1,12 @@
 # Parallel vector products
 
-The [benchmark](parallel_vectors.rs) measures row-major ndarray forward products
-and sprs CSC transpose products with reusable contiguous vectors. With a faer or
-nalgebra feature enabled, it also measures that backend's dense and CSC
-transpose products. It runs each case inside a Rayon pool with one, two, four,
-or eight workers. The one-worker case uses the serial kernel. Timings exclude
-matrix construction, pool startup, and creation of the column normalization
-parameters.
+The [benchmark](parallel_vectors.rs) measures row-major ndarray forward
+products, CSR forward products, and CSC transpose products with reusable
+contiguous vectors. With a faer or nalgebra feature enabled, it also measures
+that backend's dense transpose products and sparse vector products. It runs each
+case inside a Rayon pool with one, two, four, or eight workers. The one-worker
+case uses the serial kernel. Timings exclude matrix construction, pool startup,
+and creation of the column normalization parameters.
 
 The inputs use `f64`, with no BLAS provider enabled. Centered cases use an
 explicit center of one for every column. The smaller CSC fixture stores every
@@ -69,6 +69,30 @@ microseconds.
 The parallel dense kernel also packs the centering and scaling parameters once
 per call, including that cost in the timings.
 
+## CSR forward products
+
+These runs use sprs 0.11.6, nalgebra-sparse 0.12.0, and faer 0.24.4 on eight
+physical cores of the same Ryzen 9 7900 (CPUs 4–11). In the smaller fixture,
+each row stores every other column. In the larger fixture, the first quarter of
+the rows stores every other column and the remaining rows store one in 64.
+Centering uses the same fitted column centers as the transpose benchmarks. Times
+are in microseconds.
+
+  | Backend  | Shape          | Normalization | 1 worker | 2 workers | 4 workers | 8 workers |
+  | -------- | -------------- | ------------- | -------: | --------: | --------: | --------: |
+  | sprs     | 4,096 × 256    | Raw           |    247.2 |     117.2 |      62.6 |      35.4 |
+  | sprs     | 4,096 × 256    | Centered      |    248.5 |     118.8 |      65.7 |      54.2 |
+  | sprs     | 32,768 × 1,024 | Raw           |    3,060 |     1,481 |     831.3 |     839.4 |
+  | sprs     | 32,768 × 1,024 | Centered      |    3,081 |     1,491 |     916.2 |     867.4 |
+  | nalgebra | 4,096 × 256    | Raw           |    287.9 |     164.1 |     130.7 |      74.5 |
+  | nalgebra | 4,096 × 256    | Centered      |    312.6 |     158.0 |     130.9 |      49.1 |
+  | nalgebra | 32,768 × 1,024 | Raw           |    3,195 |     1,649 |     1,541 |     873.8 |
+  | nalgebra | 32,768 × 1,024 | Centered      |    3,168 |     1,634 |     1,092 |     819.9 |
+  | faer     | 4,096 × 256    | Raw           |    302.9 |     154.3 |      89.3 |      46.0 |
+  | faer     | 4,096 × 256    | Centered      |    302.1 |     158.2 |     130.2 |      50.9 |
+  | faer     | 32,768 × 1,024 | Raw           |    2,973 |     1,619 |     976.9 |     912.4 |
+  | faer     | 32,768 × 1,024 | Centered      |    3,011 |     1,606 |     1,084 |     878.4 |
+
 ## Reproduce
 
 ```sh
@@ -85,4 +109,10 @@ To run the faer cases:
 
 ```sh
 cargo bench --locked --features parallel,ndarray_v0_17,sprs_v0_11,faer_v0_24 --bench parallel_vectors -- faer
+```
+
+To run the CSR cases with the recorded CPU affinity:
+
+```sh
+taskset --cpu-list 4-11 cargo bench --locked --features parallel,ndarray_v0_17,sprs_v0_11,nalgebra_v0_35,faer_v0_24 --bench parallel_vectors -- csr_forward
 ```

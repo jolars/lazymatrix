@@ -177,7 +177,7 @@ macro_rules! impl_products {
                     return Ok(());
                 }
                 #[cfg(feature = "parallel")]
-                if try_parallel_transpose(self.rb(), alpha, x, beta, out) {
+                if super::csr::try_parallel_forward(self.rb().transpose(), alpha, x, beta, out) {
                     return Ok(());
                 }
                 let accumulation = if beta == F::zero() {
@@ -191,64 +191,6 @@ macro_rules! impl_products {
             }
         }
     };
-}
-
-#[cfg(feature = "parallel")]
-fn try_parallel_transpose<F: Scalar + Send + Sync>(
-    matrix: SparseColMatRef<'_, usize, F>,
-    alpha: F,
-    x: &Col<F>,
-    beta: F,
-    out: &mut Col<F>,
-) -> bool {
-    let symbolic = matrix.symbolic();
-    let Some(workers) = crate::execution::vector_workers(symbolic.compute_nnz(), symbolic.ncols())
-    else {
-        return false;
-    };
-
-    // Compressed pointers already count stored entries. For uncompressed
-    // columns, build the work offsets from occupied entries and skip capacity.
-    let occupied_offsets;
-    let offsets = if let Some(counts) = symbolic.col_nnz() {
-        let mut offsets = Vec::with_capacity(symbolic.ncols() + 1);
-        offsets.push(0usize);
-        for &count in counts {
-            offsets.push(offsets.last().unwrap() + count);
-        }
-        occupied_offsets = offsets;
-        &occupied_offsets
-    } else {
-        symbolic.col_ptr()
-    };
-    let input = x.as_ref().try_as_col_major().unwrap().as_slice();
-    let rows = matrix.row_idx();
-    let values = matrix.val();
-    let cost = |j: usize| offsets[j].saturating_add(j);
-    let write = |j, out: &mut F| {
-        let range = matrix.col_range(j);
-        // Keep faer's reduction order, including repeated stored row indices.
-        let dot = rows[range.clone()]
-            .iter()
-            .zip(&values[range])
-            .fold(F::zero(), |sum, (&row, &value)| sum + input[row] * value);
-        let product = alpha * dot;
-        *out = if beta == F::zero() {
-            product
-        } else if beta == F::one() {
-            *out + product
-        } else {
-            beta * *out + product
-        };
-    };
-    crate::execution::for_each_weighted_output(
-        out.try_as_col_major_mut().unwrap().as_slice_mut(),
-        0,
-        workers,
-        &cost,
-        &write,
-    );
-    true
 }
 
 // --- column statistics over the CSC arrays ------------------------------------

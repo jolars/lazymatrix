@@ -301,13 +301,13 @@
 //! when `parallel` is enabled. Both settings work without that feature.
 //!
 //! Large vector products can use Rayon for row-major ndarray forward products
-//! and sprs CSC transpose products with contiguous input and output vectors.
-//! Faer and nalgebra can parallelize CSC transpose products and dense
-//! transpose products with contiguous columns.
+//! and dense transpose products with contiguous columns in faer and nalgebra.
+//! Faer, nalgebra, and sprs can parallelize CSR forward and CSC transpose
+//! products with contiguous input and output vectors, including column-normalized matrices.
 //! Uncentered ndarray products use the BLAS provider when BLAS is enabled.
 //! With `parallel`, faer can use Rayon for dense batched products without lazy
 //! centering. Faer selects threading based on the kernel and workload. Centered
-//! lazy dense batched products and faer sparse products run serially.
+//! lazy dense batches and faer sparse batches run serially.
 //! Large weighted Gram products can distribute output tiles across Rayon workers.
 //! This applies to dense faer and ndarray, CSC from faer, nalgebra, and sprs,
 //! and CSR through `SprsCsr`. With a matching ndarray BLAS feature, the BLAS

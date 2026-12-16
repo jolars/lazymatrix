@@ -70,7 +70,11 @@ impl<F: Scalar> crate::MaterializeDense<F> for CsrMatrix<F> {
 
 impl<F> MatVec<DVector<F>> for CsrMatrix<F>
 where
-    F: Scalar + nalgebra::Scalar + ClosedAddAssign + ClosedMulAssign,
+    F: Scalar
+        + crate::execution::ParallelData
+        + nalgebra::Scalar
+        + ClosedAddAssign
+        + ClosedMulAssign,
 {
     fn matvec(&self, x: &DVector<F>) -> Result<DVector<F>, Self::Error> {
         let mut out = DVector::zeros(self.nrows());
@@ -92,7 +96,11 @@ where
 
 impl<F> MatVecInto<DVector<F>> for CsrMatrix<F>
 where
-    F: Scalar + nalgebra::Scalar + ClosedAddAssign + ClosedMulAssign,
+    F: Scalar
+        + crate::execution::ParallelData
+        + nalgebra::Scalar
+        + ClosedAddAssign
+        + ClosedMulAssign,
 {
     fn matvec_into(&self, x: &DVector<F>, out: &mut DVector<F>) -> Result<(), Self::Error> {
         self.matvec_scaled_into(F::one(), x, F::zero(), out)
@@ -101,7 +109,11 @@ where
 
 impl<F> MatVecScaledInto<DVector<F>, DVector<F>, F> for CsrMatrix<F>
 where
-    F: Scalar + nalgebra::Scalar + ClosedAddAssign + ClosedMulAssign,
+    F: Scalar
+        + crate::execution::ParallelData
+        + nalgebra::Scalar
+        + ClosedAddAssign
+        + ClosedMulAssign,
 {
     fn matvec_scaled_into(
         &self,
@@ -122,6 +134,10 @@ where
         );
         if alpha == F::zero() {
             crate::traits::scale_output(beta, out);
+            return Ok(());
+        }
+        #[cfg(feature = "parallel")]
+        if try_parallel_product(self.csr_data(), alpha, x, beta, out) {
             return Ok(());
         }
         // The backend multiplies old output by beta, so zero beta alone retains NaNs.
@@ -190,6 +206,33 @@ where
         );
         Ok(())
     }
+}
+
+#[cfg(feature = "parallel")]
+pub(super) fn try_parallel_product<F: Scalar + nalgebra::Scalar + Send + Sync>(
+    (offsets, indices, values): (&[usize], &[usize], &[F]),
+    alpha: F,
+    x: &DVector<F>,
+    beta: F,
+    out: &mut DVector<F>,
+) -> bool {
+    let Some(workers) = crate::execution::vector_workers(values.len(), out.len()) else {
+        return false;
+    };
+    let input = x.as_slice();
+    let cost = |i: usize| offsets[i].saturating_add(i);
+    let write = |i: usize, out: &mut F| {
+        let range = offsets[i]..offsets[i + 1];
+        // Match nalgebra's serial accumulation and coefficient order.
+        let dot = values[range.clone()]
+            .iter()
+            .zip(&indices[range])
+            .fold(F::zero(), |sum, (&value, &col)| sum + value * input[col]);
+        let previous = if beta == F::zero() { F::zero() } else { *out };
+        *out = beta * previous + alpha * dot;
+    };
+    crate::execution::for_each_weighted_output(out.as_mut_slice(), 0, workers, &cost, &write);
+    true
 }
 
 crate::csr_stats::impl_column_stats!(CsrMatrix<F>);
