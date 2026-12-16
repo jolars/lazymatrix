@@ -341,7 +341,7 @@ where
 
 impl<F, I, IP, IS, DS, Iptr, X, Y> MatTransposeVecInto<X, Y> for CsMatBase<F, I, IP, IS, DS, Iptr>
 where
-    F: Scalar,
+    F: Scalar + crate::execution::ParallelData,
     I: SpIndex,
     Iptr: SpIndex,
     IP: Deref<Target = [Iptr]>,
@@ -358,7 +358,7 @@ where
 impl<F, I, IP, IS, DS, Iptr, X, Y> MatTransposeVecScaledInto<X, Y, F>
     for CsMatBase<F, I, IP, IS, DS, Iptr>
 where
-    F: Scalar,
+    F: Scalar + crate::execution::ParallelData,
     I: SpIndex,
     Iptr: SpIndex,
     IP: Deref<Target = [Iptr]>,
@@ -384,10 +384,75 @@ where
             out.len(),
             "mat_transpose_vec_scaled_into: output dimension mismatch"
         );
+        #[cfg(feature = "parallel")]
+        if self.is_csc() && alpha != F::zero() {
+            if let (Some(input), Some(output)) =
+                (x.contiguous_values(), out.contiguous_values_mut())
+            {
+                if let Some(workers) = crate::execution::vector_workers(self.nnz(), self.cols()) {
+                    let pointers = self.indptr();
+                    let indices = self.indices();
+                    let values = self.data();
+                    // Include each output in the cost so empty columns still get scheduled.
+                    let cost = |j| pointers.index(j).index().saturating_add(j);
+                    let write = |j, out: &mut F| {
+                        let range = pointers.outer_inds_sz(j);
+                        let product: F = values[range.clone()]
+                            .iter()
+                            .zip(&indices[range])
+                            .map(|(&value, &row)| value * input[row.index()])
+                            .sum();
+                        *out = if beta == F::zero() {
+                            alpha * product
+                        } else {
+                            alpha * product + beta * *out
+                        };
+                    };
+                    transpose_ranges(output, 0, workers, &cost, &write);
+                    return Ok(());
+                }
+            }
+        }
         self.transpose_view()
             .matvec_scaled_into(alpha, x, beta, out)?;
         Ok(())
     }
+}
+
+#[cfg(feature = "parallel")]
+fn transpose_ranges<F: Send>(
+    output: &mut [F],
+    start: usize,
+    workers: usize,
+    cost: &(impl Fn(usize) -> usize + Sync),
+    write: &(impl Fn(usize, &mut F) + Sync),
+) {
+    if workers == 1 || output.len() <= 1 {
+        for (offset, out) in output.iter_mut().enumerate() {
+            write(start + offset, out);
+        }
+        return;
+    }
+    let left_workers = workers / 2;
+    let first = cost(start);
+    let work = cost(start + output.len()) - first;
+    let target = first + work / workers * left_workers;
+    // Find a column boundary; a single large column keeps its reduction order.
+    let mut lo = 1;
+    let mut hi = output.len() - 1;
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        if cost(start + mid) < target {
+            lo = mid + 1;
+        } else {
+            hi = mid;
+        }
+    }
+    let (left, right) = output.split_at_mut(lo);
+    rayon::join(
+        || transpose_ranges(left, start, left_workers, cost, write),
+        || transpose_ranges(right, start + lo, workers - left_workers, cost, write),
+    );
 }
 
 impl<F, I, IP, IS, DS, Iptr, V> MatVec<V> for CsMatBase<F, I, IP, IS, DS, Iptr>
@@ -409,7 +474,7 @@ where
 
 impl<F, I, IP, IS, DS, Iptr, V> MatTransposeVec<V> for CsMatBase<F, I, IP, IS, DS, Iptr>
 where
-    F: Scalar,
+    F: Scalar + crate::execution::ParallelData,
     I: SpIndex,
     Iptr: SpIndex,
     IP: Deref<Target = [Iptr]>,

@@ -277,3 +277,8 @@ harness = false
 name = "cached_column_dots"
 harness = false
 required-features = ["faer_all"]
+
+[[bench]]
+name = "parallel_vectors"
+harness = false
+required-features = ["ndarray_v0_17", "sprs_v0_11", "parallel"]

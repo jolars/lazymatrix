@@ -1,15 +1,20 @@
 //! Keep this check in its own process. Initializing Rayon deliberately at
 //! the end detects even a worker-count query during a serial operation.
-#![cfg(all(feature = "parallel", feature = "faer_all"))]
+#![cfg(all(
+    feature = "parallel",
+    any(feature = "faer_all", feature = "ndarray_all", feature = "sprs_all")
+))]
 
 #[path = "common/backend_aliases.rs"]
 mod backend_aliases;
 
+#[cfg(feature = "faer_all")]
 use lazymatrix::{
-    ColumnNormalization, Execution, LazyMatrix, MatMat, MatTransposeMat, MatrixShape, Transpose,
-    WeightedGramInto, WithIntercept,
+    ColumnNormalization, MatMat, MatTransposeMat, Transpose, WeightedGramInto, WithIntercept,
 };
+use lazymatrix::{Execution, LazyMatrix, MatrixShape};
 
+#[cfg(feature = "faer_all")]
 macro_rules! check_serial {
     ($backend:ident) => {{
         use backend_aliases::$backend::Mat;
@@ -48,6 +53,42 @@ fn serial_fitting_and_products_leave_rayon_uninitialized() {
     check_serial!(faer_0_23);
     #[cfg(feature = "faer_v0_24")]
     check_serial!(faer_0_24);
+
+    #[cfg(feature = "ndarray_all")]
+    {
+        use backend_aliases::ndarray::{Array1, Array2};
+        use lazymatrix::{MatVec, MatVecScaledInto};
+        let x = Array2::from_elem((4096, 128), 3.0);
+        let input = Array1::ones(128);
+        let centered = LazyMatrix::from_column_parts(&x, Some(vec![2.0; 128]), None);
+        let serial = (&centered).with_execution(Execution::serial());
+        let op = (&serial).with_execution(Execution::default());
+        assert_eq!(op.matvec(&input).unwrap()[0], 128.0);
+
+        let serial = (&x).with_execution(Execution::serial());
+        let mut out = Array1::from_elem(4096, f64::NAN);
+        serial
+            .matvec_scaled_into(2.0, &input, 0.0, &mut out)
+            .unwrap();
+        assert_eq!(out[4095], 768.0);
+    }
+
+    #[cfg(feature = "sprs_all")]
+    {
+        use lazymatrix::MatTransposeVec;
+        let x = backend_aliases::sprs::CsMat::new_csc(
+            (4096, 128),
+            (0..=128).map(|j| j * 4096).collect(),
+            (0..128).flat_map(|_| 0..4096).collect(),
+            vec![3.0; 4096 * 128],
+        );
+        let serial = (&x).with_execution(Execution::serial());
+        let centered = LazyMatrix::from_column_parts(&serial, Some(vec![2.0; 128]), None);
+        assert_eq!(
+            centered.mat_transpose_vec(&vec![1.0; 4096]).unwrap()[127],
+            4096.0
+        );
+    }
 
     rayon::ThreadPoolBuilder::new()
         .num_threads(2)

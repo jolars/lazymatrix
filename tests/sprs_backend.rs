@@ -39,6 +39,56 @@ fn parallel_column_fit() {
     common::check_large_column_fit(&SprsCsc::try_new(large.slice_outer(1..65)).unwrap());
 }
 
+#[cfg(feature = "parallel")]
+#[test]
+fn parallel_csc_transpose_matches_serial_on_sliced_sparse_storage() {
+    use lazymatrix::{Execution, MatTransposeVecScaledInto, MatrixShape};
+
+    let (n, p) = (8192, 128);
+    let mut pointers = vec![0];
+    let mut indices = Vec::new();
+    let mut values = Vec::new();
+    for j in 0..p + 2 {
+        let count = if j % 3 == 0 { n } else { j % 7 };
+        indices.extend(0..count);
+        values.extend((0..count).map(|i| ((i + j) % 11) as f64 / 8.0));
+        pointers.push(indices.len());
+    }
+    let source = CsMat::new_csc((n, p + 2), pointers, indices, values);
+    let matrix = SprsCsc::try_new(source.slice_outer(1..p + 1)).unwrap();
+    let input: Vec<_> = (0..n).map(|i| (i % 7) as f64 - 2.0).collect();
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(3)
+        .build()
+        .unwrap();
+    pool.install(|| {
+        for (centers, scales) in [
+            (None, None),
+            (Some(vec![0.25; p]), None),
+            (Some(vec![0.25; p]), Some(vec![-2.0; p])),
+        ] {
+            let parallel = LazyMatrix::from_column_parts(&matrix, centers, scales);
+            let serial = (&parallel).with_execution(Execution::serial());
+            assert_eq!(
+                parallel.mat_transpose_vec(&input).unwrap(),
+                serial.mat_transpose_vec(&input).unwrap()
+            );
+            for (alpha, beta) in [(0.0, 0.0), (2.0, 0.0), (2.0, -0.5)] {
+                let initial = if beta == 0.0 { f64::NAN } else { 2.0 };
+                let mut result = vec![initial; p];
+                let mut reference = result.clone();
+                parallel
+                    .mat_transpose_vec_scaled_into(alpha, &input, beta, &mut result)
+                    .unwrap();
+                serial
+                    .mat_transpose_vec_scaled_into(alpha, &input, beta, &mut reference)
+                    .unwrap();
+                assert_eq!(result, reference);
+            }
+        }
+    });
+}
+
 #[test]
 fn column_pipeline_background_ranges_preserve_ieee_arithmetic() {
     use lazymatrix::{ColumnNormalizationParams, NormalizationChainParams};

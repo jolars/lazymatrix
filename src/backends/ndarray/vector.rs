@@ -35,6 +35,10 @@ where
     fn set(&mut self, index: usize, value: F) {
         self[index] = value;
     }
+
+    fn contiguous_values_mut(&mut self) -> Option<&mut [F]> {
+        self.as_slice_mut()
+    }
 }
 
 fn column_reduction_values<F, S>(column: &ArrayBase<S, Ix1>) -> Option<&[F]>

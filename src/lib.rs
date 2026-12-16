@@ -275,7 +275,7 @@
 //! * `zarrs` — synchronous chunked `ZarrMatrix` arrays over `Vec`, with
 //!   fallible products and statistics. Supports `f32` and `f64`.
 //! * `parallel` — enables Rayon for eligible column fits, weighted Gram
-//!   products, and dense faer batched products.
+//!   products, selected matrix–vector products, and dense faer batched products.
 //!
 //! Unversioned features select the newest supported release. Use a versioned
 //! feature to stay on a particular release line:
@@ -300,6 +300,9 @@
 //! [`Execution::default()`](Default::default) lets eligible kernels use Rayon
 //! when `parallel` is enabled. Both settings work without that feature.
 //!
+//! Large vector products can use Rayon for row-major ndarray forward products
+//! and sprs CSC transpose products with contiguous input and output vectors.
+//! Uncentered ndarray products use the BLAS provider when BLAS is enabled.
 //! With `parallel`, faer can use Rayon for dense batched products without lazy
 //! centering. Faer selects threading based on the kernel and workload. Centered
 //! lazy dense batched products and faer sparse products run serially.

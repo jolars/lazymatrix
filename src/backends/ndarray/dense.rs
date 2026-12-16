@@ -4,6 +4,8 @@ use super::ndarray;
 
 use ndarray::linalg::general_mat_vec_mul;
 use ndarray::{Array1, ArrayBase, ArrayView1, Data, DataMut, Ix1, Ix2};
+#[cfg(feature = "parallel")]
+use ndarray::{ArrayView2, ArrayViewMut1};
 
 use crate::backends::support::{collect_columns, max_or_nan, min_or_nan, range_or_nan};
 use crate::traits::{
@@ -18,7 +20,7 @@ fn raw_matvec<F, S, X, Y>(
     beta: F,
     out: &mut ArrayBase<Y, Ix1>,
 ) where
-    F: Scalar + 'static,
+    F: Scalar + crate::execution::ParallelData + 'static,
     S: Data<Elem = F>,
     X: Data<Elem = F>,
     Y: DataMut<Elem = F>,
@@ -33,6 +35,27 @@ fn raw_matvec<F, S, X, Y>(
     if alpha == F::zero() {
         crate::traits::scale_output(beta, out);
         return;
+    }
+    #[cfg(feature = "parallel")]
+    if !super::BLAS {
+        if let (Some(values), Some(input), Some(output)) =
+            (matrix.as_slice(), x.as_slice(), out.as_slice_mut())
+        {
+            if let Some(workers) = crate::execution::vector_workers(values.len(), rows) {
+                use rayon::prelude::*;
+                let height = rows.div_ceil(workers);
+                values
+                    .par_chunks(height * cols)
+                    .zip(output.par_chunks_mut(height))
+                    .for_each(|(values, output)| {
+                        let panel = ArrayView2::from_shape((output.len(), cols), values).unwrap();
+                        let x = ArrayView1::from(input);
+                        let mut out = ArrayViewMut1::from(output);
+                        general_mat_vec_mul(alpha, &panel, &x, beta, &mut out);
+                    });
+                return;
+            }
+        }
     }
     // Keep GEMV for opt-in BLAS and ndarray's existing reductions for strided
     // matrices and products that already read contiguous rows.
@@ -55,6 +78,47 @@ fn raw_matvec<F, S, X, Y>(
     } else {
         general_mat_vec_mul(alpha, matrix, x, beta, out);
     }
+}
+
+fn centered_matvec<F, N, S, X, Y>(
+    matrix: &ArrayBase<S, Ix2>,
+    centers: &[N],
+    scales: Option<&[N]>,
+    alpha: F,
+    x: &ArrayBase<X, Ix1>,
+    beta: F,
+    out: &mut ArrayBase<Y, Ix1>,
+) where
+    F: Scalar + crate::execution::ParallelData,
+    N: Scalar,
+    S: Data<Elem = F>,
+    X: Data<Elem = F>,
+    Y: DataMut<Elem = F>,
+{
+    #[cfg(feature = "parallel")]
+    if alpha != F::zero() && x.len() == matrix.ncols() && out.len() == matrix.nrows() {
+        if let (Some(values), Some(input), Some(output)) =
+            (matrix.as_slice(), x.as_slice(), out.as_slice_mut())
+        {
+            if let Some(workers) = crate::execution::vector_workers(values.len(), matrix.nrows()) {
+                crate::dense_products::parallel_centered_rows(
+                    values, input, output, centers, scales, alpha, beta, workers,
+                );
+                return;
+            }
+        }
+    }
+    crate::dense_products::matvec(
+        matrix.dim(),
+        |i, j| matrix[(i, j)],
+        matrix.strides()[0].unsigned_abs() <= matrix.strides()[1].unsigned_abs(),
+        centers,
+        scales,
+        alpha,
+        x,
+        beta,
+        out,
+    );
 }
 
 impl<F: Scalar, S: Data<Elem = F>> crate::RowStats<F> for ArrayBase<S, Ix2> {
@@ -112,7 +176,7 @@ where
 
 impl<F, S> MatVec<Array1<F>> for ArrayBase<S, Ix2>
 where
-    F: Scalar + 'static,
+    F: Scalar + crate::execution::ParallelData + 'static,
     S: Data<Elem = F>,
 {
     fn matvec(&self, x: &Array1<F>) -> Result<Array1<F>, Self::Error> {
@@ -138,7 +202,7 @@ where
 
 impl<F, S> MatTransposeVec<Array1<F>> for ArrayBase<S, Ix2>
 where
-    F: Scalar + 'static,
+    F: Scalar + crate::execution::ParallelData + 'static,
     S: Data<Elem = F>,
 {
     fn mat_transpose_vec(&self, x: &Array1<F>) -> Result<Array1<F>, Self::Error> {
@@ -164,7 +228,7 @@ where
 
 impl<F, S, X, Y> MatVecInto<ArrayBase<X, Ix1>, ArrayBase<Y, Ix1>> for ArrayBase<S, Ix2>
 where
-    F: Scalar + 'static,
+    F: Scalar + crate::execution::ParallelData + 'static,
     S: Data<Elem = F>,
     X: Data<Elem = F>,
     Y: DataMut<Elem = F>,
@@ -189,17 +253,7 @@ where
         ArrayBase<Y, Ix1>: crate::SubScalarAssign<N>,
     {
         if let Some(centers) = centers {
-            crate::dense_products::matvec(
-                (self.nrows(), self.ncols()),
-                |i, j| self[(i, j)],
-                self.strides()[0].unsigned_abs() <= self.strides()[1].unsigned_abs(),
-                centers,
-                scales,
-                F::one(),
-                x,
-                F::zero(),
-                out,
-            );
+            centered_matvec(self, centers, scales, F::one(), x, F::zero(), out);
             Ok(())
         } else {
             crate::traits::matvec_normalized_into(self, x, centers, scales, out)
@@ -209,7 +263,7 @@ where
 
 impl<F, S, X, Y> MatVecScaledInto<ArrayBase<X, Ix1>, ArrayBase<Y, Ix1>, F> for ArrayBase<S, Ix2>
 where
-    F: Scalar + 'static,
+    F: Scalar + crate::execution::ParallelData + 'static,
     S: Data<Elem = F>,
     X: Data<Elem = F>,
     Y: DataMut<Elem = F>,
@@ -235,24 +289,14 @@ where
         out: &mut ArrayBase<Y, Ix1>,
     ) -> Option<Result<(), Self::Error>> {
         let centers = centers?;
-        crate::dense_products::matvec(
-            (self.nrows(), self.ncols()),
-            |i, j| self[(i, j)],
-            self.strides()[0].unsigned_abs() <= self.strides()[1].unsigned_abs(),
-            centers,
-            scales,
-            alpha,
-            x,
-            beta,
-            out,
-        );
+        centered_matvec(self, centers, scales, alpha, x, beta, out);
         Some(Ok(()))
     }
 }
 
 impl<F, S, X, Y> MatTransposeVecInto<ArrayBase<X, Ix1>, ArrayBase<Y, Ix1>> for ArrayBase<S, Ix2>
 where
-    F: Scalar + 'static,
+    F: Scalar + crate::execution::ParallelData + 'static,
     S: Data<Elem = F>,
     X: Data<Elem = F>,
     Y: DataMut<Elem = F>,
@@ -298,7 +342,7 @@ where
 impl<F, S, X, Y> MatTransposeVecScaledInto<ArrayBase<X, Ix1>, ArrayBase<Y, Ix1>, F>
     for ArrayBase<S, Ix2>
 where
-    F: Scalar + 'static,
+    F: Scalar + crate::execution::ParallelData + 'static,
     S: Data<Elem = F>,
     X: Data<Elem = F>,
     Y: DataMut<Elem = F>,

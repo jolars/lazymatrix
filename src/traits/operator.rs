@@ -312,7 +312,7 @@ pub(crate) fn scale_output<F: super::Scalar, Y: super::VectorViewMut<F> + ?Sized
 }
 
 macro_rules! forward {
-    ($wrapper:ty, $this:ident, $inner:expr) => {
+    ($wrapper:ty, $this:ident, $inner:expr, $dispatch:ident) => {
         impl<M: MatrixShape + ?Sized> MatrixShape for $wrapper {
             fn nrows(&$this) -> usize {
                 $inner.nrows()
@@ -328,7 +328,7 @@ macro_rules! forward {
             M: MatVec<V> + ?Sized,
         {
             fn matvec(&$this, x: &V) -> Result<V, Self::Error> {
-                $inner.matvec(x)
+                $dispatch!($this, || $inner.matvec(x))
             }
 
             fn matvec_normalized<F: crate::Scalar>(
@@ -340,7 +340,7 @@ macro_rules! forward {
             where
                 V: Clone + crate::ElemDivAssign<F> + crate::DotSlice<F> + crate::SubScalarAssign<F>,
             {
-                $inner.matvec_normalized(x, centers, scales)
+                $dispatch!($this, || $inner.matvec_normalized(x, centers, scales))
             }
         }
 
@@ -349,7 +349,7 @@ macro_rules! forward {
             M: MatVecInto<X, Y> + ?Sized,
         {
             fn matvec_into(&$this, x: &X, out: &mut Y) -> Result<(), Self::Error> {
-                $inner.matvec_into(x, out)
+                $dispatch!($this, || $inner.matvec_into(x, out))
             }
             fn matvec_normalized_into<F: super::Scalar>(
                 &$this,
@@ -362,7 +362,7 @@ macro_rules! forward {
                 X: Clone + super::ElemDivAssign<F> + super::DotSlice<F>,
                 Y: super::SubScalarAssign<F>,
             {
-                $inner.matvec_normalized_into(x, centers, scales, out)
+                $dispatch!($this, || $inner.matvec_normalized_into(x, centers, scales, out))
             }
         }
 
@@ -377,7 +377,7 @@ macro_rules! forward {
                 beta: F,
                 out: &mut Y,
             ) -> Result<(), Self::Error> {
-                $inner.matvec_scaled_into(alpha, x, beta, out)
+                $dispatch!($this, || $inner.matvec_scaled_into(alpha, x, beta, out))
             }
 
             fn try_matvec_scaled_normalized_into(
@@ -394,7 +394,7 @@ macro_rules! forward {
                 X: crate::VectorView<F>,
                 Y: crate::VectorViewMut<F>,
             {
-                $inner.try_matvec_scaled_normalized_into(alpha, x, beta, centers, scales, out)
+                $dispatch!($this, || $inner.try_matvec_scaled_normalized_into(alpha, x, beta, centers, scales, out))
             }
         }
 
@@ -403,7 +403,7 @@ macro_rules! forward {
             M: MatTransposeVec<V> + ?Sized,
         {
             fn mat_transpose_vec(&$this, x: &V) -> Result<V, Self::Error> {
-                $inner.mat_transpose_vec(x)
+                $dispatch!($this, || $inner.mat_transpose_vec(x))
             }
 
             fn mat_transpose_vec_normalized<F: crate::Scalar>(
@@ -415,7 +415,7 @@ macro_rules! forward {
             where
                 V: crate::SumEntries<F> + crate::ScaledSubSlice<F> + crate::ElemDivAssign<F>,
             {
-                $inner.mat_transpose_vec_normalized(x, centers, scales)
+                $dispatch!($this, || $inner.mat_transpose_vec_normalized(x, centers, scales))
             }
         }
 
@@ -424,7 +424,7 @@ macro_rules! forward {
             M: MatTransposeVecInto<X, Y> + ?Sized,
         {
             fn mat_transpose_vec_into(&$this, x: &X, out: &mut Y) -> Result<(), Self::Error> {
-                $inner.mat_transpose_vec_into(x, out)
+                $dispatch!($this, || $inner.mat_transpose_vec_into(x, out))
             }
             fn mat_transpose_vec_normalized_into<F: super::Scalar>(
                 &$this,
@@ -437,7 +437,7 @@ macro_rules! forward {
                 X: super::SumEntries<F>,
                 Y: super::ScaledSubSlice<F> + super::ElemDivAssign<F>,
             {
-                $inner.mat_transpose_vec_normalized_into(x, centers, scales, out)
+                $dispatch!($this, || $inner.mat_transpose_vec_normalized_into(x, centers, scales, out))
             }
         }
 
@@ -452,7 +452,7 @@ macro_rules! forward {
                 beta: F,
                 out: &mut Y,
             ) -> Result<(), Self::Error> {
-                $inner.mat_transpose_vec_scaled_into(alpha, x, beta, out)
+                $dispatch!($this, || $inner.mat_transpose_vec_scaled_into(alpha, x, beta, out))
             }
 
             fn try_mat_transpose_vec_scaled_normalized_into(
@@ -469,11 +469,23 @@ macro_rules! forward {
                 X: crate::VectorView<F>,
                 Y: crate::VectorViewMut<F>,
             {
-                $inner.try_mat_transpose_vec_scaled_normalized_into(alpha, x, beta, centers, scales, out)
+                $dispatch!($this, || $inner.try_mat_transpose_vec_scaled_normalized_into(alpha, x, beta, centers, scales, out))
             }
         }
     };
 }
-forward!(&M, self, **self);
-forward!(&mut M, self, **self);
-forward!(crate::WithExecution<M>, self, self.inner);
+macro_rules! direct {
+    ($this:ident, $product:expr) => {
+        $product()
+    };
+}
+
+macro_rules! configured {
+    ($this:ident, $product:expr) => {
+        crate::execution::vector_product($this.execution(), $product)
+    };
+}
+
+forward!(&M, self, **self, direct);
+forward!(&mut M, self, **self, direct);
+forward!(crate::WithExecution<M>, self, self.inner, configured);

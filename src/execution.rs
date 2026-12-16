@@ -161,6 +161,44 @@ impl<M: MatrixRead<F> + ?Sized, F: Scalar> MatrixRead<F> for WithExecution<M> {
     }
 }
 
+// Vector traits delegate through several operator layers, including normalization
+// and reference adapters. Keep their policy for the duration of synchronous
+// dispatch so every backend call observes an enclosing serial restriction.
+pub(crate) fn vector_product<T>(execution: &Execution, product: impl FnOnce() -> T) -> T {
+    #[cfg(feature = "parallel")]
+    if execution.is_serial() {
+        struct Restore(bool);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                SERIAL_VECTOR_PRODUCT.set(self.0);
+            }
+        }
+        let _restore = Restore(SERIAL_VECTOR_PRODUCT.replace(true));
+        return product();
+    }
+    let _ = execution;
+    product()
+}
+
+#[cfg(feature = "parallel")]
+std::thread_local! {
+    static SERIAL_VECTOR_PRODUCT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(all(
+    feature = "parallel",
+    any(feature = "ndarray_all", feature = "sprs_all")
+))]
+pub(crate) fn vector_workers(work: usize, outputs: usize) -> Option<usize> {
+    if outputs < 2 || work < 256 * 1024 || SERIAL_VECTOR_PRODUCT.get() {
+        return None;
+    }
+    let workers = rayon::current_num_threads()
+        .min(outputs)
+        .min(work.div_ceil(32 * 1024));
+    (workers > 1).then_some(workers)
+}
+
 // Only the data shared with Rayon workers needs thread-safe bounds.
 #[cfg(any(
     feature = "faer_all",

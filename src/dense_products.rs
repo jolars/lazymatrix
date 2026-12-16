@@ -179,6 +179,42 @@ pub(crate) fn matvec<F, N, X, Y>(
     }
 }
 
+#[cfg(all(feature = "parallel", feature = "ndarray_all"))]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn parallel_centered_rows<F: Scalar + Send + Sync, N: Scalar>(
+    values: &[F],
+    input: &[F],
+    output: &mut [F],
+    centers: &[N],
+    scales: Option<&[N]>,
+    alpha: F,
+    beta: F,
+    workers: usize,
+) {
+    use rayon::prelude::*;
+
+    let columns = input.len();
+    crate::gram::validate_normalization(columns, Some(centers), scales);
+    let params: Vec<_> = (0..columns)
+        .map(|j| parameters(j, centers, scales))
+        .collect();
+    let height = output.len().div_ceil(workers);
+    values
+        .par_chunks(height * columns)
+        .zip(output.par_chunks_mut(height))
+        .for_each(|(values, out)| {
+            for (i, row) in values.chunks_exact(columns).enumerate() {
+                let sum = row
+                    .iter()
+                    .zip(&params)
+                    .zip(input)
+                    .map(|((&value, &param), &x)| normalized(value, param) * x)
+                    .sum();
+                write(out, i, sum, alpha, beta);
+            }
+        });
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn transpose<F, N, X, Y>(
     shape: (usize, usize),

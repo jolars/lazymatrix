@@ -72,6 +72,38 @@ macro_rules! backend_suite {
                 common::check_large_column_fit(&large.slice(s![..;-1, ..;-1]));
             }
 
+            #[cfg(feature = "parallel")]
+            #[test]
+            fn parallel_row_major_products_match_serial() {
+                use lazymatrix::{Execution, MatVecScaledInto, MatrixShape};
+
+                let (n, p) = (4099, 129);
+                let x = Array2::from_shape_fn((n, p), |(i, j)| 1e9 + ((i + 3*j) % 17) as f64 / 8.0);
+                let input = Array1::from_shape_fn(p, |j| (j % 7) as f64 - 2.0);
+                let pool = rayon::ThreadPoolBuilder::new().num_threads(3).build().unwrap();
+                pool.install(|| {
+                    for (centers, scales) in [
+                        (None, None),
+                        (Some(vec![1e9; p]), None),
+                        (Some(vec![1e9; p]), Some(vec![-2.0; p])),
+                    ] {
+                        let parallel = LazyMatrix::from_column_parts(&x, centers, scales);
+                        let serial = (&parallel).with_execution(Execution::serial());
+                        let reference = serial.matvec(&input).unwrap();
+                        let result = parallel.matvec(&input).unwrap();
+                        assert_close(result.as_slice().unwrap(), reference.as_slice().unwrap(), 1e-10);
+                        for (alpha, beta) in [(0.0, 0.0), (2.0, 0.0), (2.0, -0.5)] {
+                            let initial = if beta == 0.0 { f64::NAN } else { 2.0 };
+                            let mut result = Array1::from_elem(n, initial);
+                            let mut reference = result.clone();
+                            parallel.matvec_scaled_into(alpha, &input, beta, &mut result).unwrap();
+                            serial.matvec_scaled_into(alpha, &input, beta, &mut reference).unwrap();
+                            assert_close(result.as_slice().unwrap(), reference.as_slice().unwrap(), 1e-10);
+                        }
+                    }
+                });
+            }
+
             #[test]
             fn batched_products() {
                 use lazymatrix::{MatMat, MatrixRead};

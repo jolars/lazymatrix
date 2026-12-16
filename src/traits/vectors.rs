@@ -36,6 +36,11 @@ pub trait VectorView<F: Scalar> {
 /// Mutable indexed access to a dense logical vector.
 pub trait VectorViewMut<F: Scalar>: VectorView<F> {
     fn set(&mut self, index: usize, value: F);
+
+    /// Borrow mutable contiguous entries in logical order when available.
+    fn contiguous_values_mut(&mut self) -> Option<&mut [F]> {
+        None
+    }
 }
 
 /// Construct owned vector storage compatible with a vector or borrowed view.
@@ -93,6 +98,10 @@ impl<F: Scalar> VectorViewMut<F> for [F] {
     fn set(&mut self, index: usize, value: F) {
         self[index] = value;
     }
+
+    fn contiguous_values_mut(&mut self) -> Option<&mut [F]> {
+        Some(self)
+    }
 }
 
 impl<F: Scalar> VectorView<F> for Vec<F> {
@@ -113,6 +122,10 @@ impl<F: Scalar> VectorViewMut<F> for Vec<F> {
     fn set(&mut self, index: usize, value: F) {
         self[index] = value;
     }
+
+    fn contiguous_values_mut(&mut self) -> Option<&mut [F]> {
+        Some(self)
+    }
 }
 
 impl<F: Scalar, const N: usize> VectorView<F> for [F; N] {
@@ -132,6 +145,10 @@ impl<F: Scalar, const N: usize> VectorView<F> for [F; N] {
 impl<F: Scalar, const N: usize> VectorViewMut<F> for [F; N] {
     fn set(&mut self, index: usize, value: F) {
         self[index] = value;
+    }
+
+    fn contiguous_values_mut(&mut self) -> Option<&mut [F]> {
+        Some(self)
     }
 }
 
