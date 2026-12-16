@@ -58,8 +58,88 @@ pub(crate) fn zero<F: Scalar, O: MatrixWrite<F> + ?Sized>(out: &mut O) {
 pub(crate) mod dense {
     use super::*;
 
-    /// Independent accumulators retain the vector kernels' reduction order.
-    pub(crate) fn product<F, M, R, O>(
+    const ROWS: usize = 16;
+    const RESPONSES: usize = 16;
+    type TileSums<F> = [F; ROWS * RESPONSES];
+
+    struct Tile {
+        rows: std::ops::Range<usize>,
+        responses: std::ops::Range<usize>,
+    }
+
+    impl Tile {
+        fn new(row: usize, response: usize, shape: (usize, usize)) -> Self {
+            Self {
+                rows: row..row + ROWS.min(shape.0 - row),
+                responses: response..response + RESPONSES.min(shape.1 - response),
+            }
+        }
+
+        fn write<F: Scalar>(&self, sums: &TileSums<F>, out: &mut (impl MatrixWrite<F> + ?Sized)) {
+            for (i, row) in self.rows.clone().enumerate() {
+                for (k, response) in self.responses.clone().enumerate() {
+                    out.set(row, response, sums[i * RESPONSES + k]);
+                }
+            }
+        }
+    }
+
+    struct Product<'a, M: ?Sized, F> {
+        matrix: &'a M,
+        centers: Option<&'a [F]>,
+        scales: Option<&'a [F]>,
+        transpose: bool,
+    }
+
+    impl<M: MatrixRead<F> + ?Sized, F: Scalar> Product<'_, M, F> {
+        /// Independent accumulators retain the vector kernels' reduction order.
+        fn accumulate(
+            &self,
+            tile: &Tile,
+            depth: std::ops::Range<usize>,
+            rhs: impl Fn(usize, usize) -> F,
+            sums: &mut TileSums<F>,
+        ) {
+            for j in depth {
+                for (i, index) in tile.rows.clone().enumerate() {
+                    let value = self.entry(j, index);
+                    for (k, response) in tile.responses.clone().enumerate() {
+                        let sum = &mut sums[i * RESPONSES + k];
+                        *sum = *sum + value * rhs(j, response);
+                    }
+                }
+            }
+        }
+
+        fn entry(&self, depth: usize, index: usize) -> F {
+            let (row, column) = if self.transpose {
+                (depth, index)
+            } else {
+                (index, depth)
+            };
+            crate::materialize::normalized(
+                self.matrix.get(row, column),
+                column,
+                self.centers,
+                self.scales,
+            )
+        }
+
+        #[cfg(feature = "parallel")]
+        fn accumulate_packed(&self, tile: &Tile, start: usize, rhs: &[F], sums: &mut TileSums<F>) {
+            for (offset, row) in rhs.chunks_exact(RESPONSES).enumerate() {
+                let coefficients = &row[..tile.responses.len()];
+                for (index, sums) in tile.rows.clone().zip(sums.chunks_exact_mut(RESPONSES)) {
+                    let value = self.entry(start + offset, index);
+                    for (sum, &coefficient) in sums.iter_mut().zip(coefficients) {
+                        *sum = *sum + value * coefficient;
+                    }
+                }
+            }
+        }
+    }
+
+    fn product<F, M, R, O>(
         matrix: &M,
         rhs: &R,
         centers: Option<&[F]>,
@@ -70,44 +150,146 @@ pub(crate) mod dense {
         F: Scalar,
         M: MatrixRead<F> + ?Sized,
         R: MatrixRead<F> + ?Sized,
-        O: MatrixRead<F> + MatrixWrite<F> + ?Sized,
+        O: MatrixWrite<F> + ?Sized,
     {
         validate(matrix, rhs, out, transpose);
         crate::gram::validate_normalization(matrix.ncols(), centers, scales);
-        const ROWS: usize = 16;
-        const RESPONSES: usize = 16;
-        let reduction = rhs.nrows();
-        for start in (0..out.nrows()).step_by(ROWS) {
-            let rows = ROWS.min(out.nrows() - start);
-            for response in (0..rhs.ncols()).step_by(RESPONSES) {
-                let responses = RESPONSES.min(rhs.ncols() - response);
-                let mut sums = [std::iter::empty::<F>().sum::<F>(); ROWS * RESPONSES];
-                for j in 0..reduction {
+        serial(
+            &Product {
+                matrix,
+                centers,
+                scales,
+                transpose,
+            },
+            rhs,
+            out,
+        );
+    }
+
+    fn serial<F: Scalar>(
+        product: &Product<'_, impl MatrixRead<F> + ?Sized, F>,
+        rhs: &(impl MatrixRead<F> + ?Sized),
+        out: &mut (impl MatrixWrite<F> + ?Sized),
+    ) {
+        let shape = (out.nrows(), out.ncols());
+        for start in (0..shape.0).step_by(ROWS) {
+            for response in (0..shape.1).step_by(RESPONSES) {
+                let tile = Tile::new(start, response, shape);
+                let mut sums = [std::iter::empty::<F>().sum(); ROWS * RESPONSES];
+                product.accumulate(&tile, 0..rhs.nrows(), |j, k| rhs.get(j, k), &mut sums);
+                tile.write(&sums, out);
+            }
+        }
+    }
+
+    pub(crate) fn centered<F, M, R, O>(
+        matrix: &M,
+        rhs: &R,
+        centers: &[F],
+        scales: Option<&[F]>,
+        out: &mut O,
+        transpose: bool,
+        execution: &crate::Execution,
+    ) where
+        F: Scalar + crate::execution::ParallelData,
+        M: MatrixRead<F> + crate::execution::ParallelData + ?Sized,
+        R: MatrixRead<F> + ?Sized,
+        O: MatrixWrite<F> + ?Sized,
+    {
+        validate(matrix, rhs, out, transpose);
+        crate::gram::validate_normalization(matrix.ncols(), Some(centers), scales);
+        let product = Product {
+            matrix,
+            centers: Some(centers),
+            scales,
+            transpose,
+        };
+        #[cfg(feature = "parallel")]
+        if try_parallel(&product, rhs, out, execution) {
+            return;
+        }
+        let _ = execution;
+        serial(&product, rhs, out);
+    }
+
+    #[cfg(feature = "parallel")]
+    fn try_parallel<F: Scalar + Send + Sync>(
+        product: &Product<'_, impl MatrixRead<F> + Sync + ?Sized, F>,
+        rhs: &(impl MatrixRead<F> + ?Sized),
+        out: &mut (impl MatrixWrite<F> + ?Sized),
+        execution: &crate::Execution,
+    ) -> bool {
+        use rayon::prelude::*;
+
+        let shape = (out.nrows(), out.ncols());
+        let depth = rhs.nrows();
+        let work = shape.0.saturating_mul(shape.1).saturating_mul(depth);
+        let row_tiles = shape.0.div_ceil(ROWS);
+        let response_tiles = shape.1.div_ceil(RESPONSES);
+        let Some(tile_count) = row_tiles.checked_mul(response_tiles) else {
+            return false;
+        };
+        if execution.is_serial() || work < 2_000_000 || tile_count < 2 {
+            return false;
+        }
+        let workers = rayon::current_num_threads().min(tile_count);
+        if workers < 2 {
+            return false;
+        }
+
+        // Pack one bounded panel per distinct response range in a batch.
+        // Only the borrowed design, packed inputs, and accumulators cross threads.
+        const DEPTH: usize = 1024;
+        let panel_depth = depth.min(DEPTH);
+        let panel_size = panel_depth * RESPONSES;
+        let panels = response_tiles.min(1 + (workers - 1).div_ceil(row_tiles));
+        let mut packed = vec![F::zero(); panels * panel_size];
+        let initial = std::iter::empty::<F>().sum();
+        let mut sums = vec![[initial; ROWS * RESPONSES]; workers];
+        let tile = |index: usize| {
+            Tile::new(
+                (index % row_tiles) * ROWS,
+                (index / row_tiles) * RESPONSES,
+                shape,
+            )
+        };
+
+        for begin in (0..tile_count).step_by(workers) {
+            let count = workers.min(tile_count - begin);
+            let first_panel = begin / row_tiles;
+            let last_panel = (begin + count - 1) / row_tiles;
+            sums[..count].fill([initial; ROWS * RESPONSES]);
+            for start in (0..depth).step_by(panel_depth) {
+                let rows = panel_depth.min(depth - start);
+                for panel in first_panel..=last_panel {
+                    let response = panel * RESPONSES;
+                    let width = RESPONSES.min(shape.1 - response);
+                    let base = (panel - first_panel) * panel_size;
                     for i in 0..rows {
-                        let (row, column) = if transpose {
-                            (j, start + i)
-                        } else {
-                            (start + i, j)
-                        };
-                        let value = crate::materialize::normalized(
-                            matrix.get(row, column),
-                            column,
-                            centers,
-                            scales,
-                        );
-                        for k in 0..responses {
-                            let sum = &mut sums[i * RESPONSES + k];
-                            *sum = *sum + value * rhs.get(j, response + k);
+                        for k in 0..width {
+                            packed[base + i * RESPONSES + k] = rhs.get(start + i, response + k);
                         }
                     }
                 }
-                for i in 0..rows {
-                    for k in 0..responses {
-                        out.set(start + i, response + k, sums[i * RESPONSES + k]);
-                    }
-                }
+                sums[..count]
+                    .par_iter_mut()
+                    .enumerate()
+                    .for_each(|(offset, sums)| {
+                        let tile = tile(begin + offset);
+                        let base = (tile.responses.start / RESPONSES - first_panel) * panel_size;
+                        product.accumulate_packed(
+                            &tile,
+                            start,
+                            &packed[base..base + rows * RESPONSES],
+                            sums,
+                        );
+                    });
+            }
+            for (offset, sums) in sums[..count].iter().enumerate() {
+                tile(begin + offset).write(sums, out);
             }
         }
+        true
     }
 
     /// Bound native scratch independently of the design and response counts.

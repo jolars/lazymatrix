@@ -25,6 +25,92 @@ impl<F: lazymatrix::Scalar> MatrixRead<F> for MaterializeOutput<F> {
     }
 }
 
+#[cfg(feature = "parallel")]
+pub fn check_parallel_centered_batches<M>(matrix: &M)
+where
+    M: MatMatInto<f64> + MatTransposeMatInto<f64> + Sync,
+{
+    use lazymatrix::{Execution, MatrixWrite};
+    use std::{rc::Rc, thread::ThreadId};
+
+    struct LocalMatrix {
+        matrix: MaterializeOutput,
+        owner: ThreadId,
+        _local: Rc<()>,
+    }
+
+    impl LocalMatrix {
+        fn zeros(rows: usize, columns: usize) -> Self {
+            Self {
+                matrix: MaterializeOutput::zeros(rows, columns),
+                owner: std::thread::current().id(),
+                _local: Rc::new(()),
+            }
+        }
+    }
+
+    impl MatrixShape for LocalMatrix {
+        fn nrows(&self) -> usize {
+            self.matrix.nrows()
+        }
+
+        fn ncols(&self) -> usize {
+            self.matrix.ncols()
+        }
+    }
+
+    impl MatrixRead<f64> for LocalMatrix {
+        fn get(&self, row: usize, column: usize) -> f64 {
+            assert_eq!(self.owner, std::thread::current().id());
+            self.matrix.get(row, column)
+        }
+    }
+
+    impl MatrixWrite<f64> for LocalMatrix {
+        fn set(&mut self, row: usize, column: usize, value: f64) {
+            assert_eq!(self.owner, std::thread::current().id());
+            self.matrix.set(row, column, value);
+        }
+    }
+
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(4)
+        .build()
+        .unwrap()
+        .install(|| {
+            let (n, p) = (matrix.nrows(), matrix.ncols());
+            let centers = vec![1e12; p];
+            let scales = (0..p)
+                .map(|j| if j % 3 == 0 { -2.0 } else { 4.0 })
+                .collect();
+            let parallel = LazyMatrix::from_column_parts(matrix, Some(centers), Some(scales));
+            let serial = (&parallel).with_execution(Execution::serial());
+            for transpose in [false, true] {
+                let (depth, rows) = if transpose { (n, p) } else { (p, n) };
+                let k = 33;
+                let mut rhs = LocalMatrix::zeros(depth, k);
+                for (i, value) in rhs.matrix.values.iter_mut().enumerate() {
+                    *value = (i % 7) as f64 - 2.0;
+                }
+                // Compare exceptional entries in one response and finite results in others.
+                rhs.matrix.set(depth - 1, k - 1, f64::INFINITY);
+                let mut actual = LocalMatrix::zeros(rows, k);
+                actual.matrix.values.fill(f64::NAN);
+                let mut expected = MaterializeOutput::zeros(rows, k);
+                if transpose {
+                    parallel.mat_transpose_mat_into(&rhs, &mut actual).unwrap();
+                    serial
+                        .mat_transpose_mat_into(&rhs.matrix, &mut expected)
+                        .unwrap();
+                } else {
+                    parallel.matmat_into(&rhs, &mut actual).unwrap();
+                    serial.matmat_into(&rhs.matrix, &mut expected).unwrap();
+                }
+                assert_close(&actual.matrix.values, &expected.values, 0.0);
+            }
+        });
+}
+
 pub fn check_batched<M>(matrix: &M, dense: &[Vec<f64>])
 where
     M: MatMatInto<f64> + MatTransposeMatInto<f64>,

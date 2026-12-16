@@ -23,7 +23,11 @@ macro_rules! dense {
     ($trait:ident, $product:ident, $normalized:ident, $configured:ident, $helper:ident, $transpose:expr) => {
         impl<F, R, C, S> $trait<F> for Matrix<F, R, C, S>
         where
-            F: Scalar + nalgebra::Scalar + ClosedAddAssign + ClosedMulAssign,
+            F: Scalar
+                + crate::execution::ParallelData
+                + nalgebra::Scalar
+                + ClosedAddAssign
+                + ClosedMulAssign,
             R: Dim,
             C: Dim,
             S: RawStorage<F, R, C>,
@@ -78,8 +82,16 @@ macro_rules! dense {
                 X: MatrixRead<F> + ?Sized,
                 O: MatrixRead<F> + MatrixWrite<F> + ?Sized,
             {
-                if centers.is_some() {
-                    crate::matmat::dense::product(self, rhs, centers, scales, out, $transpose);
+                if let Some(centers) = centers {
+                    crate::matmat::dense::centered(
+                        &self.columns(0, self.ncols()),
+                        rhs,
+                        centers,
+                        scales,
+                        out,
+                        $transpose,
+                        execution,
+                    );
                     Ok(())
                 } else {
                     crate::matmat::$helper(self, rhs, centers, scales, out, execution)

@@ -60,6 +60,10 @@ macro_rules! check_serial {
             .with_execution(Execution::serial());
         assert_eq!(csr.matvec(&input).unwrap()[p - 1], nrows as f64);
 
+        let rhs = Mat::from_fn(p, 17, |_, _| 1.0);
+        let y: Mat<f64> = fitted.matmat(&rhs).unwrap();
+        let _: Mat<f64> = fitted.mat_transpose_mat(&y).unwrap();
+
         let mut gram = Mat::zeros(p, p);
         fitted.weighted_gram_into(&vec![1.; n], &mut gram).unwrap();
         approx::assert_relative_eq!(gram[(0, 0)], n as f64, epsilon = 1e-8);
@@ -101,6 +105,10 @@ fn serial_fitting_and_products_leave_rayon_uninitialized() {
         let input = DVector::from_element(n, 1.0);
         assert_eq!(op.mat_transpose_vec(&input).unwrap()[p - 1], 4096.0);
 
+        let rhs = DMatrix::from_element(p, 17, 1.0);
+        let y: DMatrix<f64> = lazymatrix::MatMat::matmat(&op, &rhs).unwrap();
+        let _: DMatrix<f64> = lazymatrix::MatTransposeMat::mat_transpose_mat(&op, &y).unwrap();
+
         let x = CscMatrix::try_from_csc_data(
             n,
             p,
@@ -125,6 +133,10 @@ fn serial_fitting_and_products_leave_rayon_uninitialized() {
         let serial = (&centered).with_execution(Execution::serial());
         let op = (&serial).with_execution(Execution::default());
         assert_eq!(op.matvec(&input).unwrap()[0], 128.0);
+
+        let rhs = Array2::from_elem((128, 17), 1.0);
+        let y: Array2<f64> = lazymatrix::MatMat::matmat(&op, &rhs).unwrap();
+        let _: Array2<f64> = lazymatrix::MatTransposeMat::mat_transpose_mat(&op, &y).unwrap();
 
         let serial = (&x).with_execution(Execution::serial());
         let mut out = Array1::from_elem(4096, f64::NAN);

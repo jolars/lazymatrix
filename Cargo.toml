@@ -282,3 +282,8 @@ required-features = ["faer_all"]
 name = "parallel_vectors"
 harness = false
 required-features = ["ndarray_v0_17", "sprs_v0_11", "parallel"]
+
+[[bench]]
+name = "parallel_batched_products"
+harness = false
+required-features = ["parallel", "faer_all", "nalgebra_all", "ndarray_all"]

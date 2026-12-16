@@ -10,7 +10,9 @@ impl<F: Scalar, S: Data<Elem = F>> MatrixRead<F> for ArrayBase<S, Ix2> {
 
 macro_rules! products {
     ($trait:ident, $product:ident, $normalized:ident, $configured:ident, $helper:ident, $transpose:expr) => {
-        impl<F: Scalar + 'static, S: Data<Elem = F>> $trait<F> for ArrayBase<S, Ix2> {
+        impl<F: Scalar + crate::execution::ParallelData + 'static, S: Data<Elem = F>> $trait<F>
+            for ArrayBase<S, Ix2>
+        {
             fn $product<R, O>(&self, rhs: &R, out: &mut O) -> Result<(), Self::Error>
             where
                 R: MatrixRead<F> + ?Sized,
@@ -62,8 +64,16 @@ macro_rules! products {
                 R: MatrixRead<F> + ?Sized,
                 O: MatrixRead<F> + MatrixWrite<F> + ?Sized,
             {
-                if centers.is_some() {
-                    crate::matmat::dense::product(self, rhs, centers, scales, out, $transpose);
+                if let Some(centers) = centers {
+                    crate::matmat::dense::centered(
+                        &self.view(),
+                        rhs,
+                        centers,
+                        scales,
+                        out,
+                        $transpose,
+                        execution,
+                    );
                     Ok(())
                 } else {
                     crate::matmat::$helper(self, rhs, centers, scales, out, execution)

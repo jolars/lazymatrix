@@ -104,6 +104,14 @@ macro_rules! backend_suite {
                 });
             }
 
+            #[cfg(feature = "parallel")]
+            #[test]
+            fn parallel_centered_batches_match_serial() {
+                let matrix = Array2::from_shape_fn((1035, 139), |(i, j)| 1e12 + ((i + j) % 17) as f64 / 8.0);
+                let view = matrix.slice(s![1..1034, 1..138;-1]);
+                common::batched::check_parallel_centered_batches(&view);
+            }
+
             #[test]
             fn batched_products() {
                 use lazymatrix::{MatMat, MatrixRead};
