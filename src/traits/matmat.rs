@@ -7,21 +7,56 @@ use super::{MatrixErrorType, MatrixOwned, MatrixShape, MatrixWrite, Scalar};
 pub trait MatrixRead<F: Scalar>: MatrixShape {
     /// Read the entry at `(row, column)`.
     fn get(&self, row: usize, column: usize) -> F;
+
+    /// Call the visitor with a thread-safe indexed view, when one is available.
+    /// The view must retain shape and coordinates and agree with `get`. Call
+    /// the visitor at most once and keep the view alive until it returns.
+    #[doc(hidden)]
+    #[cfg(feature = "parallel")]
+    fn with_shared_read(&self, _visit: &mut dyn FnMut(&(dyn MatrixRead<F> + Sync)))
+    where
+        F: Send + Sync,
+    {
+    }
 }
 
 impl<M: MatrixRead<F> + ?Sized, F: Scalar> MatrixRead<F> for &M {
     fn get(&self, row: usize, column: usize) -> F {
         (**self).get(row, column)
     }
+
+    #[cfg(feature = "parallel")]
+    fn with_shared_read(&self, visit: &mut dyn FnMut(&(dyn MatrixRead<F> + Sync)))
+    where
+        F: Send + Sync,
+    {
+        (**self).with_shared_read(visit);
+    }
 }
 impl<M: MatrixRead<F> + ?Sized, F: Scalar> MatrixRead<F> for &mut M {
     fn get(&self, row: usize, column: usize) -> F {
         (**self).get(row, column)
     }
+
+    #[cfg(feature = "parallel")]
+    fn with_shared_read(&self, visit: &mut dyn FnMut(&(dyn MatrixRead<F> + Sync)))
+    where
+        F: Send + Sync,
+    {
+        (**self).with_shared_read(visit);
+    }
 }
 impl<F: Scalar> MatrixRead<F> for super::DenseBlock<'_, F> {
     fn get(&self, row: usize, column: usize) -> F {
         self.get(row, column)
+    }
+
+    #[cfg(feature = "parallel")]
+    fn with_shared_read(&self, visit: &mut dyn FnMut(&(dyn MatrixRead<F> + Sync)))
+    where
+        F: Send + Sync,
+    {
+        visit(self);
     }
 }
 
@@ -80,13 +115,13 @@ pub trait MatMatInto<F: Scalar>: MatrixShape + MatrixErrorType {
         &self,
         rhs: &R,
         out: &mut O,
-        _execution: &crate::Execution,
+        execution: &crate::Execution,
     ) -> Result<(), Self::Error>
     where
         R: crate::MatrixRead<F> + ?Sized,
         O: crate::MatrixRead<F> + crate::MatrixWrite<F> + ?Sized,
     {
-        self.matmat_into(rhs, out)
+        crate::execution::with_serial_scope(execution, || self.matmat_into(rhs, out))
     }
 
     /// Apply [`Self::matmat_normalized_into`] with the caller's execution settings.
@@ -157,13 +192,13 @@ pub trait MatTransposeMatInto<F: Scalar>: MatrixShape + MatrixErrorType {
         &self,
         rhs: &R,
         out: &mut O,
-        _execution: &crate::Execution,
+        execution: &crate::Execution,
     ) -> Result<(), Self::Error>
     where
         R: crate::MatrixRead<F> + ?Sized,
         O: crate::MatrixRead<F> + crate::MatrixWrite<F> + ?Sized,
     {
-        self.mat_transpose_mat_into(rhs, out)
+        crate::execution::with_serial_scope(execution, || self.mat_transpose_mat_into(rhs, out))
     }
 
     /// Apply [`Self::mat_transpose_mat_normalized_into`] with the caller's execution settings.

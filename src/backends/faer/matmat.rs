@@ -12,6 +12,14 @@ macro_rules! dense {
             fn get(&self, row: usize, column: usize) -> F {
                 self[(row, column)]
             }
+
+            #[cfg(feature = "parallel")]
+            fn with_shared_read(&self, visit: &mut dyn FnMut(&(dyn MatrixRead<F> + Sync)))
+            where
+                F: Send + Sync,
+            {
+                visit(&self.as_ref().as_dyn_stride());
+            }
         }
         dense_product!(
             $matrix,

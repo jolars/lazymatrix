@@ -1,15 +1,7 @@
 mod column;
 mod min_max;
 mod normal;
-#[cfg(all(
-    feature = "parallel",
-    any(
-        feature = "faer_all",
-        feature = "nalgebra_all",
-        feature = "ndarray_all",
-        feature = "sprs_all"
-    )
-))]
+#[cfg(feature = "parallel")]
 pub(crate) mod parallel;
 pub(crate) mod pipeline;
 pub(crate) mod row;
@@ -360,13 +352,15 @@ impl ColumnNormalization {
         F: crate::Scalar,
     {
         self.scale.validate_quantile_range();
-        let (centers, scales) =
-            data.normalization_stats_with_execution(self, &crate::Execution::default())?;
-        Ok(ColumnNormalizationParams::from_parts(
-            data.ncols(),
-            centers,
-            scales.map(replace_zero_scales),
-        ))
+        let stats = data.normalization_stats_with_execution(self, &crate::Execution::default())?;
+        Ok(Self::params_from_stats(data.ncols(), stats))
+    }
+
+    fn params_from_stats<F: crate::Scalar>(
+        columns: usize,
+        (centers, scales): ColumnNormalizationStats<F>,
+    ) -> ColumnNormalizationParams<F> {
+        ColumnNormalizationParams::from_parts(columns, centers, scales.map(replace_zero_scales))
     }
 
     /// Fit column parameters and apply them lazily, owning the fitted vectors.

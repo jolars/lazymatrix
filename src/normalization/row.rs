@@ -3,6 +3,11 @@
 use crate::{Centering, MatrixRead, RowNormalization, RowNormalizationStats, Scalar, Scaling};
 
 mod traversal;
+#[cfg(all(
+    feature = "parallel",
+    any(feature = "faer_all", feature = "nalgebra_all", feature = "sprs_all")
+))]
+pub(crate) use traversal::try_vector;
 pub(crate) use traversal::{Transposed, rectangle_product};
 #[cfg(any(
     feature = "faer_all",
@@ -12,14 +17,7 @@ pub(crate) use traversal::{Transposed, rectangle_product};
 ))]
 pub(crate) use traversal::{product as traversal_product, stats as traversal_stats};
 
-#[cfg(all(
-    feature = "parallel",
-    any(
-        feature = "faer_all",
-        feature = "nalgebra_all",
-        feature = "ndarray_all"
-    )
-))]
+#[cfg(feature = "parallel")]
 pub(crate) fn fit_dense_ranges<M, F>(matrix: &M, spec: RowNormalization) -> RowNormalizationStats<F>
 where
     M: MatrixRead<F> + Sync,

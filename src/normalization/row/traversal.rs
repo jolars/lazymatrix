@@ -6,7 +6,7 @@
     feature = "sprs_all",
     feature = "zarrs_all"
 ))]
-use crate::normalization::pipeline::{self, Columns, Execute};
+use crate::normalization::pipeline;
 use crate::normalization::pipeline::{Source, source::Layout};
 use crate::{MatrixErrorType, MatrixShape, Scalar, VectorView, VectorViewMut};
 
@@ -18,9 +18,9 @@ use crate::{MatrixErrorType, MatrixShape, Scalar, VectorView, VectorViewMut};
 ))]
 use crate::{ColumnNormalization, RowNormalization, RowNormalizationStats};
 
-pub(crate) struct Transposed<'a, M>(pub(crate) &'a M);
+pub(crate) struct Transposed<M>(pub(crate) M);
 
-impl<M: MatrixShape> MatrixShape for Transposed<'_, M> {
+impl<M: MatrixShape> MatrixShape for Transposed<M> {
     fn nrows(&self) -> usize {
         self.0.ncols()
     }
@@ -28,15 +28,32 @@ impl<M: MatrixShape> MatrixShape for Transposed<'_, M> {
         self.0.nrows()
     }
 }
-impl<M: MatrixErrorType> MatrixErrorType for Transposed<'_, M> {
+impl<M: MatrixErrorType> MatrixErrorType for Transposed<M> {
     type Error = M::Error;
 }
-impl<M: Source<F>, F: Scalar> Source<F> for Transposed<'_, M> {
+impl<M: Source<F>, F: Scalar> Source<F> for Transposed<M> {
     fn traversal_layout(&self) -> Layout {
         match self.0.traversal_layout() {
             Layout::SparseColumns => Layout::SparseRows,
             Layout::SparseRows => Layout::SparseColumns,
             Layout::Full => Layout::Full,
+        }
+    }
+    #[cfg(feature = "parallel")]
+    fn shared_traversal<'a>(
+        &'a self,
+    ) -> Option<impl Source<F, Error = std::convert::Infallible> + Sync + 'a>
+    where
+        F: Send + Sync + 'a,
+    {
+        self.0.shared_traversal().map(Transposed)
+    }
+
+    #[cfg(feature = "parallel")]
+    fn traversal_lane_work(&self, lane: usize) -> usize {
+        match self.traversal_layout() {
+            Layout::Full => self.nrows(),
+            _ => self.0.traversal_lane_work(lane),
         }
     }
     fn for_each_entry(
@@ -88,13 +105,19 @@ where
     Y: VectorViewMut<F> + ?Sized,
 {
     crate::row_normalization::validate(matrix, transpose, x, centers, scales, out);
-    let params = super::super::ColumnNormalizationParams {
-        ncols: matrix.nrows(),
-        centers,
-        scales,
-        scalar: std::marker::PhantomData,
-    };
-    Columns::product(&Transposed(matrix), &params, !transpose, x, out)
+    if x.is_empty() || out.is_empty() {
+        crate::traits::scale_output(F::zero(), out);
+        return Ok(());
+    }
+    pipeline::products::rectangle_into(
+        &Transposed(matrix),
+        |v, _, row| crate::materialize::normalized(v, row, centers, scales),
+        0..matrix.ncols(),
+        0..matrix.nrows(),
+        !transpose,
+        x,
+        out,
+    )
 }
 
 /// Restrict row-normalized sparse traversal without changing fitted row indices.
@@ -113,7 +136,7 @@ pub(crate) fn rectangle_product<M, F, X, Y>(
 ) -> Result<(), M::Error>
 where
     M: Source<F>,
-    F: Scalar,
+    F: Scalar + crate::execution::ParallelData,
     X: VectorView<F> + ?Sized,
     Y: VectorViewMut<F> + ?Sized,
 {
@@ -132,6 +155,38 @@ where
         alpha,
         x,
         beta,
+        out,
+    )
+}
+
+#[cfg(all(
+    feature = "parallel",
+    any(feature = "faer_all", feature = "nalgebra_all", feature = "sprs_all")
+))]
+pub(crate) fn try_vector<F: Scalar + Send + Sync>(
+    matrix: &impl Source<F>,
+    transpose: bool,
+    x: &(impl VectorView<F> + ?Sized),
+    centers: Option<&[F]>,
+    scales: Option<&[F]>,
+    out: &mut (impl VectorViewMut<F> + ?Sized),
+) -> bool {
+    if crate::execution::serial_requested()
+        || matrix.nrows().saturating_mul(matrix.ncols())
+            < crate::normalization::parallel::MIN_ENTRIES
+    {
+        return false;
+    }
+    crate::row_normalization::validate(matrix, transpose, x, centers, scales, out);
+    pipeline::products::try_rectangle(
+        &Transposed(matrix),
+        |v, _, row| crate::materialize::normalized(v, row, centers, scales),
+        0..matrix.ncols(),
+        0..matrix.nrows(),
+        !transpose,
+        F::one(),
+        x,
+        F::zero(),
         out,
     )
 }

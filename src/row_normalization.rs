@@ -65,6 +65,36 @@ pub(crate) fn dense_product<M, F, X, Y>(
     }
 }
 
+#[cfg(all(
+    feature = "parallel",
+    any(
+        feature = "faer_all",
+        feature = "nalgebra_all",
+        feature = "ndarray_all"
+    )
+))]
+pub(crate) fn try_dense_product<F: Scalar + Send + Sync>(
+    matrix: &impl MatrixRead<F>,
+    transpose: bool,
+    x: &(impl VectorView<F> + ?Sized),
+    centers: Option<&[F]>,
+    scales: Option<&[F]>,
+    out: &mut (impl VectorViewMut<F> + ?Sized),
+) -> bool {
+    validate(matrix, transpose, x, centers, scales, out);
+    crate::normalization::pipeline::parallel::dense_vector(
+        matrix,
+        0..matrix.nrows(),
+        0..matrix.ncols(),
+        transpose,
+        F::one(),
+        x,
+        F::zero(),
+        out,
+        |v, row, _| crate::materialize::normalized(v, row, centers, scales),
+    )
+}
+
 #[cfg(any(
     feature = "faer_all",
     feature = "nalgebra_all",
@@ -107,6 +137,15 @@ macro_rules! dense_products {
             scales: Option<&[F]>,
             out: &mut Y,
         ) -> Result<(), Self::Error> {
+            #[cfg(feature = "parallel")]
+            if crate::normalization::pipeline::parallel::ready(
+                crate::MatrixShape::nrows(self).saturating_mul(crate::MatrixShape::ncols(self)),
+                crate::normalization::parallel::MIN_ENTRIES,
+            ) && crate::row_normalization::try_dense_product(
+                self, false, x, centers, scales, out,
+            ) {
+                return Ok(());
+            }
             self.dense_row_normalized_product_into(false, x, centers, scales, out)
         }
 
@@ -120,6 +159,14 @@ macro_rules! dense_products {
             scales: Option<&[F]>,
             out: &mut Y,
         ) -> Result<(), Self::Error> {
+            #[cfg(feature = "parallel")]
+            if crate::normalization::pipeline::parallel::ready(
+                crate::MatrixShape::nrows(self).saturating_mul(crate::MatrixShape::ncols(self)),
+                crate::normalization::parallel::MIN_ENTRIES,
+            ) && crate::row_normalization::try_dense_product(self, true, x, centers, scales, out)
+            {
+                return Ok(());
+            }
             self.dense_row_normalized_product_into(true, x, centers, scales, out)
         }
     };
@@ -137,7 +184,9 @@ macro_rules! dense {
         impl<F: crate::Scalar + crate::execution::ParallelData> crate::RowStats<F> for $matrix {
             crate::row_normalization::dense_stats!(self, self.as_ref());
         }
-        impl<F: crate::Scalar> crate::RowNormalizationKernel<F> for $matrix {
+        impl<F: crate::Scalar + crate::execution::ParallelData> crate::RowNormalizationKernel<F>
+            for $matrix
+        {
             crate::row_normalization::dense_products!();
         }
     };
@@ -158,6 +207,10 @@ macro_rules! sparse_products {
             scales: Option<&[F]>,
             out: &mut Y,
         ) -> Result<(), Self::Error> {
+            #[cfg(feature = "parallel")]
+            if crate::normalization::row::try_vector(self, false, x, centers, scales, out) {
+                return Ok(());
+            }
             crate::normalization::row::traversal_product(self, false, x, centers, scales, out)
         }
 
@@ -171,6 +224,10 @@ macro_rules! sparse_products {
             scales: Option<&[F]>,
             out: &mut Y,
         ) -> Result<(), Self::Error> {
+            #[cfg(feature = "parallel")]
+            if crate::normalization::row::try_vector(self, true, x, centers, scales, out) {
+                return Ok(());
+            }
             crate::normalization::row::traversal_product(self, true, x, centers, scales, out)
         }
     };
@@ -195,7 +252,7 @@ macro_rules! sparse {
                 ))
             }
         }
-        impl<F: crate::Scalar> crate::RowNormalizationKernel<F> for $matrix {
+        impl<F: crate::Scalar + crate::execution::ParallelData> crate::RowNormalizationKernel<F> for $matrix {
             crate::row_normalization::sparse_products!();
         }
     };
@@ -208,7 +265,7 @@ macro_rules! sparse {
                 crate::normalization::row::traversal_stats(self, spec)
             }
         }
-        impl<F: crate::Scalar> crate::RowNormalizationKernel<F> for $matrix {
+        impl<F: crate::Scalar + crate::execution::ParallelData> crate::RowNormalizationKernel<F> for $matrix {
             crate::row_normalization::sparse_products!();
         }
     };

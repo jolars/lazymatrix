@@ -239,7 +239,9 @@ impl<F: Scalar + crate::execution::ParallelData, S: Data<Elem = F>> crate::RowSt
     crate::row_normalization::dense_stats!(self, self.view());
 }
 
-impl<F: Scalar, S: Data<Elem = F>> crate::RowNormalizationKernel<F> for ArrayBase<S, Ix2> {
+impl<F: Scalar + crate::execution::ParallelData, S: Data<Elem = F>> crate::RowNormalizationKernel<F>
+    for ArrayBase<S, Ix2>
+{
     crate::row_normalization::dense_products!();
 }
 
@@ -252,6 +254,8 @@ where
     fn traversal_layout(&self) -> crate::TraversalLayout {
         crate::TraversalLayout::Full
     }
+    #[cfg(feature = "parallel")]
+    crate::normalization::pipeline::source::shared_dense!(self, self.view());
     fn for_each_entry(
         &self,
         rows: std::ops::Range<usize>,

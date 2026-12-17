@@ -12,7 +12,9 @@ use std::marker::PhantomData;
 
 mod batched;
 mod dense;
-mod products;
+#[cfg(feature = "parallel")]
+pub(crate) mod parallel;
+pub(crate) mod products;
 pub(crate) use products::product_rectangle;
 pub(crate) mod source;
 mod stats;
@@ -29,7 +31,7 @@ pub(crate) fn raw_stats<M: Source<F>, F: Scalar>(
     spec: ColumnNormalization,
 ) -> Result<super::ColumnNormalizationStats<F>, M::Error> {
     use crate::ColumnStats;
-    stats::Logical::new(data, &Identity(PhantomData)).normalization_stats(spec)
+    stats::Logical::new(data, |v, _, _| v).normalization_stats(spec)
 }
 
 pub(crate) use source::Source;
@@ -45,6 +47,9 @@ pub(crate) use source::sparse_source;
 /// Chains may contain either axis, repeated axes, and further chains.
 /// Each stage is fitted on the logical output of its predecessors. Later
 /// stages can change statistics established by earlier stages.
+/// With `parallel`, eligible in-memory scans within a stage use the active
+/// Rayon pool. Attach [`crate::Execution::serial`] to the data before fitting
+/// or calling [`NormalizationChainParams::for_new_samples`] to use serial scans.
 ///
 /// Row stages require dense indexed access throughout the sequence:
 ///
@@ -417,6 +422,11 @@ pub trait Stage: NormalizationParams + Sized {
 
     fn stage_view(&self) -> Self::StageView<'_>;
     fn entry(&self, value: Self::Scalar, row: usize, column: usize) -> Self::Scalar;
+    #[cfg(feature = "parallel")]
+    fn shared_entry(&self) -> impl Fn(Self::Scalar, usize, usize) -> Self::Scalar + Sync
+    where
+        Self::Scalar: Send + Sync;
+
     fn assert_columns(&self, ncols: usize);
     fn is_identity(&self) -> bool {
         false
@@ -424,6 +434,7 @@ pub trait Stage: NormalizationParams + Sized {
     fn prepare_dense<M, P>(self, data: &M, prefix: &P) -> Result<Self::NewRows, M::Error>
     where
         M: MatrixRead<Self::Scalar> + MatrixErrorType,
+        Self::Scalar: crate::execution::ParallelData,
         P: Stage<Scalar = Self::Scalar>;
 }
 
@@ -460,12 +471,21 @@ impl<F: Scalar, S: AsRef<[F]>> Stage for ColumnNormalizationParams<F, S> {
     fn entry(&self, value: F, _row: usize, column: usize) -> F {
         normalized(value, column, self.centers(), self.scales())
     }
+    #[cfg(feature = "parallel")]
+    fn shared_entry(&self) -> impl Fn(F, usize, usize) -> F + Sync
+    where
+        F: Send + Sync,
+    {
+        let (centers, scales) = (self.centers(), self.scales());
+        move |value, _, column| normalized(value, column, centers, scales)
+    }
     fn assert_columns(&self, ncols: usize) {
         self.assert_shape(0, ncols);
     }
     fn prepare_dense<M, P>(self, _data: &M, _prefix: &P) -> Result<Self, M::Error>
     where
         M: MatrixRead<F> + MatrixErrorType,
+        F: crate::execution::ParallelData,
         P: Stage<Scalar = F>,
     {
         Ok(self)
@@ -518,10 +538,19 @@ impl<F: Scalar, S: AsRef<[F]>> Stage for FittedRowNormalization<RowNormalization
             self.parameters.scales(),
         )
     }
+    #[cfg(feature = "parallel")]
+    fn shared_entry(&self) -> impl Fn(F, usize, usize) -> F + Sync
+    where
+        F: Send + Sync,
+    {
+        let (centers, scales) = (self.parameters.centers(), self.parameters.scales());
+        move |value, row, _| normalized(value, row, centers, scales)
+    }
     fn assert_columns(&self, _ncols: usize) {}
     fn prepare_dense<M, P>(self, data: &M, prefix: &P) -> Result<Self::NewRows, M::Error>
     where
         M: MatrixRead<F> + MatrixErrorType,
+        F: crate::execution::ParallelData,
         P: Stage<Scalar = F>,
     {
         let logical = dense::Logical { data, prefix };
@@ -593,6 +622,14 @@ where
         self.next
             .entry(self.first.entry(value, row, column), row, column)
     }
+    #[cfg(feature = "parallel")]
+    fn shared_entry(&self) -> impl Fn(Self::Scalar, usize, usize) -> Self::Scalar + Sync
+    where
+        Self::Scalar: Send + Sync,
+    {
+        let (first, next) = (self.first.shared_entry(), self.next.shared_entry());
+        move |value, row, column| next(first(value, row, column), row, column)
+    }
     fn assert_columns(&self, ncols: usize) {
         self.first.assert_columns(ncols);
         self.next.assert_columns(ncols);
@@ -600,6 +637,7 @@ where
     fn prepare_dense<M, P>(self, data: &M, prefix: &P) -> Result<Self::NewRows, M::Error>
     where
         M: MatrixRead<Self::Scalar> + MatrixErrorType,
+        Self::Scalar: crate::execution::ParallelData,
         P: Stage<Scalar = Self::Scalar>,
     {
         let first = self.first.prepare_dense(data, prefix)?;
@@ -644,6 +682,13 @@ impl<F: Scalar> Stage for Identity<F> {
     fn entry(&self, value: F, _row: usize, _column: usize) -> F {
         value
     }
+    #[cfg(feature = "parallel")]
+    fn shared_entry(&self) -> impl Fn(F, usize, usize) -> F + Sync
+    where
+        F: Send + Sync,
+    {
+        |value, _, _| value
+    }
     fn assert_columns(&self, _ncols: usize) {}
     fn is_identity(&self) -> bool {
         true
@@ -651,6 +696,7 @@ impl<F: Scalar> Stage for Identity<F> {
     fn prepare_dense<M, P>(self, _data: &M, _prefix: &P) -> Result<Self, M::Error>
     where
         M: MatrixRead<F> + MatrixErrorType,
+        F: crate::execution::ParallelData,
         P: Stage<Scalar = F>,
     {
         Ok(self)
@@ -697,6 +743,14 @@ impl<A: Stage, B: Stage<Scalar = A::Scalar>> Stage for Prefix<'_, A, B> {
     fn entry(&self, value: Self::Scalar, row: usize, column: usize) -> Self::Scalar {
         self.1.entry(self.0.entry(value, row, column), row, column)
     }
+    #[cfg(feature = "parallel")]
+    fn shared_entry(&self) -> impl Fn(Self::Scalar, usize, usize) -> Self::Scalar + Sync
+    where
+        Self::Scalar: Send + Sync,
+    {
+        let (first, next) = (self.0.shared_entry(), self.1.shared_entry());
+        move |value, row, column| next(first(value, row, column), row, column)
+    }
     fn assert_columns(&self, ncols: usize) {
         self.0.assert_columns(ncols);
         self.1.assert_columns(ncols);
@@ -704,6 +758,7 @@ impl<A: Stage, B: Stage<Scalar = A::Scalar>> Stage for Prefix<'_, A, B> {
     fn prepare_dense<M, P>(self, _data: &M, _prefix: &P) -> Result<Self, M::Error>
     where
         M: MatrixRead<Self::Scalar> + MatrixErrorType,
+        Self::Scalar: crate::execution::ParallelData,
         P: Stage<Scalar = Self::Scalar>,
     {
         Ok(self)
@@ -762,7 +817,7 @@ where
 impl<M, F, R> FitKind<M, F, R> for Columns
 where
     M: Source<F>,
-    F: Scalar,
+    F: Scalar + crate::execution::ParallelData,
     R: stats::FitColumns<M, F>,
 {
     fn fit(recipe: R, data: &M) -> Result<R::Params, M::Error> {
@@ -782,7 +837,7 @@ where
     type Error = M::Error;
 
     fn fit(self, data: &M) -> Result<NormalizationChainParams<P, Q>, Self::Error> {
-        Fit::fit(self, data)
+        crate::execution::with_serial_scope(&data.execution_policy(), || Fit::fit(self, data))
     }
 }
 
@@ -792,10 +847,13 @@ pub trait Prepare<M: MatrixErrorType, P: Stage> {
 impl<M, P> Prepare<M, P> for Rows
 where
     P: Stage,
+    P::Scalar: crate::execution::ParallelData,
     M: MatrixRead<P::Scalar> + MatrixErrorType,
 {
     fn prepare(params: P, data: &M) -> Result<P::NewRows, M::Error> {
-        params.prepare_dense(data, &Identity(PhantomData))
+        crate::execution::with_serial_scope(&data.execution_policy(), || {
+            params.prepare_dense(data, &Identity(PhantomData))
+        })
     }
 }
 pub trait ReuseColumns: Stage {

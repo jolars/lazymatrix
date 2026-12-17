@@ -67,13 +67,13 @@ pub trait WeightedGramInto<F: Scalar>: MatrixShape + MatrixErrorType {
         &self,
         weights: &W,
         out: &mut O,
-        _execution: &crate::Execution,
+        execution: &crate::Execution,
     ) -> Result<(), Self::Error>
     where
         W: VectorView<F> + ?Sized,
         O: MatrixWrite<F> + ?Sized,
     {
-        self.weighted_gram_into(weights, out)
+        crate::execution::with_serial_scope(execution, || self.weighted_gram_into(weights, out))
     }
 }
 

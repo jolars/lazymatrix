@@ -315,6 +315,11 @@
 //! [`ColumnSelection`] supports transpose products on dense and CSC designs.
 //! [`IndexedRows`] and in-memory [`Submatrix`] kernels can split dense outputs,
 //! CSR forward outputs, and CSC transpose outputs.
+//! Row normalization and ordered chains carry the execution policy through
+//! fitting and products. Eligible in-memory kernels split fitting work within
+//! a stage, vector and batched outputs, weighted column sums, and Gram tiles.
+//! Fitted stages run in order, and submatrices use their parent's fitted
+//! coordinates.
 //! Uncentered ndarray products use the BLAS provider when BLAS is enabled.
 //! Faer, nalgebra, and ndarray can parallelize large dense batched products,
 //! including centered and scale-only lazy products. For uncentered batches,

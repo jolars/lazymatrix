@@ -209,6 +209,16 @@ impl<M: MatrixRead<F> + ?Sized, F: Scalar> MatrixRead<F> for WithExecution<M> {
     fn get(&self, row: usize, column: usize) -> F {
         self.inner.get(row, column)
     }
+
+    #[cfg(feature = "parallel")]
+    fn with_shared_read(&self, visit: &mut dyn FnMut(&(dyn MatrixRead<F> + Sync)))
+    where
+        F: Send + Sync,
+    {
+        if !self.execution.is_serial() {
+            self.inner.with_shared_read(visit);
+        }
+    }
 }
 
 // Product and reduction traits delegate through several operator layers, including normalization

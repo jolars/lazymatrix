@@ -45,7 +45,7 @@ where
 
 impl<F, I, IP, IS, DS, Iptr> crate::RowNormalizationKernel<F> for CsMatBase<F, I, IP, IS, DS, Iptr>
 where
-    F: Scalar,
+    F: Scalar + crate::execution::ParallelData,
     I: SpIndex,
     Iptr: SpIndex,
     IP: Deref<Target = [Iptr]>,
@@ -118,6 +118,21 @@ where
         }
     }
 
+    #[cfg(feature = "parallel")]
+    fn shared_traversal<'a>(
+        &'a self,
+    ) -> Option<impl crate::MatrixTraversal<F, Error = std::convert::Infallible> + Sync + 'a>
+    where
+        F: Send + Sync + 'a,
+    {
+        Some(self.view())
+    }
+
+    #[cfg(feature = "parallel")]
+    fn traversal_lane_work(&self, lane: usize) -> usize {
+        self.indptr().outer_inds_sz(lane).len()
+    }
+
     fn for_each_entry(
         &self,
         rows: std::ops::Range<usize>,
@@ -148,6 +163,19 @@ macro_rules! pipeline_source {
         {
             fn traversal_layout(&self) -> crate::normalization::pipeline::source::Layout {
                 self.as_inner().traversal_layout()
+            }
+            #[cfg(feature = "parallel")]
+            fn shared_traversal<'a>(
+                &'a self,
+            ) -> Option<impl crate::MatrixTraversal<F, Error = std::convert::Infallible> + Sync + 'a>
+            where
+                F: Send + Sync + 'a,
+            {
+                self.as_inner().shared_traversal()
+            }
+            #[cfg(feature = "parallel")]
+            fn traversal_lane_work(&self, lane: usize) -> usize {
+                self.as_inner().traversal_lane_work(lane)
             }
             fn for_each_entry(
                 &self,

@@ -1,11 +1,11 @@
 //! Batched execution preserves fitted stage order and sparse missing ranges.
 
-use super::{Columns, Combine, Identity, NormalizationChainParams, Rows, Source, Stage};
+use super::{Columns, Combine, NormalizationChainParams, Rows, Source, Stage};
+use crate::execution::ParallelData;
 use crate::{
     ColumnNormalizationParams, LazyMatrix, MatMatInto, MatTransposeMatInto, MatrixErrorType,
     MatrixRead, MatrixShape, MatrixWrite, RowNormalizationParams, Scalar, TraversalLayout,
 };
-use num_traits::{One, Zero};
 use std::marker::PhantomData;
 
 pub trait ExecuteBatched<M: MatrixErrorType, P: Stage> {
@@ -24,6 +24,7 @@ pub trait ExecuteBatched<M: MatrixErrorType, P: Stage> {
 impl<M, P> ExecuteBatched<M, P> for Columns
 where
     P: Stage<Kind = Columns>,
+    P::Scalar: ParallelData,
     M: Source<P::Scalar>,
 {
     fn batched<R, O>(
@@ -37,13 +38,23 @@ where
         R: MatrixRead<P::Scalar> + ?Sized,
         O: MatrixRead<P::Scalar> + MatrixWrite<P::Scalar> + ?Sized,
     {
-        product(data, params, transpose, rhs, out)
+        crate::matmat::validate(data, rhs, out, transpose);
+        #[cfg(feature = "parallel")]
+        if !crate::execution::serial_requested() {
+            if let Some(view) = data.shared_traversal() {
+                if try_batched(&view, params.shared_entry(), transpose, rhs, out) {
+                    return Ok(());
+                }
+            }
+        }
+        product(data, |v, i, j| params.entry(v, i, j), transpose, rhs, out)
     }
 }
 
 impl<M, P> ExecuteBatched<M, P> for Rows
 where
     P: Stage,
+    P::Scalar: ParallelData,
     M: MatrixRead<P::Scalar> + MatrixErrorType,
 {
     fn batched<R, O>(
@@ -57,12 +68,35 @@ where
         R: MatrixRead<P::Scalar> + ?Sized,
         O: MatrixRead<P::Scalar> + MatrixWrite<P::Scalar> + ?Sized,
     {
+        crate::matmat::validate(data, rhs, out, transpose);
+        #[cfg(feature = "parallel")]
+        if super::parallel::ready(
+            data.nrows()
+                .saturating_mul(data.ncols())
+                .saturating_mul(rhs.ncols()),
+            MIN_BATCH_WORK,
+        ) {
+            let mut used = false;
+            let entry = params.shared_entry();
+            data.with_shared_read(&mut |view| {
+                used = try_batched(
+                    &super::source::DenseTraversal(view),
+                    &entry,
+                    transpose,
+                    rhs,
+                    out,
+                );
+            });
+            if used {
+                return Ok(());
+            }
+        }
         product(
             &super::dense::Logical {
                 data,
                 prefix: params,
             },
-            &Identity(PhantomData),
+            |v, _, _| v,
             transpose,
             rhs,
             out,
@@ -70,18 +104,18 @@ where
     }
 }
 
-fn product<M, P, R, O>(
+fn product<M, F, R, O>(
     data: &M,
-    params: &P,
+    entry: impl Fn(F, usize, usize) -> F,
     transpose: bool,
     rhs: &R,
     out: &mut O,
 ) -> Result<(), M::Error>
 where
-    P: Stage<Kind = Columns>,
-    M: Source<P::Scalar>,
-    R: MatrixRead<P::Scalar> + ?Sized,
-    O: MatrixRead<P::Scalar> + MatrixWrite<P::Scalar> + ?Sized,
+    F: Scalar,
+    M: Source<F>,
+    R: MatrixRead<F> + ?Sized,
+    O: MatrixRead<F> + MatrixWrite<F> + ?Sized,
 {
     crate::matmat::validate(data, rhs, out, transpose);
     crate::matmat::zero(out);
@@ -91,7 +125,7 @@ where
     if data.traversal_layout() == TraversalLayout::Full {
         // Decode each chunk only once, independent of the response count.
         return data.for_each_entry(0..data.nrows(), 0..data.ncols(), |i, j, value| {
-            let value = params.entry(value, i, j);
+            let value = entry(value, i, j);
             let (to, from) = if transpose { (j, i) } else { (i, j) };
             for k in 0..rhs.ncols() {
                 out.set(to, k, out.get(to, k) + value * rhs.get(from, k));
@@ -100,9 +134,7 @@ where
     }
     // Bound range-sum workspace independently of the total response count.
     const RESPONSES: usize = 16;
-    let background: Vec<_> = (0..data.ncols())
-        .map(|j| params.entry(P::Scalar::zero(), 0, j))
-        .collect();
+    let background: Vec<_> = (0..data.ncols()).map(|j| entry(F::zero(), 0, j)).collect();
     for start in (0..rhs.ncols()).step_by(RESPONSES) {
         let end = rhs.ncols().min(start + RESPONSES);
         let sums: Vec<_> = (start..end)
@@ -121,15 +153,7 @@ where
             })
             .collect();
         let gap = |to: usize, from, end, response: usize| {
-            sums[response].sum(
-                from,
-                end,
-                if transpose {
-                    background[to]
-                } else {
-                    P::Scalar::one()
-                },
-            )
+            sums[response].sum(from, end, if transpose { background[to] } else { F::one() })
         };
         let outer_is_output = match data.traversal_layout() {
             TraversalLayout::SparseRows => !transpose,
@@ -156,7 +180,7 @@ where
                 }
             }
             let cursor = if outer_is_output { 0 } else { to };
-            let value = params.entry(value, i, j);
+            let value = entry(value, i, j);
             for k in start..end {
                 out.set(
                     to,
@@ -217,7 +241,7 @@ macro_rules! products {
         impl<M, F, S> $trait<F> for LazyMatrix<M, RowNormalizationParams<F, S>>
         where
             M: Source<F>,
-            F: Scalar,
+            F: Scalar + ParallelData,
             S: AsRef<[F]>,
         {
             fn $method<R, O>(&self, rhs: &R, out: &mut O) -> Result<(), Self::Error>
@@ -231,7 +255,7 @@ macro_rules! products {
                     scales: self.normalization().scales(),
                     scalar: PhantomData,
                 };
-                product(
+                Columns::batched(
                     &crate::normalization::row::Transposed(self.data()),
                     &params,
                     !$transpose,
@@ -244,3 +268,152 @@ macro_rules! products {
 }
 products!(MatMatInto, matmat_into, false);
 products!(MatTransposeMatInto, mat_transpose_mat_into, true);
+
+#[cfg(feature = "parallel")]
+const MIN_BATCH_WORK: usize = 2_000_000;
+
+#[cfg(feature = "parallel")]
+fn try_batched<F: Scalar + Send + Sync>(
+    data: &(impl Source<F, Error = std::convert::Infallible> + Sync),
+    entry: impl Fn(F, usize, usize) -> F + Sync,
+    transpose: bool,
+    rhs: &(impl MatrixRead<F> + ?Sized),
+    out: &mut (impl MatrixWrite<F> + ?Sized),
+) -> bool {
+    use super::parallel::{Window, map_outer};
+
+    const RESPONSES: usize = 16;
+    if matches!(
+        (data.traversal_layout(), transpose),
+        (TraversalLayout::SparseRows, true) | (TraversalLayout::SparseColumns, false)
+    ) || !super::parallel::ready(
+        data.nrows()
+            .saturating_mul(data.ncols())
+            .saturating_mul(rhs.ncols()),
+        MIN_BATCH_WORK,
+    ) {
+        return false;
+    }
+    let (outputs, inputs) = (out.nrows(), rhs.nrows());
+    let panel_width = rhs.ncols().min(RESPONSES);
+    // Each worker owns the output panel and keeps sparse gaps in range trees.
+    let scratch = outputs
+        .saturating_mul(panel_width)
+        .saturating_add(if data.traversal_layout() == TraversalLayout::Full {
+            0
+        } else {
+            inputs
+                .saturating_mul(6 * panel_width + 4)
+                .saturating_add(outputs)
+        })
+        .saturating_mul(std::mem::size_of::<F>());
+    let mut used = false;
+    rhs.with_shared_read(&mut |rhs| {
+        let write_panel = |parts: Vec<BatchStorage<F>>, start, out: &mut _| {
+            let mut row = 0;
+            for block in parts {
+                for values in block.values.chunks_exact(block.columns) {
+                    for (k, &value) in values.iter().enumerate() {
+                        MatrixWrite::set(out, row, start + k, value);
+                    }
+                    row += 1;
+                }
+            }
+        };
+        for start in (0..rhs.ncols()).step_by(RESPONSES) {
+            let width = (rhs.ncols() - start).min(RESPONSES);
+            let input = BatchInput {
+                data: rhs,
+                start,
+                width,
+            };
+            let parts = map_outer(
+                data,
+                0..outputs,
+                inputs,
+                MIN_BATCH_WORK / panel_width,
+                scratch,
+                |range| {
+                    let mut block = BatchStorage {
+                        columns: width,
+                        values: vec![F::zero(); range.len() * width],
+                    };
+                    let origin = range.start;
+                    let (rows, columns) = if transpose {
+                        (0..inputs, range)
+                    } else {
+                        (range, 0..inputs)
+                    };
+                    let window = Window {
+                        data,
+                        rows,
+                        columns,
+                    };
+                    let transform = |v, i, j| {
+                        if transpose {
+                            entry(v, i, origin + j)
+                        } else {
+                            entry(v, origin + i, j)
+                        }
+                    };
+                    product(&window, transform, transpose, &input, &mut block).unwrap();
+                    block
+                },
+            );
+            let Some(parts) = parts else {
+                return;
+            };
+            write_panel(parts, start, out);
+        }
+        used = true;
+    });
+    used
+}
+
+#[cfg(feature = "parallel")]
+struct BatchInput<'a, M: ?Sized> {
+    data: &'a M,
+    start: usize,
+    width: usize,
+}
+#[cfg(feature = "parallel")]
+impl<M: MatrixShape + ?Sized> MatrixShape for BatchInput<'_, M> {
+    fn nrows(&self) -> usize {
+        self.data.nrows()
+    }
+    fn ncols(&self) -> usize {
+        self.width
+    }
+}
+#[cfg(feature = "parallel")]
+impl<M: MatrixRead<F> + ?Sized, F: Scalar> MatrixRead<F> for BatchInput<'_, M> {
+    fn get(&self, i: usize, k: usize) -> F {
+        self.data.get(i, self.start + k)
+    }
+}
+#[cfg(feature = "parallel")]
+struct BatchStorage<F> {
+    columns: usize,
+    values: Vec<F>,
+}
+#[cfg(feature = "parallel")]
+impl<F> MatrixShape for BatchStorage<F> {
+    fn nrows(&self) -> usize {
+        self.values.len() / self.columns
+    }
+    fn ncols(&self) -> usize {
+        self.columns
+    }
+}
+#[cfg(feature = "parallel")]
+impl<F: Scalar> MatrixRead<F> for BatchStorage<F> {
+    fn get(&self, i: usize, k: usize) -> F {
+        self.values[i * self.columns + k]
+    }
+}
+#[cfg(feature = "parallel")]
+impl<F: Scalar> MatrixWrite<F> for BatchStorage<F> {
+    fn set(&mut self, i: usize, k: usize, value: F) {
+        self.values[i * self.columns + k] = value;
+    }
+}

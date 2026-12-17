@@ -4,9 +4,12 @@ use super::{
     ColumnNormalization, Execute, FittedRowNormalization, NormalizationChain,
     NormalizationChainParams, Prefix, RecipeType, RowNormalization, Rows, Stage, source,
 };
+use crate::execution::ParallelData;
 use crate::{
     ColumnStats, MatrixErrorType, MatrixRead, MatrixShape, Scalar, VectorView, VectorViewMut,
 };
+#[cfg(feature = "parallel")]
+use num_traits::{One, Zero};
 
 pub(super) struct Logical<'a, M, P> {
     pub data: &'a M,
@@ -26,12 +29,34 @@ impl<M: MatrixErrorType, P> MatrixErrorType for Logical<'_, M, P> {
 impl<M, P> crate::RowStats<P::Scalar> for Logical<'_, M, P>
 where
     P: Stage,
+    P::Scalar: ParallelData,
     M: MatrixRead<P::Scalar> + MatrixErrorType,
 {
     fn row_normalization_stats(
         &self,
         spec: RowNormalization,
     ) -> Result<crate::RowNormalizationStats<P::Scalar>, Self::Error> {
+        #[cfg(feature = "parallel")]
+        if super::parallel::ready(
+            self.nrows().saturating_mul(self.ncols()),
+            crate::normalization::parallel::fit_minimum(ColumnNormalization::new(
+                spec.center,
+                spec.scale,
+            )),
+        ) {
+            let entry = self.prefix.shared_entry();
+            let mut stats = None;
+            self.data.with_shared_read(&mut |data| {
+                let logical = super::parallel::LogicalRead {
+                    data,
+                    entry: &entry,
+                };
+                stats = Some(crate::normalization::row::fit_dense_ranges(&logical, spec));
+            });
+            if let Some(stats) = stats {
+                return Ok(stats);
+            }
+        }
         Ok(self.dense_row_normalization_stats(spec))
     }
 }
@@ -71,7 +96,7 @@ macro_rules! stats {
         where P: Stage, M: MatrixRead<P::Scalar> + MatrixErrorType {
             $(
                 fn $method(&self, $($arg: $argtype)?) -> Result<Vec<P::Scalar>, Self::Error> {
-                    super::stats::Logical::new(self, &super::Identity(std::marker::PhantomData))
+                    super::stats::Logical::new(self, |v, _, _| v)
                         .$method($($arg)?)
                 }
             )*
@@ -100,16 +125,34 @@ pub trait FitDense<M: MatrixErrorType, F: Scalar>: RecipeType<F> {
         prefix: &P,
     ) -> Result<Self::Params, M::Error>;
 }
-impl<M: MatrixRead<F> + MatrixErrorType, F: Scalar> FitDense<M, F> for ColumnNormalization {
+impl<M: MatrixRead<F> + MatrixErrorType, F: Scalar + ParallelData> FitDense<M, F>
+    for ColumnNormalization
+{
     fn fit_dense<P: Stage<Scalar = F>>(
         self,
         data: &M,
         prefix: &P,
     ) -> Result<Self::Params, M::Error> {
+        #[cfg(feature = "parallel")]
+        if super::parallel::ready(
+            data.nrows().saturating_mul(data.ncols()),
+            crate::normalization::parallel::fit_minimum(self),
+        ) {
+            let mut stats = None;
+            let entry = prefix.shared_entry();
+            data.with_shared_read(&mut |data| {
+                stats = super::stats::try_fit(&source::DenseTraversal(data), self, &entry);
+            });
+            if let Some(stats) = stats {
+                return Ok(Self::params_from_stats(data.ncols(), stats));
+            }
+        }
         self.fit(&Logical { data, prefix })
     }
 }
-impl<M: MatrixRead<F> + MatrixErrorType, F: Scalar> FitDense<M, F> for RowNormalization {
+impl<M: MatrixRead<F> + MatrixErrorType, F: Scalar + ParallelData> FitDense<M, F>
+    for RowNormalization
+{
     fn fit_dense<P: Stage<Scalar = F>>(
         self,
         data: &M,
@@ -143,6 +186,7 @@ where
 impl<M, P> Execute<M, P> for Rows
 where
     P: Stage,
+    P::Scalar: ParallelData,
     M: MatrixRead<P::Scalar> + MatrixErrorType,
 {
     fn product<X: VectorView<P::Scalar> + ?Sized, Y: VectorViewMut<P::Scalar> + ?Sized>(
@@ -159,6 +203,20 @@ where
         };
         assert_eq!(x.len(), input, "pipeline input dimension mismatch");
         assert_eq!(out.len(), output, "pipeline output dimension mismatch");
+        #[cfg(feature = "parallel")]
+        if super::parallel::dense_vector(
+            data,
+            0..data.nrows(),
+            0..data.ncols(),
+            transpose,
+            P::Scalar::one(),
+            x,
+            P::Scalar::zero(),
+            out,
+            params.shared_entry(),
+        ) {
+            return Ok(());
+        }
         for o in 0..output {
             let value = (0..input)
                 .map(|k| {

@@ -24,7 +24,7 @@ where
 
 impl<F, R, C, S> crate::RowNormalizationKernel<F> for Matrix<F, R, C, S>
 where
-    F: Scalar + nalgebra::Scalar,
+    F: Scalar + crate::execution::ParallelData + nalgebra::Scalar,
     R: Dim,
     C: Dim,
     S: RawStorage<F, R, C>,
@@ -43,6 +43,8 @@ where
     fn traversal_layout(&self) -> crate::TraversalLayout {
         crate::TraversalLayout::Full
     }
+    #[cfg(feature = "parallel")]
+    crate::normalization::pipeline::source::shared_dense!(self, self.columns(0, self.ncols()));
     fn for_each_entry(
         &self,
         rows: std::ops::Range<usize>,

@@ -252,10 +252,11 @@ assuming full API or numerical parity.
   because they revisit the selected storage. See the
   [CSR and indexed-row column statistics benchmarks](benches/parallel_column_stats.md).
 
-- [ ] Carry execution policy through row normalization and ordered chains. Look
+- [x] Carry execution policy through row normalization and ordered chains. Look
   for independent work within a stage during fitting and in vector, batched,
   and weighted products. Preserve the order of fitted stages and apply the
-  saved parameters in source coordinates for views.
+  saved parameters in source coordinates for views. See the
+  [row and chain benchmarks](benches/parallel_pipelines.md).
 
 - [ ] Evaluate parallel eager conversion on large in-memory inputs. Split
   writable dense storage into disjoint regions for in-place normalization,

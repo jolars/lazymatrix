@@ -24,6 +24,12 @@ pub trait MatrixShape {
     fn nrows(&self) -> usize;
     fn ncols(&self) -> usize;
 
+    /// Return the execution restriction attached to this storage handle.
+    #[doc(hidden)]
+    fn execution_policy(&self) -> crate::Execution {
+        crate::Execution::default()
+    }
+
     /// Configure execution for this matrix and operators built from it.
     ///
     /// Pass a reference as the receiver to keep using the original matrix.
@@ -312,7 +318,7 @@ pub(crate) fn scale_output<F: super::Scalar, Y: super::VectorViewMut<F> + ?Sized
 }
 
 macro_rules! forward {
-    ($wrapper:ty, $this:ident, $inner:expr, $dispatch:ident) => {
+    ($wrapper:ty, $this:ident, $inner:expr, $dispatch:ident, $policy:expr) => {
         impl<M: MatrixShape + ?Sized> MatrixShape for $wrapper {
             fn nrows(&$this) -> usize {
                 $inner.nrows()
@@ -320,6 +326,10 @@ macro_rules! forward {
 
             fn ncols(&$this) -> usize {
                 $inner.ncols()
+            }
+
+            fn execution_policy(&$this) -> crate::Execution {
+                $policy
             }
         }
 
@@ -486,6 +496,15 @@ macro_rules! configured {
     };
 }
 
-forward!(&M, self, **self, direct);
-forward!(&mut M, self, **self, direct);
-forward!(crate::WithExecution<M>, self, self.inner, configured);
+forward!(&M, self, **self, direct, (**self).execution_policy());
+forward!(&mut M, self, **self, direct, (**self).execution_policy());
+forward!(
+    crate::WithExecution<M>,
+    self,
+    self.inner,
+    configured,
+    self.inner
+        .execution_policy()
+        .restrict(self.execution())
+        .clone()
+);

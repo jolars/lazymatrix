@@ -34,6 +34,29 @@ pub trait MatrixTraversal<F: Scalar>: MatrixShape + MatrixErrorType {
     /// Describe which entries are visited and their native ordering.
     fn traversal_layout(&self) -> TraversalLayout;
 
+    /// Borrow an infallible in-memory view for independent rectangle scans.
+    #[doc(hidden)]
+    #[cfg(feature = "parallel")]
+    fn shared_traversal<'a>(
+        &'a self,
+    ) -> Option<impl MatrixTraversal<F, Error = std::convert::Infallible> + Sync + 'a>
+    where
+        F: Send + Sync + 'a,
+    {
+        None::<UnavailableTraversal>
+    }
+
+    /// Estimate work for one native outer lane when splitting in-memory traversal.
+    #[doc(hidden)]
+    #[cfg(feature = "parallel")]
+    fn traversal_lane_work(&self, lane: usize) -> usize {
+        let _ = lane;
+        match self.traversal_layout() {
+            TraversalLayout::SparseRows => self.ncols(),
+            TraversalLayout::Full | TraversalLayout::SparseColumns => self.nrows(),
+        }
+    }
+
     /// Visit raw entries in a selected rectangle.
     ///
     /// Empty rectangles perform no reads or callbacks.
@@ -70,6 +93,36 @@ pub trait MatrixTraversal<F: Scalar>: MatrixShape + MatrixErrorType {
         Self: MatrixRead<F>,
     {
         dense_for_each_entry(self, rows, columns, visitor)
+    }
+}
+
+#[cfg(feature = "parallel")]
+struct UnavailableTraversal;
+#[cfg(feature = "parallel")]
+impl MatrixShape for UnavailableTraversal {
+    fn nrows(&self) -> usize {
+        0
+    }
+    fn ncols(&self) -> usize {
+        0
+    }
+}
+#[cfg(feature = "parallel")]
+impl MatrixErrorType for UnavailableTraversal {
+    type Error = std::convert::Infallible;
+}
+#[cfg(feature = "parallel")]
+impl<F: Scalar> MatrixTraversal<F> for UnavailableTraversal {
+    fn traversal_layout(&self) -> TraversalLayout {
+        TraversalLayout::Full
+    }
+    fn for_each_entry(
+        &self,
+        _: Range<usize>,
+        _: Range<usize>,
+        _: impl FnMut(usize, usize, F),
+    ) -> Result<(), Self::Error> {
+        unreachable!("no shared traversal is available")
     }
 }
 
@@ -122,6 +175,23 @@ macro_rules! forward {
         impl<M: MatrixTraversal<F> + ?Sized, F: Scalar> MatrixTraversal<F> for $reference {
             fn traversal_layout(&$this) -> TraversalLayout {
                 $inner.traversal_layout()
+            }
+            #[cfg(feature = "parallel")]
+            fn shared_traversal<'a>(
+                &'a $this,
+            ) -> Option<impl MatrixTraversal<F, Error = std::convert::Infallible> + Sync + 'a>
+            where
+                F: Send + Sync + 'a,
+            {
+                if $this.execution_policy().is_serial() {
+                    None
+                } else {
+                    $inner.shared_traversal()
+                }
+            }
+            #[cfg(feature = "parallel")]
+            fn traversal_lane_work(&$this, lane: usize) -> usize {
+                $inner.traversal_lane_work(lane)
             }
             fn for_each_entry(
                 &$this,

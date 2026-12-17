@@ -493,3 +493,245 @@ fn fused_f32_pipeline_preserves_saved_stages_and_coefficients() {
         approx::assert_relative_eq!(*actual, -2. * expected + 1.5, epsilon = 1e-6);
     }
 }
+
+#[cfg(all(feature = "parallel", feature = "ndarray_all"))]
+#[path = "common/backend_aliases.rs"]
+mod backend_aliases;
+
+#[cfg(all(feature = "parallel", feature = "ndarray_all"))]
+#[test]
+fn large_pipelines_preserve_fitting_products_and_view_coordinates() {
+    use backend_aliases::ndarray::Array2;
+    use lazymatrix::{
+        Execution, MatMatInto, MatTransposeMatInto, MatTransposeVecScaledInto, MatVecScaledInto,
+        RectangularProducts, WeightedColumnSumsInto, WeightedGramInto,
+    };
+
+    fn close(a: impl IntoIterator<Item = f64>, b: impl IntoIterator<Item = f64>) {
+        let (a, b): (Vec<_>, Vec<_>) = (a.into_iter().collect(), b.into_iter().collect());
+        assert_eq!(a.len(), b.len());
+        for (a, b) in a.into_iter().zip(b) {
+            approx::assert_relative_eq!(a, b, epsilon = 1e-10, max_relative = 1e-10);
+        }
+    }
+
+    fn products<O>(op: &O)
+    where
+        O: MatrixShape
+            + MatVecInto<Vec<f64>, Vec<f64>>
+            + MatTransposeVecInto<Vec<f64>, Vec<f64>>
+            + MatMatInto<f64>
+            + MatTransposeMatInto<f64>
+            + WeightedColumnSumsInto<f64>
+            + WeightedGramInto<f64>
+            + RectangularProducts<Scalar = f64>,
+        O::Error: std::fmt::Debug,
+    {
+        let serial = op.with_execution(Execution::serial());
+        let (n, p) = (op.nrows(), op.ncols());
+        let vector = |len| {
+            (0..len)
+                .map(|i| (i % 7) as f64 / 8. - 0.25)
+                .collect::<Vec<_>>()
+        };
+        let (x, weights) = (vector(p), vector(n));
+        let mut y = vec![0.; n];
+        let mut t = vec![0.; p];
+        let (mut sy, mut st) = (y.clone(), t.clone());
+        op.matvec_into(&x, &mut y).unwrap();
+        serial.matvec_into(&x, &mut sy).unwrap();
+        close(y.iter().copied(), sy.iter().copied());
+        op.mat_transpose_vec_into(&weights, &mut t).unwrap();
+        serial.mat_transpose_vec_into(&weights, &mut st).unwrap();
+        close(t.iter().copied(), st.iter().copied());
+
+        for transpose in [false, true] {
+            let (rows, depth) = if transpose { (p, n) } else { (n, p) };
+            let rhs = Array2::from_shape_fn((depth, 19), |(i, k)| ((i + k) % 17) as f64 / 32.);
+            let mut a = Array2::zeros((rows, 19));
+            let mut b = a.clone();
+            if transpose {
+                op.mat_transpose_mat_into(&rhs, &mut a).unwrap();
+                serial.mat_transpose_mat_into(&rhs, &mut b).unwrap();
+            } else {
+                op.matmat_into(&rhs, &mut a).unwrap();
+                serial.matmat_into(&rhs, &mut b).unwrap();
+            }
+            close(a.iter().copied(), b.iter().copied());
+        }
+
+        op.weighted_column_sums_into(&weights, &mut t).unwrap();
+        serial.weighted_column_sums_into(&weights, &mut st).unwrap();
+        close(t.iter().copied(), st.iter().copied());
+        let mut gram = Array2::zeros((p, p));
+        let mut expected = gram.clone();
+        op.weighted_gram_into(&weights, &mut gram).unwrap();
+        serial.weighted_gram_into(&weights, &mut expected).unwrap();
+        close(gram.iter().copied(), expected.iter().copied());
+
+        let (rows, columns) = (3..n - 2, 2..p - 1);
+        let view = lazymatrix::Submatrix::new(op, rows.clone(), columns.clone());
+        let selected_serial = lazymatrix::Submatrix::new(&serial, rows.clone(), columns.clone());
+        let (x, w) = (vector(columns.len()), vector(rows.len()));
+        let mut a = vec![0.25; rows.len()];
+        let mut b = a.clone();
+        view.matvec_scaled_into(0.75, &x, -0.5, &mut a).unwrap();
+        selected_serial
+            .matvec_scaled_into(0.75, &x, -0.5, &mut b)
+            .unwrap();
+        close(a, b);
+        let mut a = vec![0.125; columns.len()];
+        let mut b = a.clone();
+        view.mat_transpose_vec_scaled_into(-0.75, &w, 0.5, &mut a)
+            .unwrap();
+        selected_serial
+            .mat_transpose_vec_scaled_into(-0.75, &w, 0.5, &mut b)
+            .unwrap();
+        close(a, b);
+        let x = vec![0.0; columns.len()];
+        let mut a = vec![f64::NAN; rows.len()];
+        let mut b = a.clone();
+        view.matvec_scaled_into(-1.0, &x, 0.0, &mut a).unwrap();
+        selected_serial
+            .matvec_scaled_into(-1.0, &x, 0.0, &mut b)
+            .unwrap();
+        assert!(a.iter().zip(b).all(|(&a, b)| a.to_bits() == b.to_bits()));
+    }
+
+    let (n, p) = (4099, 129);
+    let source = Array2::from_shape_fn((n, p), |(i, j)| 1e12 + ((i * 3 + j * 7) % 19) as f64 / 8.);
+    let rows = RowNormalization::standardize();
+    let cols = ColumnNormalization::standardize();
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(4)
+        .build()
+        .unwrap()
+        .install(|| {
+            products(&rows.fit_apply(&source).unwrap());
+            let recipe = rows.then(cols).then(rows);
+            let automatic = recipe.fit(&source).unwrap();
+            let serial = recipe
+                .fit(&source.view().with_execution(Execution::serial()))
+                .unwrap();
+            close(
+                automatic
+                    .next()
+                    .parameters()
+                    .scales()
+                    .unwrap()
+                    .iter()
+                    .copied(),
+                serial.next().parameters().scales().unwrap().iter().copied(),
+            );
+            let validation = source.slice(backend_aliases::ndarray::s![..;-1, ..;-1]);
+            let a = automatic.view().for_new_samples(validation).unwrap();
+            let b = serial
+                .view()
+                .for_new_samples(validation.with_execution(Execution::serial()))
+                .unwrap();
+            close(
+                a.normalization()
+                    .next()
+                    .parameters()
+                    .scales()
+                    .unwrap()
+                    .iter()
+                    .copied(),
+                b.normalization()
+                    .next()
+                    .parameters()
+                    .scales()
+                    .unwrap()
+                    .iter()
+                    .copied(),
+            );
+            products(&a);
+
+            #[cfg(feature = "sprs_all")]
+            {
+                let mut sparse = backend_aliases::sprs::TriMat::new((n, p));
+                for i in 0..n {
+                    for j in 0..p {
+                        if (i * 3 + j * 7) % 10 < 6 {
+                            sparse.add_triplet(i, j, ((i + j) % 13) as f64 / 8. - 0.5);
+                        }
+                    }
+                }
+                products(&rows.fit_apply(sparse.to_csr::<usize>()).unwrap());
+                let csc = sparse.to_csc::<usize>();
+                let recipe = cols.then(ColumnNormalization::new(Centering::None, Scaling::L2));
+                let fit = recipe.fit(&csc).unwrap();
+                let expected = recipe
+                    .fit(&(&csc).with_execution(Execution::serial()))
+                    .unwrap();
+                close(
+                    fit.next().scales().unwrap().iter().copied(),
+                    expected.next().scales().unwrap().iter().copied(),
+                );
+                products(&fit.apply_frozen(csc));
+            }
+        });
+}
+
+#[cfg(feature = "parallel")]
+#[test]
+fn serial_policy_keeps_each_chain_stage_on_the_calling_thread() {
+    use lazymatrix::{Execution, MatrixOwned, WeightedGramInto};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct Probe(AtomicUsize);
+    impl MatrixShape for Probe {
+        fn nrows(&self) -> usize {
+            4109
+        }
+        fn ncols(&self) -> usize {
+            67
+        }
+    }
+    impl MatrixErrorType for Probe {
+        type Error = Infallible;
+    }
+    impl MatrixRead<f64> for Probe {
+        fn get(&self, i: usize, j: usize) -> f64 {
+            ((i * 3 + j * 7) % 17) as f64 / 8.
+        }
+        fn with_shared_read(&self, visit: &mut dyn FnMut(&(dyn MatrixRead<f64> + Sync))) {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            visit(self);
+        }
+    }
+
+    let data = Probe(AtomicUsize::new(0));
+    let rows = RowNormalization::standardize();
+    let recipe = rows.then(ColumnNormalization::standardize()).then(rows);
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(4)
+        .build()
+        .unwrap()
+        .install(|| {
+            let fit = recipe.fit(&data).unwrap();
+            let shares = data.0.swap(0, Ordering::Relaxed);
+            assert_eq!(shares, 3);
+            let serial = (&data).with_execution(Execution::serial());
+            let nested = (&serial).with_execution(Execution::default());
+            recipe.fit(&nested).unwrap();
+            fit.view().for_new_samples(&nested).unwrap();
+            assert_eq!(data.0.swap(0, Ordering::Relaxed), 0);
+
+            let op = fit.for_new_samples(&data).unwrap();
+            assert_eq!(data.0.swap(0, Ordering::Relaxed), 2);
+            let x = vec![1.; op.ncols()];
+            let mut y = vec![0.; op.nrows()];
+            (&op)
+                .with_execution(Execution::serial())
+                .matvec_into(&x, &mut y)
+                .unwrap();
+            let w = vec![1.; op.nrows()];
+            let mut gram = Dense::zeros(op.ncols(), op.ncols());
+            op.weighted_gram_with_execution(&w, &mut gram, &Execution::serial())
+                .unwrap();
+            assert_eq!(data.0.swap(0, Ordering::Relaxed), 0);
+            op.matvec_into(&x, &mut y).unwrap();
+            assert_eq!(data.0.swap(0, Ordering::Relaxed), 1);
+        });
+}

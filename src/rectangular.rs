@@ -98,8 +98,8 @@ macro_rules! row_products {
     };
 }
 
-impl<M: MatrixTraversal<F>, F: Scalar, S: AsRef<[F]>> RectangularProducts
-    for LazyMatrix<M, RowNormalizationParams<F, S>>
+impl<M: MatrixTraversal<F>, F: Scalar + crate::execution::ParallelData, S: AsRef<[F]>>
+    RectangularProducts for LazyMatrix<M, RowNormalizationParams<F, S>>
 {
     type Scalar = F;
 
@@ -125,6 +125,7 @@ pub(crate) trait ChainRectangle<M: MatrixErrorType, P: Stage> {
 impl<M, P> ChainRectangle<M, P> for Columns
 where
     P: Stage<Kind = Columns>,
+    P::Scalar: crate::execution::ParallelData,
     M: MatrixTraversal<P::Scalar>,
 {
     fn product<X: VectorView<P::Scalar> + ?Sized, Y: VectorViewMut<P::Scalar> + ?Sized>(
@@ -147,6 +148,7 @@ where
 impl<M, P> ChainRectangle<M, P> for Rows
 where
     P: Stage,
+    P::Scalar: crate::execution::ParallelData,
     M: MatrixRead<P::Scalar> + MatrixErrorType,
 {
     fn product<X: VectorView<P::Scalar> + ?Sized, Y: VectorViewMut<P::Scalar> + ?Sized>(
@@ -163,6 +165,20 @@ where
         validate(data, &rows, &columns, transpose, x, out);
         if alpha == P::Scalar::zero() {
             crate::traits::scale_output(beta, out);
+            return Ok(());
+        }
+        #[cfg(feature = "parallel")]
+        if crate::normalization::pipeline::parallel::dense_vector(
+            data,
+            rows.clone(),
+            columns.clone(),
+            transpose,
+            alpha,
+            x,
+            beta,
+            out,
+            params.shared_entry(),
+        ) {
             return Ok(());
         }
         for o in 0..out.len() {
@@ -329,7 +345,7 @@ impl<O: RectangularProducts + ?Sized> RectangularProducts for Submatrix<'_, O> {
 }
 
 macro_rules! forward {
-    ($reference:ty, $this:ident, $inner:expr) => {
+    ($reference:ty, $this:ident, $inner:expr, $execution:expr) => {
         impl<O: RectangularProducts + ?Sized> RectangularProducts for $reference {
             type Scalar = O::Scalar;
             fn rectangle_matvec_into<X, Y>(
@@ -345,7 +361,9 @@ macro_rules! forward {
                 X: VectorView<Self::Scalar> + ?Sized,
                 Y: VectorViewMut<Self::Scalar> + ?Sized,
             {
-                $inner.rectangle_matvec_into(rows, columns, alpha, x, beta, out)
+                crate::execution::with_serial_scope($execution, || {
+                    $inner.rectangle_matvec_into(rows, columns, alpha, x, beta, out)
+                })
             }
             fn rectangle_transpose_into<X, Y>(
                 &$this,
@@ -360,11 +378,13 @@ macro_rules! forward {
                 X: VectorView<Self::Scalar> + ?Sized,
                 Y: VectorViewMut<Self::Scalar> + ?Sized,
             {
-                $inner.rectangle_transpose_into(rows, columns, alpha, x, beta, out)
+                crate::execution::with_serial_scope($execution, || {
+                    $inner.rectangle_transpose_into(rows, columns, alpha, x, beta, out)
+                })
             }
         }
     };
 }
-forward!(&O, self, **self);
-forward!(&mut O, self, **self);
-forward!(crate::WithExecution<O>, self, self.inner);
+forward!(&O, self, **self, &crate::Execution::default());
+forward!(&mut O, self, **self, &crate::Execution::default());
+forward!(crate::WithExecution<O>, self, self.inner, self.execution());

@@ -7,6 +7,7 @@ use num_traits::{One, Zero};
 impl<M, P> Execute<M, P> for Columns
 where
     P: Stage<Kind = Columns>,
+    P::Scalar: crate::execution::ParallelData,
     M: Source<P::Scalar>,
 {
     fn product<X: VectorView<P::Scalar> + ?Sized, Y: VectorViewMut<P::Scalar> + ?Sized>(
@@ -27,11 +28,25 @@ where
             crate::traits::scale_output(P::Scalar::zero(), out);
             return Ok(());
         }
+        #[cfg(feature = "parallel")]
+        if try_rectangle(
+            data,
+            params.shared_entry(),
+            0..data.nrows(),
+            0..data.ncols(),
+            transpose,
+            P::Scalar::one(),
+            x,
+            P::Scalar::zero(),
+            out,
+        ) {
+            return Ok(());
+        }
         // Keep the full operator's constant coordinates visible without
         // introducing runtime fused dispatch or its temporary-output path.
         rectangle_into(
             data,
-            params,
+            |v, i, j| params.entry(v, i, j),
             0..data.nrows(),
             0..data.ncols(),
             transpose,
@@ -56,6 +71,7 @@ pub(crate) fn product_rectangle<M, P, X, Y>(
 ) -> Result<(), M::Error>
 where
     P: Stage<Kind = Columns>,
+    P::Scalar: crate::execution::ParallelData,
     M: Source<P::Scalar>,
     X: VectorView<P::Scalar> + ?Sized,
     Y: VectorViewMut<P::Scalar> + ?Sized,
@@ -84,13 +100,28 @@ where
         }
         return Ok(());
     }
+    #[cfg(feature = "parallel")]
+    if try_rectangle(
+        data,
+        params.shared_entry(),
+        rows.clone(),
+        columns.clone(),
+        transpose,
+        alpha,
+        x,
+        beta,
+        out,
+    ) {
+        return Ok(());
+    }
+    let entry = |v, i, j| params.entry(v, i, j);
     if alpha == P::Scalar::one() && beta == P::Scalar::zero() {
-        return rectangle_into(data, params, rows, columns, transpose, x, out);
+        return rectangle_into(data, entry, rows, columns, transpose, x, out);
     }
     // Keep beta's output separate from the product so alpha scales the final
     // sum, and no normalization correction follows a failed backend read.
     let mut product = vec![P::Scalar::zero(); output];
-    rectangle_into(data, params, rows, columns, transpose, x, &mut product)?;
+    rectangle_into(data, entry, rows, columns, transpose, x, &mut product)?;
     crate::traits::scale_output(beta, out);
     for (i, value) in product.into_iter().enumerate() {
         out.set(i, out.get(i) + alpha * value);
@@ -100,9 +131,9 @@ where
 
 // Full products need constant origins to eliminate per-entry coordinate offsets.
 #[inline(always)]
-fn rectangle_into<M, P, X, Y>(
+pub(crate) fn rectangle_into<M, F, X, Y>(
     data: &M,
-    params: &P,
+    entry: impl Fn(F, usize, usize) -> F,
     rows: std::ops::Range<usize>,
     columns: std::ops::Range<usize>,
     transpose: bool,
@@ -110,13 +141,13 @@ fn rectangle_into<M, P, X, Y>(
     out: &mut Y,
 ) -> Result<(), M::Error>
 where
-    P: Stage<Kind = Columns>,
-    M: Source<P::Scalar>,
-    X: VectorView<P::Scalar> + ?Sized,
-    Y: VectorViewMut<P::Scalar> + ?Sized,
+    F: crate::Scalar,
+    M: Source<F>,
+    X: VectorView<F> + ?Sized,
+    Y: VectorViewMut<F> + ?Sized,
 {
     for i in 0..out.len() {
-        out.set(i, P::Scalar::zero());
+        out.set(i, F::zero());
     }
     match data.traversal_layout() {
         super::source::Layout::Full => {
@@ -127,16 +158,16 @@ where
                 } else {
                     (i - row_start, j - column_start)
                 };
-                out.set(to, out.get(to) + params.entry(value, i, j) * x.get(from));
+                out.set(to, out.get(to) + entry(value, i, j) * x.get(from));
             })
         }
-        _ => sparse_product(data, params, rows, columns, transpose, x, out),
+        _ => sparse_product(data, entry, rows, columns, transpose, x, out),
     }
 }
 
-fn sparse_product<M, P, X, Y>(
+fn sparse_product<M, F, X, Y>(
     data: &M,
-    params: &P,
+    entry: impl Fn(F, usize, usize) -> F,
     rows: std::ops::Range<usize>,
     columns: std::ops::Range<usize>,
     transpose: bool,
@@ -144,14 +175,14 @@ fn sparse_product<M, P, X, Y>(
     out: &mut Y,
 ) -> Result<(), M::Error>
 where
-    P: Stage<Kind = Columns>,
-    M: Source<P::Scalar>,
-    X: VectorView<P::Scalar> + ?Sized,
-    Y: VectorViewMut<P::Scalar> + ?Sized,
+    F: crate::Scalar,
+    M: Source<F>,
+    X: VectorView<F> + ?Sized,
+    Y: VectorViewMut<F> + ?Sized,
 {
     let background: Vec<_> = columns
         .clone()
-        .map(|j| params.entry(P::Scalar::zero(), rows.start, j))
+        .map(|j| entry(F::zero(), rows.start, j))
         .collect();
     let sums = RangeSums::new(
         (0..x.len())
@@ -168,11 +199,7 @@ where
         sums.sum(
             start,
             end,
-            if transpose {
-                background[to]
-            } else {
-                P::Scalar::one()
-            },
+            if transpose { background[to] } else { F::one() },
         )
     };
     let outer_is_output = match data.traversal_layout() {
@@ -199,7 +226,7 @@ where
             }
             out.set(
                 to,
-                out.get(to) + gap(to, last, from) + params.entry(value, i, j) * x.get(from),
+                out.get(to) + gap(to, last, from) + entry(value, i, j) * x.get(from),
             );
             last = from + 1;
         })?;
@@ -216,7 +243,7 @@ where
         let implicit = gap(to, last[to], from);
         out.set(
             to,
-            out.get(to) + implicit + params.entry(value, i, j) * x.get(from),
+            out.get(to) + implicit + entry(value, i, j) * x.get(from),
         );
         last[to] = from + 1;
     })?;
@@ -224,6 +251,81 @@ where
         out.set(to, out.get(to) + gap(to, start, x.len()));
     }
     Ok(())
+}
+
+#[cfg(feature = "parallel")]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn try_rectangle<F: crate::Scalar + Send + Sync>(
+    data: &impl Source<F>,
+    entry: impl Fn(F, usize, usize) -> F + Sync,
+    rows: std::ops::Range<usize>,
+    columns: std::ops::Range<usize>,
+    transpose: bool,
+    alpha: F,
+    x: &(impl VectorView<F> + ?Sized),
+    beta: F,
+    out: &mut (impl VectorViewMut<F> + ?Sized),
+) -> bool {
+    use super::parallel::{map_outer, ready};
+    use crate::{TraversalLayout, normalization::parallel::MIN_ENTRIES};
+
+    if !ready(rows.len().saturating_mul(columns.len()), MIN_ENTRIES)
+        || matches!(
+            (data.traversal_layout(), transpose),
+            (TraversalLayout::SparseRows, true) | (TraversalLayout::SparseColumns, false)
+        )
+    {
+        return false;
+    }
+    let (Some(shared), Some(input)) = (data.shared_traversal(), x.contiguous_values()) else {
+        return false;
+    };
+    let (outer, inner) = if transpose {
+        (&columns, &rows)
+    } else {
+        (&rows, &columns)
+    };
+    // Sparse range sums and coalescing buffers are sized by the inner axis.
+    let scratch = outer
+        .len()
+        .saturating_add(if data.traversal_layout() == TraversalLayout::Full {
+            0
+        } else {
+            inner.len().saturating_mul(9)
+        })
+        .saturating_mul(std::mem::size_of::<F>());
+    let Some(parts) = map_outer(
+        &shared,
+        outer.clone(),
+        inner.len(),
+        MIN_ENTRIES,
+        scratch,
+        |range| {
+            let output = outer.start + range.start..outer.start + range.end;
+            let mut values = vec![F::zero(); output.len()];
+            let (r, c) = if transpose {
+                (rows.clone(), output)
+            } else {
+                (output, columns.clone())
+            };
+            rectangle_into(&shared, &entry, r, c, transpose, input, &mut values).unwrap();
+            values
+        },
+    ) else {
+        return false;
+    };
+    let values = parts.into_iter().flatten().enumerate();
+    if alpha == F::one() && beta == F::zero() {
+        for (i, value) in values {
+            out.set(i, value);
+        }
+    } else {
+        crate::traits::scale_output(beta, out);
+        for (i, value) in values {
+            out.set(i, out.get(i) + alpha * value);
+        }
+    }
+    true
 }
 
 // Summing missing ranges directly avoids subtracting almost equal background

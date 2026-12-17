@@ -106,7 +106,7 @@ macro_rules! forward {
                 scales: Option<&[F]>,
                 out: &mut Y,
             ) -> Result<(), Self::Error> {
-                $inner.row_normalized_matvec_into(x, centers, scales, out)
+                crate::execution::with_serial_scope($execution, || $inner.row_normalized_matvec_into(x, centers, scales, out))
             }
 
             fn row_normalized_transpose_into<
@@ -119,7 +119,7 @@ macro_rules! forward {
                 scales: Option<&[F]>,
                 out: &mut Y,
             ) -> Result<(), Self::Error> {
-                $inner.row_normalized_transpose_into(x, centers, scales, out)
+                crate::execution::with_serial_scope($execution, || $inner.row_normalized_transpose_into(x, centers, scales, out))
             }
         }
     };

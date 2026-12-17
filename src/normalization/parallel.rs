@@ -2,8 +2,15 @@ use std::ops::Range;
 
 use rayon::prelude::*;
 
-use crate::{Centering, ColumnNormalization, ColumnNormalizationStats, ColumnStats, Execution};
-use crate::{MatrixShape, Scalar, Scaling, execution::serial_requested};
+use crate::{Centering, ColumnNormalization, ColumnNormalizationStats, Execution};
+#[cfg(any(
+    feature = "faer_all",
+    feature = "nalgebra_all",
+    feature = "ndarray_all",
+    feature = "sprs_all"
+))]
+use crate::{ColumnStats, MatrixShape};
+use crate::{Scalar, Scaling, execution::serial_requested};
 
 const SCRATCH_BYTES: usize = 8 * 1024 * 1024;
 pub(crate) const MIN_ENTRIES: usize = 256 * 1024;
@@ -79,6 +86,12 @@ fn run_ranges<T: Send>(
         .collect()
 }
 
+#[cfg(any(
+    feature = "faer_all",
+    feature = "nalgebra_all",
+    feature = "sprs_all",
+    feature = "ndarray_all"
+))]
 pub(crate) fn map_row_ranges<T: Send>(
     rows: usize,
     work: Work,
@@ -107,13 +120,11 @@ pub(crate) fn map_row_ranges<T: Send>(
     Some(run_ranges(ranges, run))
 }
 
-#[cfg(any(feature = "faer_all", feature = "nalgebra_all", feature = "sprs_all"))]
 pub(crate) struct SparseWork {
     offsets: Vec<usize>,
     longest: usize,
 }
 
-#[cfg(any(feature = "faer_all", feature = "nalgebra_all", feature = "sprs_all"))]
 impl SparseWork {
     pub(crate) fn new(lanes: usize, stored: impl Fn(usize) -> usize) -> Self {
         let mut offsets = Vec::with_capacity(lanes + 1);
@@ -145,7 +156,6 @@ impl SparseWork {
     }
 }
 
-#[cfg(any(feature = "faer_all", feature = "nalgebra_all", feature = "sprs_all"))]
 pub(crate) fn sparse_scratch<F>(lane_width: usize) -> usize {
     // Allow for a grown entry buffer, stable-sort scratch, and a value buffer.
     lane_width
@@ -183,6 +193,12 @@ pub(crate) fn fit_parts<F: Scalar + Send, E: Send>(
     })())
 }
 
+#[cfg(any(
+    feature = "faer_all",
+    feature = "nalgebra_all",
+    feature = "ndarray_all",
+    feature = "sprs_all"
+))]
 pub(crate) fn fit_columns<M, F>(
     matrix: &M,
     spec: ColumnNormalization,
