@@ -64,6 +64,18 @@ macro_rules! check_serial {
         let y: Mat<f64> = fitted.matmat(&rhs).unwrap();
         let _: Mat<f64> = fitted.mat_transpose_mat(&y).unwrap();
 
+        let weights = vec![1.0; n];
+        let mut sums = vec![f64::NAN; p];
+        let mut squares = sums.clone();
+        fitted
+            .weighted_column_sums_and_squared_norms_into(&weights, &mut sums, &mut squares)
+            .unwrap();
+        approx::assert_abs_diff_eq!(sums[0], 0.0, epsilon = 1e-8);
+        approx::assert_abs_diff_eq!(squares[0], n as f64, epsilon = 1e-8);
+        lazymatrix::WeightedColumnSumsInto::weighted_column_sums_into(&fitted, &weights, &mut sums)
+            .unwrap();
+        approx::assert_abs_diff_eq!(sums[0], 0.0, epsilon = 1e-8);
+
         let mut gram = Mat::zeros(p, p);
         fitted.weighted_gram_into(&vec![1.; n], &mut gram).unwrap();
         approx::assert_relative_eq!(gram[(0, 0)], n as f64, epsilon = 1e-8);

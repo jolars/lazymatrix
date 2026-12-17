@@ -147,7 +147,7 @@ impl<F: Scalar + 'static> GramTile<F> {
 
 impl<F, S> crate::WeightedColumnSumsInto<F> for ArrayBase<S, Ix2>
 where
-    F: Scalar + 'static,
+    F: Scalar + crate::execution::ParallelData + 'static,
     S: Data<Elem = F>,
 {
     fn weighted_column_sums_into<W, O>(&self, weights: &W, out: &mut O) -> Result<(), Self::Error>
@@ -163,7 +163,7 @@ where
 
 impl<F, S> crate::WeightedColumnSumsKernel<F> for ArrayBase<S, Ix2>
 where
-    F: Scalar + 'static,
+    F: Scalar + crate::execution::ParallelData + 'static,
     S: Data<Elem = F>,
 {
     fn weighted_column_sums_normalized_into<W, O>(
@@ -177,9 +177,10 @@ where
         W: VectorView<F> + ?Sized,
         O: crate::VectorViewMut<F> + ?Sized,
     {
+        let matrix = self.view();
         crate::weighted_sums::dense_sums(
-            (self.nrows(), self.ncols()),
-            |i, j| self[(i, j)],
+            (matrix.nrows(), matrix.ncols()),
+            |i, j| matrix[(i, j)],
             weights,
             centers,
             scales,

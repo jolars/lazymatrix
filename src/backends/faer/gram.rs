@@ -8,6 +8,7 @@ use crate::{
     WeightedColumnSumsKernel, WeightedGramInto, WeightedGramKernel,
 };
 use faer::linalg::matmul::matmul;
+use faer::prelude::Reborrow;
 use faer::sparse::{SparseColMat, SparseColMatMut, SparseColMatRef};
 use faer::{Accum, Mat, MatMut, MatRef, Par};
 
@@ -157,7 +158,7 @@ macro_rules! impl_dense_weighted_products {
             }
         }
 
-        impl<F: Scalar> WeightedColumnSumsInto<F> for $matrix {
+        impl<F: Scalar + crate::execution::ParallelData> WeightedColumnSumsInto<F> for $matrix {
             fn weighted_column_sums_into<W, O>(
                 &self,
                 weights: &W,
@@ -171,7 +172,7 @@ macro_rules! impl_dense_weighted_products {
             }
         }
 
-        impl<F: Scalar> WeightedColumnSumsKernel<F> for $matrix {
+        impl<F: Scalar + crate::execution::ParallelData> WeightedColumnSumsKernel<F> for $matrix {
             fn weighted_column_sums_normalized_into<W, O>(
                 &self,
                 weights: &W,
@@ -183,9 +184,10 @@ macro_rules! impl_dense_weighted_products {
                 W: VectorView<F> + ?Sized,
                 O: VectorViewMut<F> + ?Sized,
             {
+                let matrix = self.as_ref();
                 crate::weighted_sums::dense_sums(
-                    (self.nrows(), self.ncols()),
-                    |i, j| self[(i, j)],
+                    (matrix.nrows(), matrix.ncols()),
+                    |i, j| matrix[(i, j)],
                     weights,
                     centers,
                     scales,
@@ -235,7 +237,7 @@ macro_rules! impl_sparse_weighted_products {
 
         impl<F> WeightedColumnSumsInto<F> for $matrix
         where
-            F: Scalar,
+            F: Scalar + crate::execution::ParallelData,
         {
             fn weighted_column_sums_into<W, O>(
                 &self,
@@ -252,7 +254,7 @@ macro_rules! impl_sparse_weighted_products {
 
         impl<F> WeightedColumnSumsKernel<F> for $matrix
         where
-            F: Scalar,
+            F: Scalar + crate::execution::ParallelData,
         {
             fn weighted_column_sums_normalized_into<W, O>(
                 &self,
@@ -265,7 +267,7 @@ macro_rules! impl_sparse_weighted_products {
                 W: VectorView<F> + ?Sized,
                 O: VectorViewMut<F> + ?Sized,
             {
-                crate::weighted_sums::sparse_sums(self, weights, centers, scales, out);
+                crate::weighted_sums::sparse_sums(&self.rb(), weights, centers, scales, out);
                 Ok(())
             }
         }

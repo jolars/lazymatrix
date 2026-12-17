@@ -30,6 +30,15 @@ fn row_scaled_csc_products() {
 
 #[cfg(feature = "parallel")]
 #[test]
+fn parallel_weighted_columns_match_serial() {
+    let sparse = build(&common::random_matrix(325, 4096, 75, 0.2));
+    let sliced = SprsCsc::try_new(sparse.slice_outer(1..74)).unwrap();
+    common::check_parallel_weighted_columns(&sliced);
+    common::check_parallel_weighted_sums(&sliced);
+}
+
+#[cfg(feature = "parallel")]
+#[test]
 fn parallel_column_fit() {
     let tm = common::random_matrix(321, 13, 11, 0.3);
     let csc = build(&tm);

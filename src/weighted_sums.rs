@@ -30,18 +30,45 @@ pub(crate) fn validate<F, W, O>(
 #[cfg(any(feature = "faer_all", feature = "ndarray_all"))]
 pub(crate) fn dense_sums<F, W, O>(
     shape: (usize, usize),
-    at: impl Fn(usize, usize) -> F,
+    at: impl Fn(usize, usize) -> F + crate::execution::ParallelData,
     weights: &W,
     centers: Option<&[F]>,
     scales: Option<&[F]>,
     out: &mut O,
 ) where
-    F: Scalar,
+    F: Scalar + crate::execution::ParallelData,
     W: VectorView<F> + ?Sized,
     O: VectorViewMut<F> + ?Sized,
 {
     let (nrows, ncols) = shape;
     validate(nrows, ncols, weights, centers, scales, out);
+    #[cfg(feature = "parallel")]
+    if crate::weighted_columns::parallel::eligible(nrows, ncols) {
+        if let Some(weights) = weights.contiguous_values() {
+            if let Some(workers) =
+                crate::weighted_columns::parallel::workers(nrows.saturating_mul(ncols), ncols)
+            {
+                use rayon::prelude::*;
+                let sums: Vec<F> = (0..ncols)
+                    .into_par_iter()
+                    .with_min_len(ncols.div_ceil(workers))
+                    .map(|j| {
+                        weights
+                            .iter()
+                            .enumerate()
+                            .map(|(i, &weight)| {
+                                crate::gram::normalize(at(i, j), j, centers, scales) * weight
+                            })
+                            .sum()
+                    })
+                    .collect();
+                for (j, sum) in sums.into_iter().enumerate() {
+                    out.set(j, sum);
+                }
+                return;
+            }
+        }
+    }
     for j in 0..ncols {
         out.set(
             j,
@@ -60,8 +87,8 @@ pub(crate) fn sparse_sums<F, M, W, O>(
     scales: Option<&[F]>,
     out: &mut O,
 ) where
-    F: Scalar,
-    M: crate::SparseColumns<F> + ?Sized,
+    F: Scalar + crate::execution::ParallelData,
+    M: crate::SparseColumns<F> + crate::execution::ParallelData + ?Sized,
     W: VectorView<F> + ?Sized,
     O: VectorViewMut<F> + ?Sized,
 {
@@ -79,41 +106,104 @@ pub(crate) fn sparse_sums<F, M, W, O>(
     let centered = (0..p).any(|j| normalize(F::zero(), j, centers, scales) != F::zero());
     let ranges = (centered && finite_weights).then(|| WeightSums::new(weights));
     let finite_ranges = ranges.as_ref().is_none_or(WeightSums::is_finite);
-    let mut scratch = None;
-    for j in 0..p {
+    let summarize = |j, weights: &_, scratch: &mut Vec<F>| {
         let (rows, values) = matrix.sparse_column(j);
-        let background = normalize(F::zero(), j, centers, scales);
-        let mut fast = finite_weights
-            && finite_ranges
-            && background.is_finite()
-            && rows.windows(2).all(|pair| pair[0] < pair[1]);
-        let mut sum = F::zero();
-        if fast {
-            let mut next = 0;
-            for (&row, &value) in rows.iter().zip(values) {
-                if next < row && background != F::zero() {
-                    sum = sum + background * ranges.as_ref().unwrap().sum(next, row);
-                }
-                sum = sum + normalize(value, j, centers, scales) * weights.get(row);
-                next = row + 1;
+        let normalize = |value| normalize(value, j, centers, scales);
+        sparse_column_sum(
+            rows,
+            values,
+            weights,
+            normalize,
+            finite_weights && finite_ranges,
+            ranges.as_ref(),
+            scratch,
+        )
+    };
+    #[cfg(feature = "parallel")]
+    if crate::weighted_columns::parallel::eligible(n, p) {
+        if let Some(weights) = weights.contiguous_values() {
+            let factor = if centered { 4 } else { 1 };
+            let mut work = 0usize;
+            let cost: Vec<_> = std::iter::once(0)
+                .chain((0..p).map(|j| {
+                    work = work.saturating_add(
+                        matrix
+                            .sparse_column(j)
+                            .0
+                            .len()
+                            .saturating_mul(factor)
+                            .saturating_add(1),
+                    );
+                    work
+                }))
+                .collect();
+            if let Some(workers) = crate::weighted_columns::parallel::workers(work, p) {
+                crate::weighted_columns::parallel::Tasks::new().reduce(
+                    workers,
+                    |job| crate::weighted_columns::parallel::boundary(&cost, workers, job),
+                    |j, scratch| {
+                        let (rows, values) = matrix.sparse_column(j);
+                        sparse_column_sum(
+                            rows,
+                            values,
+                            weights,
+                            |value| normalize(value, j, centers, scales),
+                            finite_weights && finite_ranges,
+                            ranges.as_ref(),
+                            scratch,
+                        )
+                    },
+                    |j, sum| out.set(j, sum),
+                );
+                return;
             }
-            if next < n && background != F::zero() {
-                sum = sum + background * ranges.as_ref().unwrap().sum(next, n);
-            }
-            fast = sum.is_finite();
         }
-        if !fast {
-            // Combine duplicate raw entries before normalization, and evaluate
-            // implicit zeros individually to preserve nonfinite arithmetic.
-            let column = scratch.get_or_insert_with(|| vec![F::zero(); n]);
-            column.fill(F::zero());
-            for (&row, &value) in rows.iter().zip(values) {
-                column[row] = column[row] + value;
-            }
-            sum = (0..n)
-                .map(|i| normalize(column[i], j, centers, scales) * weights.get(i))
-                .sum();
-        }
-        out.set(j, sum);
     }
+    let mut scratch = Vec::new();
+    for j in 0..p {
+        out.set(j, summarize(j, weights, &mut scratch));
+    }
+}
+
+#[cfg(any(feature = "faer_all", feature = "nalgebra_all", feature = "sprs_all"))]
+fn sparse_column_sum<F, W>(
+    rows: &[usize],
+    values: &[F],
+    weights: &W,
+    normalize: impl Fn(F) -> F,
+    finite: bool,
+    ranges: Option<&crate::weight_sums::WeightSums<F>>,
+    scratch: &mut Vec<F>,
+) -> F
+where
+    F: Scalar,
+    W: VectorView<F> + ?Sized,
+{
+    let n = weights.len();
+    let background = normalize(F::zero());
+    if finite && background.is_finite() && rows.windows(2).all(|pair| pair[0] < pair[1]) {
+        let mut sum = F::zero();
+        let mut next = 0;
+        for (&row, &value) in rows.iter().zip(values) {
+            if next < row && background != F::zero() {
+                sum = sum + background * ranges.unwrap().sum(next, row);
+            }
+            sum = sum + normalize(value) * weights.get(row);
+            next = row + 1;
+        }
+        if next < n && background != F::zero() {
+            sum = sum + background * ranges.unwrap().sum(next, n);
+        }
+        if sum.is_finite() {
+            return sum;
+        }
+    }
+    // Combine duplicate raw entries before normalization, and evaluate
+    // implicit zeros individually to preserve nonfinite arithmetic.
+    scratch.resize(n, F::zero());
+    scratch.fill(F::zero());
+    for (&row, &value) in rows.iter().zip(values) {
+        scratch[row] = scratch[row] + value;
+    }
+    (0..n).map(|i| normalize(scratch[i]) * weights.get(i)).sum()
 }

@@ -63,6 +63,14 @@ macro_rules! backend_suite {
 
             #[cfg(feature = "parallel")]
             #[test]
+            fn parallel_weighted_columns_match_serial() {
+                let matrix = Array2::from_shape_fn((4096, 73), |(i, j)| ((i + j) % 17) as f64);
+                common::check_parallel_weighted_columns(&matrix);
+                common::check_parallel_weighted_sums(&matrix);
+            }
+
+            #[cfg(feature = "parallel")]
+            #[test]
             fn parallel_column_fit() {
                 let tm = common::random_matrix(321, 13, 11, 0.3);
                 common::check_parallel_column_fit(&build(&tm).slice(s![..;-2, ..;-2]));

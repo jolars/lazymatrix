@@ -71,6 +71,123 @@ impl lazymatrix::MatrixWrite<f64> for GramOutput {
 }
 
 #[cfg(feature = "parallel")]
+pub fn check_parallel_weighted_columns<M>(matrix: &M)
+where
+    M: RawColumns<f64> + lazymatrix::MatrixErrorType + Sync,
+{
+    use lazymatrix::{Execution, WeightedColumnWorkspace};
+
+    let (n, p) = (matrix.nrows(), matrix.ncols());
+    let indices: Vec<_> = (0..p).rev().chain((0..p).step_by(2)).collect();
+    let centers: Vec<_> = (0..p)
+        .map(|j| if j % 3 == 0 { 0.0 } else { 0.25 })
+        .collect();
+    let scales: Vec<_> = (0..p)
+        .map(|j| if j % 3 == 0 { -2.0 } else { 1.5 })
+        .collect();
+    let assert_same = |actual: &[f64], expected: &[f64]| {
+        assert_eq!(actual.len(), expected.len());
+        for (&actual, &expected) in actual.iter().zip(expected) {
+            if expected.is_nan() {
+                assert!(actual.is_nan());
+            } else {
+                assert_eq!(actual.to_bits(), expected.to_bits());
+            }
+        }
+    };
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(3)
+        .build()
+        .unwrap();
+    pool.install(|| {
+        let serial = matrix.with_execution(Execution::serial());
+        let reference =
+            LazyMatrix::from_column_parts(serial, Some(centers.clone()), Some(scales.clone()));
+        let parallel = LazyMatrix::from_column_parts(matrix, Some(centers), Some(scales));
+        let mut workspace = WeightedColumnWorkspace::new();
+        let mut weights = vec![0.0; n];
+        let mut sums = vec![f64::NAN; p];
+        let mut squares = sums.clone();
+        let mut expected_sums = sums.clone();
+        let mut expected_squares = sums.clone();
+        for (mixed, nonfinite) in [(false, false), (true, false), (false, true), (false, false)] {
+            for (i, weight) in weights.iter_mut().enumerate() {
+                *weight = if mixed {
+                    (i % 7) as f64 - 2.0
+                } else {
+                    (1 + i % 7) as f64 / 8.0
+                };
+            }
+            if nonfinite {
+                weights[n / 2] = f64::INFINITY;
+            }
+            reference
+                .weighted_column_sums_and_squared_norms_into(
+                    &weights,
+                    &mut expected_sums,
+                    &mut expected_squares,
+                )
+                .unwrap();
+            parallel
+                .weighted_column_sums_and_squared_norms_with_workspace(
+                    &weights,
+                    &mut sums,
+                    &mut squares,
+                    &mut workspace,
+                )
+                .unwrap();
+            assert_same(&sums, &expected_sums);
+            assert_same(&squares, &expected_squares);
+            let mut selected_sums = vec![f64::NAN; indices.len()];
+            let mut selected_squares = selected_sums.clone();
+            let selection = parallel.select_columns(&indices);
+            selection
+                .weighted_column_sums_and_squared_norms_with_workspace(
+                    &weights,
+                    &mut selected_sums,
+                    &mut selected_squares,
+                    &mut workspace,
+                )
+                .unwrap();
+            let expected_selected_sums: Vec<_> = indices.iter().map(|&j| sums[j]).collect();
+            let expected_selected_squares: Vec<_> = indices.iter().map(|&j| squares[j]).collect();
+            assert_same(&selected_sums, &expected_selected_sums);
+            assert_same(&selected_squares, &expected_selected_squares);
+            selected_sums.fill(f64::NAN);
+            selection
+                .weighted_column_sums_with_workspace(&weights, &mut selected_sums, &mut workspace)
+                .unwrap();
+            assert_same(&selected_sums, &expected_selected_sums);
+        }
+    });
+}
+
+#[cfg(feature = "parallel")]
+pub fn check_parallel_weighted_sums<M>(matrix: &M)
+where
+    M: lazymatrix::WeightedColumnSumsKernel<f64> + Sync,
+{
+    use lazymatrix::{Execution, WeightedColumnSumsInto};
+    let (n, p) = (matrix.nrows(), matrix.ncols());
+    let weights: Vec<_> = (0..n).map(|i| (1 + i % 7) as f64 / 8.0).collect();
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(3)
+        .build()
+        .unwrap();
+    pool.install(|| {
+        let op = LazyMatrix::from_column_parts(matrix, Some(vec![0.25; p]), Some(vec![2.0; p]));
+        let serial = (&op).with_execution(Execution::serial());
+        let mut actual = vec![f64::NAN; p];
+        let mut expected = actual.clone();
+        op.weighted_column_sums_into(&weights, &mut actual).unwrap();
+        serial
+            .weighted_column_sums_into(&weights, &mut expected)
+            .unwrap();
+        assert_eq!(actual, expected);
+    });
+}
+
+#[cfg(feature = "parallel")]
 pub fn parallel_csr_data() -> (usize, usize, Vec<usize>, Vec<usize>, Vec<f64>) {
     let (n, p) = (1027, 1024);
     let mut offsets = vec![0];
@@ -2891,7 +3008,7 @@ pub fn run_column_reductions_suite<F, M, V>(
     build: impl Fn(&[F]) -> M,
     to_vector: impl Fn(&[F]) -> V,
 ) where
-    F: lazymatrix::Scalar + approx::RelativeEq<Epsilon = F>,
+    F: lazymatrix::Scalar + Send + Sync + approx::RelativeEq<Epsilon = F>,
     M: RawColumns<F> + lazymatrix::MatrixErrorType,
     V: VectorView<F>,
 {
@@ -3111,7 +3228,7 @@ pub fn run_reversed_column_reductions_suite<F, M, V>(
     build: impl Fn(&[F]) -> M,
     to_vector: impl Fn(&[F]) -> V,
 ) where
-    F: lazymatrix::Scalar + approx::RelativeEq<Epsilon = F>,
+    F: lazymatrix::Scalar + approx::RelativeEq<Epsilon = F> + Send + Sync,
     M: RawColumns<F> + lazymatrix::MatrixErrorType,
     V: VectorView<F>,
 {

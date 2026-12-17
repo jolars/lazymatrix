@@ -172,6 +172,14 @@ where
         assert!(j < self.ncols(), "column index out of bounds");
         self.column(j)
     }
+
+    #[cfg(feature = "parallel")]
+    fn shared_columns<'a>(&'a self) -> Option<impl RawColumns<F> + Sync + 'a>
+    where
+        F: Send + Sync + 'a,
+    {
+        Some(self.view())
+    }
 }
 
 impl<F, S> MatVec<Array1<F>> for ArrayBase<S, Ix2>

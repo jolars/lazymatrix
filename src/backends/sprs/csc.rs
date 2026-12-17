@@ -80,6 +80,12 @@ where
             Err(matrix)
         }
     }
+
+    pub(super) fn borrowed(&self) -> SprsCsc<sprs::CsMatViewI<'_, F, I, Iptr>> {
+        SprsCsc {
+            inner: self.inner.view(),
+        }
+    }
 }
 
 impl<M> SprsCsc<M> {
@@ -140,6 +146,14 @@ where
         self.inner
             .outer_view(j)
             .expect("column index out of bounds")
+    }
+
+    #[cfg(feature = "parallel")]
+    fn shared_columns<'a>(&'a self) -> Option<impl RawColumns<F> + Sync + 'a>
+    where
+        F: Send + Sync + 'a,
+    {
+        Some(self.borrowed())
     }
 }
 

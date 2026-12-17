@@ -58,6 +58,14 @@ macro_rules! impl_storage {
                 let (rows, values) = self.sparse_column(j);
                 SparseColumnRef::new(rows, values, self.nrows())
             }
+
+            #[cfg(feature = "parallel")]
+            fn shared_columns<'a>(&'a self) -> Option<impl RawColumns<F> + Sync + 'a>
+            where
+                F: Send + Sync + 'a,
+            {
+                Some(self.rb())
+            }
         }
     };
 }

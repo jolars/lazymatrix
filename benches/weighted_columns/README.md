@@ -108,3 +108,91 @@ done
 
 The [raw samples](samples.csv) include elapsed nanoseconds and the iteration
 count for each Criterion sample.
+
+## Parallel reductions and IRLS fits
+
+The parallel kernel benchmark uses a centered, scaled 8,192 × 256 design with
+sprs CSC at a nominal 8% density or row-major ndarray storage. It measures the
+fused reduction on the full design and on a reversed selection of 128 columns.
+Each call reuses its outputs and workspace, and the sparse timing includes
+building and sharing the weight range sums.
+
+The table gives medians in microseconds over 20 Criterion samples from the
+final kernel run with Rust 1.98.1, ndarray 0.17.2, and sprs 0.11.6. Timings
+varied across runs on the shared machine. Dense reductions were fastest with
+eight workers in this run, and CSC reductions were fastest with four.
+
+| Reduction | 1 worker | 2 workers | 4 workers | 8 workers |
+| --- | ---: | ---: | ---: | ---: |
+| Dense, full | 3,149.1 | 1,724.0 | 989.4 | 856.0 |
+| Dense, selected | 2,046.7 | 953.3 | 534.3 | 463.2 |
+| CSC, full | 1,024.3 | 674.7 | 350.9 | 367.7 |
+| CSC, selected | 497.1 | 320.7 | 202.2 | 272.1 |
+
+The parallel fit benchmark uses Shrinkage
+`94c4d6547bf7327061dec32555c09ad63ec238d7` with faer 0.24.4 and Rust 1.100.1.
+It fits centered, scaled 8,192 × 128 binomial designs with elastic net and
+includes preprocessing. The dense and CSC full-sweep cases disable working
+sets. The CSC working-set case uses Shrinkage's default configuration.
+All fits are independently checked for convergence, objective, and KKT
+violation. One-worker cases explicitly select `Execution::serial()`.
+
+Both benchmarks ran on cores 4–11 of an AMD Ryzen 9 7900. The complete-fit
+times are medians with interquartile ranges from two 20-sample runs per build.
+The baseline has the same LazyMatrix worker budget and runs the weighted column
+reductions serially. The eight-worker builds saved 4% on the dense full sweep
+and 6% on the CSC full sweep in this fixture. The CSC working-set medians were
+within 1% at eight workers.
+
+| Complete fit | Baseline, 8 workers (ms) | Parallel, 8 workers (ms) |
+| --- | ---: | ---: |
+| Dense, full sweeps | 62.18 [61.21, 63.63] | 59.74 [58.33, 60.54] |
+| CSC, full sweeps | 19.83 [19.56, 20.41] | 18.58 [18.47, 22.74] |
+| CSC, working sets | 5.70 [5.62, 8.48] | 5.69 [5.66, 5.75] |
+
+Full sweeps took five IRLS iterations and 130 coordinate sweeps. The
+working-set fit took six iterations and 139 sweeps. The independent KKT
+violations were at most `9.45e-7` across both builds and all worker counts.
+
+### Reproduce the parallel comparison
+
+Run the kernel benchmark from LazyMatrix.
+
+```sh
+devenv shell -- taskset -c 4-11 cargo bench --locked \
+  --features parallel,sprs_v0_11,ndarray_v0_17 --bench weighted_columns \
+  -- parallel/ --warm-up-time 0.3 --measurement-time 0.8 --sample-size 20 --noplot
+```
+
+For the full fits, use Shrinkage's Rust 1.100.1 toolchain. Enable Rayon in
+LazyMatrix and the harness through a feature in the archived Shrinkage
+manifest. Shrinkage's solver runs serially in both builds.
+
+```sh
+matrix=$PWD
+scratch=$(mktemp -d)
+mkdir "$scratch/lazymatrix-base" "$scratch/shrinkage"
+git archive 58f85a76daa1d9e4f83e3d86eea7349b1cf5d4c3 \
+  | tar -xf - -C "$scratch/lazymatrix-base"
+git -C ../shrinkage archive 94c4d6547bf7327061dec32555c09ad63ec238d7 \
+  | tar -xf - -C "$scratch/shrinkage"
+cp benches/weighted_columns/check_irls.rs "$scratch/shrinkage/examples/"
+sed -i '/^\[features\]$/a parallel-weighted-bench = ["dep:rayon", "lazymatrix/parallel"]' \
+  "$scratch/shrinkage/Cargo.toml"
+for build in base parallel; do
+  upstream=$matrix
+  if [ "$build" = base ]; then upstream=$scratch/lazymatrix-base; fi
+  (
+    cd "$scratch/shrinkage"
+    cargo build --release --example check_irls \
+      --features faer_v0_24,parallel-weighted-bench --target-dir "$scratch/$build" \
+      --config "patch.crates-io.lazymatrix.path='$upstream'"
+  )
+done
+for run in base1 parallel1 parallel2 base2; do
+  build=${run%?}
+  CRITERION_HOME="$scratch/$run" taskset -c 4-11 \
+    "$scratch/$build/release/examples/check_irls" --bench parallel_irls \
+    --warm-up-time 0.3 --measurement-time 0.8 --sample-size 20 --noplot
+done
+```

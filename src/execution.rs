@@ -161,19 +161,19 @@ impl<M: MatrixRead<F> + ?Sized, F: Scalar> MatrixRead<F> for WithExecution<M> {
     }
 }
 
-// Vector traits delegate through several operator layers, including normalization
+// Product and reduction traits delegate through several operator layers, including normalization
 // and reference adapters. Keep their policy for the duration of synchronous
 // dispatch so every backend call observes an enclosing serial restriction.
-pub(crate) fn vector_product<T>(execution: &Execution, product: impl FnOnce() -> T) -> T {
+pub(crate) fn with_serial_scope<T>(execution: &Execution, product: impl FnOnce() -> T) -> T {
     #[cfg(feature = "parallel")]
     if execution.is_serial() {
         struct Restore(bool);
         impl Drop for Restore {
             fn drop(&mut self) {
-                SERIAL_VECTOR_PRODUCT.set(self.0);
+                FORCE_SERIAL.set(self.0);
             }
         }
-        let _restore = Restore(SERIAL_VECTOR_PRODUCT.replace(true));
+        let _restore = Restore(FORCE_SERIAL.replace(true));
         return product();
     }
     let _ = execution;
@@ -182,7 +182,12 @@ pub(crate) fn vector_product<T>(execution: &Execution, product: impl FnOnce() ->
 
 #[cfg(feature = "parallel")]
 std::thread_local! {
-    static SERIAL_VECTOR_PRODUCT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static FORCE_SERIAL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(feature = "parallel")]
+pub(crate) fn serial_requested() -> bool {
+    FORCE_SERIAL.get()
 }
 
 #[cfg(all(
@@ -195,7 +200,7 @@ std::thread_local! {
     )
 ))]
 pub(crate) fn vector_workers(work: usize, outputs: usize) -> Option<usize> {
-    if outputs < 2 || work < 256 * 1024 || SERIAL_VECTOR_PRODUCT.get() {
+    if outputs < 2 || work < 256 * 1024 || serial_requested() {
         return None;
     }
     let workers = rayon::current_num_threads()
@@ -244,26 +249,11 @@ pub(crate) fn for_each_weighted_output<F: Send>(
 }
 
 // Only the data shared with Rayon workers needs thread-safe bounds.
-#[cfg(any(
-    feature = "faer_all",
-    feature = "ndarray_all",
-    feature = "nalgebra_all",
-    feature = "sprs_all"
-))]
-mod bounds {
-    #[cfg(feature = "parallel")]
-    pub(crate) trait ParallelData: Send + Sync {}
-    #[cfg(feature = "parallel")]
-    impl<T: Send + Sync + ?Sized> ParallelData for T {}
-    #[cfg(not(feature = "parallel"))]
-    pub(crate) trait ParallelData {}
-    #[cfg(not(feature = "parallel"))]
-    impl<T: ?Sized> ParallelData for T {}
-}
-#[cfg(any(
-    feature = "faer_all",
-    feature = "ndarray_all",
-    feature = "nalgebra_all",
-    feature = "sprs_all"
-))]
-pub(crate) use bounds::ParallelData;
+#[cfg(feature = "parallel")]
+pub trait ParallelData: Send + Sync {}
+#[cfg(feature = "parallel")]
+impl<T: Send + Sync + ?Sized> ParallelData for T {}
+#[cfg(not(feature = "parallel"))]
+pub trait ParallelData {}
+#[cfg(not(feature = "parallel"))]
+impl<T: ?Sized> ParallelData for T {}

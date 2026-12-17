@@ -274,8 +274,9 @@
 //!   CSR orientation for borrowed rows.
 //! * `zarrs` — synchronous chunked `ZarrMatrix` arrays over `Vec`, with
 //!   fallible products and statistics. Supports `f32` and `f64`.
-//! * `parallel` — enables Rayon for eligible column fits, weighted Gram
-//!   products, selected matrix–vector products, and dense faer batched products.
+//! * `parallel` — enables Rayon for eligible column fits, weighted column
+//!   reductions and Gram products, selected matrix–vector products, and dense
+//!   batched products.
 //!
 //! Unversioned features select the newest supported release. Use a versioned
 //! feature to stay on a particular release line:
@@ -309,6 +310,10 @@
 //! products, packing bounded panels of the right-hand side. Faer can also use
 //! Rayon for dense batches without lazy centering, depending on the kernel and
 //! workload. Faer sparse batched products run serially.
+//! Large fused weighted column sums and squared norms can run in parallel on
+//! dense faer, nalgebra, and ndarray and on CSC faer, nalgebra, and sprs, even
+//! when operating on an indexed column selection. Workers share the weights
+//! and the range sums used for centered sparse columns.
 //! Large weighted Gram products can distribute output tiles across Rayon workers.
 //! This applies to dense faer and ndarray, CSC from faer, nalgebra, and sprs,
 //! and CSR through `SprsCsr`. With a matching ndarray BLAS feature, the BLAS

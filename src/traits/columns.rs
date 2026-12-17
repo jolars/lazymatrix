@@ -91,6 +91,44 @@ pub trait RawColumns<F: Scalar>: MatrixShape {
         Self: 'a;
 
     fn raw_column(&self, j: usize) -> Self::Column<'_>;
+
+    /// Borrow the same raw columns through a view that can be shared with workers.
+    ///
+    /// The default keeps custom matrices on the serial path. Implementations
+    /// should borrow in constant time without gathering or copying.
+    #[cfg(feature = "parallel")]
+    #[doc(hidden)]
+    fn shared_columns<'a>(&'a self) -> Option<impl RawColumns<F> + Sync + 'a>
+    where
+        F: Send + Sync + 'a,
+    {
+        None::<UnavailableColumns<F>>
+    }
+}
+
+#[cfg(feature = "parallel")]
+struct UnavailableColumns<F>(std::marker::PhantomData<F>);
+
+#[cfg(feature = "parallel")]
+impl<F> MatrixShape for UnavailableColumns<F> {
+    fn nrows(&self) -> usize {
+        0
+    }
+    fn ncols(&self) -> usize {
+        0
+    }
+}
+
+#[cfg(feature = "parallel")]
+impl<F: Scalar> RawColumns<F> for UnavailableColumns<F> {
+    type Column<'a>
+        = crate::SparseColumnRef<'a, F>
+    where
+        Self: 'a;
+
+    fn raw_column(&self, _: usize) -> Self::Column<'_> {
+        unreachable!("no shared column view is available")
+    }
 }
 
 /// Operations on one logical, possibly normalized column.
@@ -166,7 +204,7 @@ pub trait SparseColumns<F: Scalar>: MatrixShape {
 }
 
 macro_rules! forward {
-    ($wrapper:ty, $this:ident, $inner:expr) => {
+    ($wrapper:ty, $this:ident, $inner:expr, $serial:expr) => {
         impl<M, F> RawColumns<F> for $wrapper
         where
             M: RawColumns<F> + ?Sized,
@@ -179,6 +217,14 @@ macro_rules! forward {
 
             fn raw_column(&$this, j: usize) -> Self::Column<'_> {
                 $inner.raw_column(j)
+            }
+
+            #[cfg(feature = "parallel")]
+            fn shared_columns<'a>(&'a $this) -> Option<impl RawColumns<F> + Sync + 'a>
+            where
+                F: Send + Sync + 'a,
+            {
+                if $serial { None } else { $inner.shared_columns() }
             }
         }
 
@@ -208,6 +254,11 @@ macro_rules! forward {
         }
     };
 }
-forward!(&M, self, **self);
-forward!(&mut M, self, **self);
-forward!(crate::WithExecution<M>, self, self.inner);
+forward!(&M, self, **self, false);
+forward!(&mut M, self, **self, false);
+forward!(
+    crate::WithExecution<M>,
+    self,
+    self.inner,
+    self.execution().is_serial()
+);

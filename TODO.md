@@ -199,7 +199,7 @@ assuming full API or numerical parity.
 
 ## Parallel execution
 
-- [ ] Parallelize weighted column sums and squared norms on dense and CSC
+- [x] Parallelize weighted column sums and squared norms on dense and CSC
   designs, including indexed column selections. Share weight metadata and
   any range sums across workers so centered sparse columns can account for
   implicit zeros. Measure complete IRLS fits as well as the reductions. See

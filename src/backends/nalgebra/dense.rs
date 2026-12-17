@@ -166,6 +166,14 @@ where
         assert!(j < self.ncols(), "column index out of bounds");
         self.column(j)
     }
+
+    #[cfg(feature = "parallel")]
+    fn shared_columns<'a>(&'a self) -> Option<impl RawColumns<F> + Sync + 'a>
+    where
+        F: Send + Sync + 'a,
+    {
+        Some(self.columns(0, self.ncols()))
+    }
 }
 
 impl<F, R, C, S> MatVec<DVector<F>> for Matrix<F, R, C, S>

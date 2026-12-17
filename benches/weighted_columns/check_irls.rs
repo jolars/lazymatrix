@@ -2,10 +2,14 @@
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use faer::Mat;
+#[cfg(feature = "parallel-weighted-bench")]
+use shrinkage::PenalizedProblem;
+#[cfg(not(feature = "parallel-weighted-bench"))]
+use shrinkage::Problem as PenalizedProblem;
 use shrinkage::lazymatrix::{ColumnStats, RawColumns};
 use shrinkage::{
-    Binomial, Centering, ElasticNet, Irls, IrlsFit, Normalization, Probit, Problem,
-    QuadraticModelDatafit, Scaling, Termination,
+    Binomial, Centering, ElasticNet, Irls, IrlsFit, Normalization, Probit, QuadraticModelDatafit,
+    Scaling, Termination,
 };
 use std::f64::consts::{PI, SQRT_2};
 use std::hint::black_box;
@@ -82,7 +86,7 @@ fn audit(x: &Mat<f64>, y: &[f64], fit: &IrlsFit, penalty: ElasticNet, probit: bo
 fn measure<M, D>(
     c: &mut Criterion,
     name: &str,
-    problem: Problem<&M, D, ElasticNet>,
+    problem: PenalizedProblem<&M, D, ElasticNet>,
     check: impl FnOnce(&IrlsFit) -> (f64, f64),
 ) where
     M: RawColumns<f64> + ColumnStats<f64>,
@@ -113,27 +117,81 @@ fn benchmark(c: &mut Criterion) {
     measure(
         c,
         "logit_dense",
-        Problem::new(&dense, binomial, penalty),
+        PenalizedProblem::new(&dense, binomial, penalty),
         |fit| audit(&dense, &y, fit, penalty, false),
     );
     measure(
         c,
         "logit_csc_centered",
-        Problem::new(&csc, binomial, penalty),
+        PenalizedProblem::new(&csc, binomial, penalty),
         |fit| audit(&dense, &y, fit, penalty, false),
     );
     measure(
         c,
         "logit_csc_zero_background",
-        Problem::new(&csc, binomial, penalty).normalize(uncentered),
+        PenalizedProblem::new(&csc, binomial, penalty).normalize(uncentered),
         |fit| audit(&dense, &y, fit, penalty, false),
     );
     measure(
         c,
         "probit_csc_centered",
-        Problem::new(&csc, binomial.with_link(Probit), penalty),
+        PenalizedProblem::new(&csc, binomial.with_link(Probit), penalty),
         |fit| audit(&dense, &y, fit, penalty, true),
     );
+    #[cfg(feature = "parallel-weighted-bench")]
+    benchmark_parallel(c);
+}
+
+#[cfg(feature = "parallel-weighted-bench")]
+fn benchmark_parallel(c: &mut Criterion) {
+    use shrinkage::lazymatrix::{Execution, MatrixShape};
+
+    fn measure<M>(
+        c: &mut Criterion,
+        name: &str,
+        dense: &Mat<f64>,
+        x: &M,
+        y: &[f64],
+        working_sets: bool,
+    ) where
+        M: RawColumns<f64> + ColumnStats<f64> + Sync,
+    {
+        let penalty = ElasticNet::from_alpha(0.03, 0.8);
+        let solver = Irls::new().working_sets(working_sets);
+        let mut group = c.benchmark_group(format!("parallel_irls/{name}"));
+        for workers in [1, 2, 4, 8] {
+            let pool = rayon::ThreadPoolBuilder::new()
+                .num_threads(workers)
+                .build()
+                .unwrap();
+            let execution = if workers == 1 {
+                Execution::serial()
+            } else {
+                Execution::default()
+            };
+            let design = x.with_execution(execution);
+            let problem = PenalizedProblem::new(&design, Binomial::new(y), penalty);
+            let fit = pool.install(|| problem.fit_with(&solver).unwrap());
+            let (objective, kkt) = audit(dense, y, &fit, penalty, false);
+            eprintln!(
+                "fit,parallel_irls/{name}/{workers},{},{},{objective:.16e},{kkt:.16e}",
+                fit.iterations(),
+                fit.coordinate_sweeps(),
+            );
+            group.bench_function(workers.to_string(), |b| {
+                pool.install(|| {
+                    b.iter(|| black_box(&problem).fit_with(black_box(&solver)).unwrap());
+                });
+            });
+        }
+        group.finish();
+    }
+
+    let (dense, csc, latent) = fixture::dataset(8192, 128);
+    let y = binomial::responses(&latent);
+    measure(c, "dense_full_sweeps", &dense, &dense, &y, false);
+    measure(c, "csc_full_sweeps", &dense, &csc, &y, false);
+    measure(c, "csc_working_sets", &dense, &csc, &y, true);
 }
 
 criterion_group!(benches, benchmark);

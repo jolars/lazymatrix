@@ -8,12 +8,14 @@ use super::{MatrixErrorType, MatrixShape, Scalar, VectorView, VectorViewMut};
 /// Signed and nonfinite weights are preserved, including IEEE operations on
 /// implicit zeros. Empty sums are zero. Every output entry is overwritten.
 ///
-/// Dense ndarray and faer take O(nrows * ncols) work and constant scratch space.
+/// Serial dense ndarray and faer take O(nrows * ncols) work and constant scratch space.
 /// Canonical finite CSC inputs take O(nrows + ncols + nnz) work without
 /// centering, or O(nrows + ncols + nnz * log(nrows + 1)) with centering.
 /// Centered CSC uses O(nrows) scratch. Noncanonical columns or nonfinite
 /// arithmetic may require O(nrows * ncols + nnz) work and one working column.
-/// No full design matrix is materialized.
+/// No full design matrix is materialized. With `parallel`, eligible dense and
+/// CSC reductions with contiguous weights use the active Rayon pool. Sparse
+/// workers share the weight range sums and can each use one working column.
 ///
 /// Row normalization and column-only chains use [`super::MatrixTraversal`];
 /// mixed and row-only chains use [`super::MatrixRead`] and [`MatrixErrorType`].
@@ -63,14 +65,14 @@ pub trait WeightedColumnSumsKernel<F: Scalar>: MatrixShape + MatrixErrorType {
 }
 
 macro_rules! forward {
-    ($wrapper:ty, $this:ident, $inner:expr) => {
+    ($wrapper:ty, $this:ident, $inner:expr, $execution:expr) => {
         impl<M: WeightedColumnSumsInto<F> + ?Sized, F: Scalar> WeightedColumnSumsInto<F> for $wrapper {
             fn weighted_column_sums_into<W, O>(&$this, weights: &W, out: &mut O) -> Result<(), Self::Error>
             where
                 W: VectorView<F> + ?Sized,
                 O: VectorViewMut<F> + ?Sized,
             {
-                $inner.weighted_column_sums_into(weights, out)
+                crate::execution::with_serial_scope($execution, || $inner.weighted_column_sums_into(weights, out))
             }
         }
 
@@ -86,11 +88,11 @@ macro_rules! forward {
                 W: VectorView<F> + ?Sized,
                 O: VectorViewMut<F> + ?Sized,
             {
-                $inner.weighted_column_sums_normalized_into(weights, centers, scales, out)
+                crate::execution::with_serial_scope($execution, || $inner.weighted_column_sums_normalized_into(weights, centers, scales, out))
             }
         }
     };
 }
-forward!(&M, self, **self);
-forward!(&mut M, self, **self);
-forward!(crate::WithExecution<M>, self, self.inner);
+forward!(&M, self, **self, &crate::Execution::default());
+forward!(&mut M, self, **self, &crate::Execution::default());
+forward!(crate::WithExecution<M>, self, self.inner, self.execution());

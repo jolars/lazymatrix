@@ -83,7 +83,7 @@ where
 impl<F, IP, IS, DS, Iptr> WeightedColumnSumsInto<F>
     for SprsCsc<CsMatBase<F, usize, IP, IS, DS, Iptr>>
 where
-    F: Scalar,
+    F: Scalar + crate::execution::ParallelData,
     Iptr: SpIndex,
     IP: Deref<Target = [Iptr]>,
     IS: Deref<Target = [usize]>,
@@ -101,7 +101,7 @@ where
 impl<F, IP, IS, DS, Iptr> WeightedColumnSumsKernel<F>
     for SprsCsc<CsMatBase<F, usize, IP, IS, DS, Iptr>>
 where
-    F: Scalar,
+    F: Scalar + crate::execution::ParallelData,
     Iptr: SpIndex,
     IP: Deref<Target = [Iptr]>,
     IS: Deref<Target = [usize]>,
@@ -118,7 +118,7 @@ where
         W: VectorView<F> + ?Sized,
         O: VectorViewMut<F> + ?Sized,
     {
-        crate::weighted_sums::sparse_sums(self, weights, centers, scales, out);
+        crate::weighted_sums::sparse_sums(&self.borrowed(), weights, centers, scales, out);
         Ok(())
     }
 }

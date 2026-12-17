@@ -4,6 +4,9 @@ use crate::{
     VectorView, VectorViewMut,
 };
 
+#[cfg(feature = "parallel")]
+pub(crate) mod parallel;
+
 /// Reusable scratch for weighted column sums and squared norms.
 ///
 /// The workspace grows as needed and retains its capacity between calls.
@@ -11,6 +14,10 @@ use crate::{
 pub struct WeightedColumnWorkspace<F> {
     ranges: WeightSums<F>,
     column: Vec<F>,
+    #[cfg(feature = "parallel")]
+    cost: Vec<usize>,
+    #[cfg(feature = "parallel")]
+    tasks: parallel::Tasks<F, Totals<F>>,
 }
 
 impl<F> WeightedColumnWorkspace<F> {
@@ -19,6 +26,10 @@ impl<F> WeightedColumnWorkspace<F> {
         Self {
             ranges: WeightSums::empty(),
             column: Vec::new(),
+            #[cfg(feature = "parallel")]
+            cost: Vec::new(),
+            #[cfg(feature = "parallel")]
+            tasks: parallel::Tasks::new(),
         }
     }
 }
@@ -32,7 +43,7 @@ impl<F> Default for WeightedColumnWorkspace<F> {
 impl<M, F, S> LazyMatrix<M, ColumnNormalizationParams<F, S>>
 where
     M: RawColumns<F> + MatrixErrorType,
-    F: Scalar,
+    F: Scalar + crate::execution::ParallelData,
     S: AsRef<[F]>,
 {
     /// Compute weighted sums and squared norms of all logical columns together.
@@ -51,6 +62,13 @@ where
     /// for larger ranges. Mixed-sign weights and exceptional arithmetic in a
     /// gap use direct accumulation. Noncanonical columns coalesce raw
     /// duplicates in one reusable O(nrows) buffer.
+    ///
+    /// With the `parallel` feature, thread-safe scalars on supported dense and
+    /// CSC backends can reduce large selections in the active Rayon pool when
+    /// the weights are contiguous. Workers share the sparse weight metadata
+    /// and range sums. Each worker may need one working column for duplicates.
+    /// Attach [`crate::Execution::serial()`] to the source before applying
+    /// normalization to run these reductions on the calling thread.
     ///
     /// Use [`Self::weighted_column_sums_and_squared_norms_with_workspace`]
     /// to retain scratch across calls.
@@ -106,7 +124,7 @@ where
             ncols,
             "squared norms length must equal column count"
         );
-        summarize_columns(self, 0..ncols, weights, workspace, |j, sum, squares| {
+        summarize_columns(self, None, weights, workspace, |j, sum, squares| {
             sums.set(j, sum);
             squared_norms.set(j, squares);
         });
@@ -116,49 +134,175 @@ where
 
 pub(crate) fn summarize_columns<M, F, S, W>(
     matrix: &LazyMatrix<M, ColumnNormalizationParams<F, S>>,
-    columns: impl IntoIterator<Item = usize>,
+    columns: Option<&[usize]>,
     weights: &W,
     workspace: &mut WeightedColumnWorkspace<F>,
     mut write: impl FnMut(usize, F, F),
 ) where
     M: RawColumns<F>,
-    F: Scalar,
+    F: Scalar + crate::execution::ParallelData,
     S: AsRef<[F]>,
     W: VectorView<F> + ?Sized,
 {
-    let centers = matrix.normalization().centers();
-    let scales = matrix.normalization().scales();
+    let ncols = columns.map_or(matrix.ncols(), <[usize]>::len);
+    let source = |j| columns.map_or(j, |columns| columns[j]);
+    let params = matrix.normalization().view();
+    #[cfg(feature = "parallel")]
+    if parallel::eligible(matrix.nrows(), ncols) {
+        if let (Some(data), Some(weights)) =
+            (matrix.data().shared_columns(), weights.contiguous_values())
+        {
+            if try_parallel_summaries(
+                &data, ncols, source, &params, weights, workspace, &mut write,
+            ) {
+                return;
+            }
+        }
+    }
+
     let mut sparse = SparseSummaries {
         finite_weights: None,
         gap_bounds: None,
         built_ranges: false,
         workspace,
     };
-    for (local, j) in columns.into_iter().enumerate() {
-        let totals = if weights.is_empty() {
-            Totals::zero()
-        } else {
-            let column = matrix.data().raw_column(j);
-            let center = centers.map_or_else(F::zero, |c| c[j]);
-            let scale = scales.map_or_else(F::one, |s| s[j]);
-            let normalize = |value| (value - center) / scale;
-            if let (Some(values), Some(weights)) =
-                (column.dense_values(), weights.contiguous_values())
-            {
-                let (sum, squares) = crate::reductions::sum_pair_map2(values, weights, |x, w| {
-                    weighted_terms(normalize(x), w)
-                });
-                Totals { sum, squares }
-            } else if column.is_dense() {
-                let mut totals = Totals::zero();
-                column.for_each_stored(|i, value| totals.add(normalize(value), weights.get(i)));
-                totals
-            } else {
-                sparse.summarize(&column, weights, normalize)
-            }
-        };
+    for local in 0..ncols {
+        let totals = summarize_column(
+            matrix.data(),
+            source(local),
+            &params,
+            weights,
+            |c, center, scale| sparse.summarize(c, weights, |x| (x - center) / scale),
+        );
         write(local, totals.sum, totals.squares);
     }
+}
+
+fn summarize_column<M, F, W>(
+    data: &M,
+    j: usize,
+    params: &crate::ColumnNormalizationParamsView<'_, F>,
+    weights: &W,
+    sparse: impl FnOnce(&M::Column<'_>, F, F) -> Totals<F>,
+) -> Totals<F>
+where
+    M: RawColumns<F>,
+    F: Scalar,
+    W: VectorView<F> + ?Sized,
+{
+    if weights.is_empty() {
+        return Totals::zero();
+    }
+    let column = data.raw_column(j);
+    let center = params.centers().map_or_else(F::zero, |c| c[j]);
+    let scale = params.scales().map_or_else(F::one, |s| s[j]);
+    let normalize = |value| (value - center) / scale;
+    if let (Some(values), Some(weights)) = (column.dense_values(), weights.contiguous_values()) {
+        let (sum, squares) = crate::reductions::sum_pair_map2(values, weights, |x, w| {
+            weighted_terms(normalize(x), w)
+        });
+        Totals { sum, squares }
+    } else if column.is_dense() {
+        let mut totals = Totals::zero();
+        column.for_each_stored(|i, value| totals.add(normalize(value), weights.get(i)));
+        totals
+    } else {
+        sparse(&column, center, scale)
+    }
+}
+
+#[cfg(feature = "parallel")]
+fn try_parallel_summaries<F: Scalar + Send + Sync>(
+    data: &(impl RawColumns<F> + Sync),
+    ncols: usize,
+    source: impl Fn(usize) -> usize + Sync,
+    params: &crate::ColumnNormalizationParamsView<'_, F>,
+    weights: &[F],
+    workspace: &mut WeightedColumnWorkspace<F>,
+    mut write: impl FnMut(usize, F, F),
+) -> bool {
+    let WeightedColumnWorkspace {
+        ranges,
+        cost,
+        tasks,
+        ..
+    } = workspace;
+    let mut sparse = false;
+    let mut centered = false;
+    let mut work = 0usize;
+    cost.clear();
+    cost.push(work);
+    for local in 0..ncols {
+        let j = source(local);
+        let column = data.raw_column(j);
+        let factor = if column.is_dense() {
+            1
+        } else {
+            sparse = true;
+            let background = background(params, j);
+            centered |= background != F::zero();
+            // Centered sparse reductions visit both stored entries and gaps.
+            if background == F::zero() { 1 } else { 4 }
+        };
+        work = work.saturating_add(column.stored_len().saturating_mul(factor).saturating_add(1));
+        cost.push(work);
+    }
+    let Some(workers) = parallel::workers(work, ncols) else {
+        return false;
+    };
+    let finite = sparse && weights.iter().all(|weight| weight.is_finite());
+    let bounds = (finite && centered).then(|| GapBounds::new(weights));
+    let grouped = bounds.as_ref().is_some_and(|bounds| {
+        (0..ncols).map(&source).any(|j| {
+            let background = background(params, j);
+            background.is_finite()
+                && background != F::zero()
+                && bounds.allows(background)
+                && !data.raw_column(j).is_dense()
+        })
+    });
+    if grouped {
+        ranges.rebuild(weights, GAP_SUM_LEVELS);
+    }
+    let ranges = &*ranges;
+    let cost = &*cost;
+    tasks.reduce(
+        workers,
+        |job| parallel::boundary(cost, workers, job),
+        |local, scratch| {
+            summarize_column(
+                data,
+                source(local),
+                params,
+                weights,
+                |column, center, scale| {
+                    let normalize = |x| (x - center) / scale;
+                    let background = normalize(F::zero());
+                    let gaps = if finite && background == F::zero() {
+                        Gaps::Zero
+                    } else if grouped
+                        && background.is_finite()
+                        && bounds.as_ref().unwrap().allows(background)
+                    {
+                        Gaps::Grouped(ranges)
+                    } else {
+                        Gaps::Direct
+                    };
+                    summarize_sparse(column, weights, normalize, gaps, scratch)
+                },
+            )
+        },
+        |j, totals| write(j, totals.sum, totals.squares),
+    );
+    true
+}
+
+#[cfg(feature = "parallel")]
+fn background<F: Scalar>(params: &crate::ColumnNormalizationParamsView<'_, F>, j: usize) -> F {
+    // Match the fused reduction, including division by an exceptional scale.
+    let center = params.centers().map_or_else(F::zero, |c| c[j]);
+    let scale = params.scales().map_or_else(F::one, |s| s[j]);
+    (F::zero() - center) / scale
 }
 
 // Cache small aligned ranges with linear workspace. The tree serves gaps
@@ -183,20 +327,12 @@ impl<F: Scalar> SparseSummaries<'_, F> {
         C: RawColumn<F>,
         W: VectorView<F> + ?Sized,
     {
-        let nrows = weights.len();
         let background = normalize(F::zero());
         let finite = *self
             .finite_weights
-            .get_or_insert_with(|| (0..nrows).all(|i| weights.get(i).is_finite()));
-        let direct = || {
-            sparse_totals(column, weights, normalize, |start, end, totals| {
-                for i in start..end {
-                    totals.add(background, weights.get(i));
-                }
-            })
-        };
-        let totals = if finite && background == F::zero() {
-            sparse_totals(column, weights, normalize, |_, _, _| {})
+            .get_or_insert_with(|| (0..weights.len()).all(|i| weights.get(i).is_finite()));
+        let gaps = if finite && background == F::zero() {
+            Gaps::Zero
         } else if finite
             && background.is_finite()
             && self
@@ -208,9 +344,48 @@ impl<F: Scalar> SparseSummaries<'_, F> {
                 self.workspace.ranges.rebuild(weights, GAP_SUM_LEVELS);
                 self.built_ranges = true;
             }
+            Gaps::Grouped(&self.workspace.ranges)
+        } else {
+            Gaps::Direct
+        };
+        summarize_sparse(column, weights, normalize, gaps, &mut self.workspace.column)
+    }
+}
+
+enum Gaps<'a, F> {
+    Zero,
+    Grouped(&'a WeightSums<F>),
+    Direct,
+}
+
+fn summarize_sparse<F, C, W>(
+    column: &C,
+    weights: &W,
+    normalize: impl Fn(F) -> F + Copy,
+    gaps: Gaps<'_, F>,
+    scratch: &mut Vec<F>,
+) -> Totals<F>
+where
+    C: RawColumn<F>,
+    W: VectorView<F> + ?Sized,
+    F: Scalar,
+{
+    let nrows = weights.len();
+    let background = normalize(F::zero());
+    let direct = || {
+        sparse_totals(column, weights, normalize, |start, end, totals| {
+            for i in start..end {
+                totals.add(background, weights.get(i));
+            }
+        })
+    };
+    let totals = match gaps {
+        Gaps::Zero => sparse_totals(column, weights, normalize, |_, _, _| {}),
+        Gaps::Direct => direct(),
+        Gaps::Grouped(ranges) => {
             let totals = sparse_totals(column, weights, normalize, |start, end, totals| {
                 if start < end {
-                    totals.add(background, self.workspace.ranges.sum(start, end));
+                    totals.add(background, ranges.sum(start, end));
                 }
             });
             // Same-sign weights give same-sign squared terms. Bounding the
@@ -225,21 +400,18 @@ impl<F: Scalar> SparseSummaries<'_, F> {
             } else {
                 totals
             }
-        } else {
-            direct()
-        };
-        totals.unwrap_or_else(|| {
-            let values = &mut self.workspace.column;
-            values.resize(nrows, F::zero());
-            values.fill(F::zero());
-            column.for_each_stored(|i, value| values[i] = values[i] + value);
-            let mut totals = Totals::zero();
-            for (i, &value) in values.iter().enumerate() {
-                totals.add(normalize(value), weights.get(i));
-            }
-            totals
-        })
-    }
+        }
+    };
+    totals.unwrap_or_else(|| {
+        scratch.resize(nrows, F::zero());
+        scratch.fill(F::zero());
+        column.for_each_stored(|i, value| scratch[i] = scratch[i] + value);
+        let mut totals = Totals::zero();
+        for (i, &value) in scratch.iter().enumerate() {
+            totals.add(normalize(value), weights.get(i));
+        }
+        totals
+    })
 }
 
 fn weighted_terms<F: Scalar>(value: F, weight: F) -> (F, F) {

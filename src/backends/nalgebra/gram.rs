@@ -49,7 +49,7 @@ where
 
 impl<F> WeightedColumnSumsInto<F> for CscMatrix<F>
 where
-    F: Scalar,
+    F: Scalar + crate::execution::ParallelData,
 {
     fn weighted_column_sums_into<W, O>(&self, weights: &W, out: &mut O) -> Result<(), Self::Error>
     where
@@ -62,7 +62,7 @@ where
 
 impl<F> WeightedColumnSumsKernel<F> for CscMatrix<F>
 where
-    F: Scalar,
+    F: Scalar + crate::execution::ParallelData,
 {
     fn weighted_column_sums_normalized_into<W, O>(
         &self,

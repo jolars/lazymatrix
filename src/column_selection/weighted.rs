@@ -48,6 +48,45 @@ where
         )
     }
 
+    fn read_panel(&self, rows: Range<usize>, columns: Range<usize>, panel: &mut Panel<F>) {
+        for (j, &source) in self.columns[columns].iter().enumerate() {
+            let column = self.direct_column(source);
+            if let Some(values) = column.raw().dense_values() {
+                for (offset, &value) in values[rows.clone()].iter().enumerate() {
+                    panel.set(
+                        offset,
+                        j,
+                        column.normalize_value(rows.start + offset, value),
+                    );
+                }
+            } else {
+                // Coalesce within the requested rows before normalization. Track
+                // presence so a lone stored negative zero retains its sign.
+                let mut raw = [None; TILE];
+                column.raw().for_each_stored(|i, value| {
+                    if rows.contains(&i) {
+                        let cell = &mut raw[i - rows.start];
+                        *cell = Some(cell.map_or(value, |sum| sum + value));
+                    }
+                });
+                for (offset, value) in raw[..rows.len()].iter().enumerate() {
+                    panel.set(
+                        offset,
+                        j,
+                        column.normalize_value(rows.start + offset, value.unwrap_or_else(F::zero)),
+                    );
+                }
+            }
+        }
+    }
+}
+
+impl<M, F, S> FittedSelection<'_, M, F, S>
+where
+    M: RawColumns<F> + MatrixErrorType,
+    F: Scalar + crate::execution::ParallelData,
+    S: AsRef<[F]>,
+{
     /// Write weighted sums in selection order using reusable column scratch.
     ///
     /// # Panics
@@ -67,7 +106,7 @@ where
         crate::weighted_sums::validate(self.nrows(), self.ncols(), weights, None, None, out);
         crate::weighted_columns::summarize_columns(
             self.inner,
-            self.columns.iter().copied(),
+            Some(self.columns),
             weights,
             workspace,
             |j, sum, _| out.set(j, sum),
@@ -104,7 +143,7 @@ where
         );
         crate::weighted_columns::summarize_columns(
             self.inner,
-            self.columns.iter().copied(),
+            Some(self.columns),
             weights,
             workspace,
             |j, sum, squares| {
@@ -113,38 +152,6 @@ where
             },
         );
         Ok(())
-    }
-
-    fn read_panel(&self, rows: Range<usize>, columns: Range<usize>, panel: &mut Panel<F>) {
-        for (j, &source) in self.columns[columns].iter().enumerate() {
-            let column = self.direct_column(source);
-            if let Some(values) = column.raw().dense_values() {
-                for (offset, &value) in values[rows.clone()].iter().enumerate() {
-                    panel.set(
-                        offset,
-                        j,
-                        column.normalize_value(rows.start + offset, value),
-                    );
-                }
-            } else {
-                // Coalesce within the requested rows before normalization. Track
-                // presence so a lone stored negative zero retains its sign.
-                let mut raw = [None; TILE];
-                column.raw().for_each_stored(|i, value| {
-                    if rows.contains(&i) {
-                        let cell = &mut raw[i - rows.start];
-                        *cell = Some(cell.map_or(value, |sum| sum + value));
-                    }
-                });
-                for (offset, value) in raw[..rows.len()].iter().enumerate() {
-                    panel.set(
-                        offset,
-                        j,
-                        column.normalize_value(rows.start + offset, value.unwrap_or_else(F::zero)),
-                    );
-                }
-            }
-        }
     }
 }
 
@@ -166,7 +173,7 @@ where
 impl<M, F, S> WeightedColumnSumsInto<F> for FittedSelection<'_, M, F, S>
 where
     M: RawColumns<F> + MatrixErrorType,
-    F: Scalar,
+    F: Scalar + crate::execution::ParallelData,
     S: AsRef<[F]>,
 {
     fn weighted_column_sums_into<W, O>(&self, weights: &W, out: &mut O) -> Result<(), Self::Error>

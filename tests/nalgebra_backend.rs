@@ -32,6 +32,16 @@ macro_rules! backend_suite {
 
             #[cfg(feature = "parallel")]
             #[test]
+            fn parallel_weighted_columns_match_serial() {
+                let matrix = DMatrix::from_fn(4096, 73, |i, j| ((i + j) % 17) as f64);
+                common::check_parallel_weighted_columns(&matrix);
+                let sparse = build(&common::random_matrix(325, 4096, 73, 0.2));
+                common::check_parallel_weighted_columns(&sparse);
+                common::check_parallel_weighted_sums(&sparse);
+            }
+
+            #[cfg(feature = "parallel")]
+            #[test]
             fn parallel_column_fit() {
                 let tm = common::random_matrix(321, 13, 11, 0.3);
                 let dense = build_dense(&tm);

@@ -163,6 +163,14 @@ impl<F: Scalar> RawColumns<F> for Mat<F> {
         assert!(j < self.ncols(), "column index out of bounds");
         self.col(j)
     }
+
+    #[cfg(feature = "parallel")]
+    fn shared_columns<'a>(&'a self) -> Option<impl RawColumns<F> + Sync + 'a>
+    where
+        F: Send + Sync + 'a,
+    {
+        Some(self.as_ref().as_dyn_stride())
+    }
 }
 
 impl<F: Scalar> RawColumns<F> for MatRef<'_, F> {
@@ -174,6 +182,14 @@ impl<F: Scalar> RawColumns<F> for MatRef<'_, F> {
     fn raw_column(&self, j: usize) -> Self::Column<'_> {
         assert!(j < self.ncols(), "column index out of bounds");
         (*self).col(j)
+    }
+
+    #[cfg(feature = "parallel")]
+    fn shared_columns<'a>(&'a self) -> Option<impl RawColumns<F> + Sync + 'a>
+    where
+        F: Send + Sync + 'a,
+    {
+        Some(self.as_ref().as_dyn_stride())
     }
 }
 
@@ -615,6 +631,14 @@ impl<F: Scalar> RawColumns<F> for MatMut<'_, F> {
         Self: 'a;
     fn raw_column(&self, j: usize) -> Self::Column<'_> {
         self.as_ref().col(j)
+    }
+
+    #[cfg(feature = "parallel")]
+    fn shared_columns<'a>(&'a self) -> Option<impl RawColumns<F> + Sync + 'a>
+    where
+        F: Send + Sync + 'a,
+    {
+        Some(self.as_ref().as_dyn_stride())
     }
 }
 impl<F: Scalar> crate::MatrixOwned<F> for Mat<F> {

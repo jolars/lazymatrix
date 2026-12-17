@@ -482,7 +482,7 @@ macro_rules! direct {
 
 macro_rules! configured {
     ($this:ident, $product:expr) => {
-        crate::execution::vector_product($this.execution(), $product)
+        crate::execution::with_serial_scope($this.execution(), $product)
     };
 }
 

@@ -138,6 +138,93 @@ fn benchmark(c: &mut Criterion) {
             group.finish();
         }
     }
+    #[cfg(feature = "parallel")]
+    benchmark_parallel(c);
+}
+
+#[cfg(feature = "parallel")]
+fn benchmark_parallel(c: &mut Criterion) {
+    use lazymatrix::RawColumns;
+
+    fn measure<M>(c: &mut Criterion, name: &str, data: &M)
+    where
+        M: RawColumns<f64> + lazymatrix::MatrixErrorType + Sync,
+    {
+        use lazymatrix::{Execution, MatrixShape};
+        let (n, p) = (data.nrows(), data.ncols());
+        let weights: Vec<f64> = (0..n).map(|i| (1 + i % 13) as f64 / 64.0).collect();
+        let indices: Vec<_> = (0..p).rev().step_by(2).collect();
+        let mut group = c.benchmark_group(format!("parallel/{name}"));
+        for (case, selected) in [("full", false), ("selected", true)] {
+            let count = if selected { indices.len() } else { p };
+            for workers in [1, 2, 4, 8] {
+                let pool = rayon::ThreadPoolBuilder::new()
+                    .num_threads(workers)
+                    .build()
+                    .unwrap();
+                let execution = if workers == 1 {
+                    Execution::serial()
+                } else {
+                    Execution::default()
+                };
+                let design = LazyMatrix::from_column_parts(
+                    data.with_execution(execution),
+                    Some(vec![0.25; p]),
+                    Some(vec![1.5; p]),
+                );
+                let selection = design.select_columns(&indices);
+                let mut sums = vec![0.0; count];
+                let mut squares = vec![0.0; count];
+                let mut workspace = WeightedColumnWorkspace::new();
+                group.bench_function(criterion::BenchmarkId::new(case, workers), |b| {
+                    pool.install(|| {
+                        let mut reduce = |weights: &[f64]| {
+                            if selected {
+                                selection
+                                    .weighted_column_sums_and_squared_norms_with_workspace(
+                                        weights,
+                                        &mut sums,
+                                        &mut squares,
+                                        &mut workspace,
+                                    )
+                                    .unwrap();
+                            } else {
+                                design
+                                    .weighted_column_sums_and_squared_norms_with_workspace(
+                                        weights,
+                                        &mut sums,
+                                        &mut squares,
+                                        &mut workspace,
+                                    )
+                                    .unwrap();
+                            }
+                            black_box((&sums, &squares));
+                        };
+                        b.iter(|| reduce(black_box(&weights)));
+                    });
+                });
+            }
+        }
+        group.finish();
+    }
+
+    let (n, p) = (8192, 256);
+    let mut rng = ChaCha8Rng::seed_from_u64(2027);
+    let mut entries = TriMat::new((n, p));
+    for j in 0..p {
+        for i in 0..n {
+            if rng.random::<f64>() < 0.08 {
+                entries.add_triplet(i, j, rng.random_range(-1.0..3.0));
+            }
+        }
+    }
+    let sparse = entries.to_csc::<usize>();
+    measure(c, "csc", &SprsCsc::try_new(sparse.view()).unwrap());
+    #[cfg(feature = "ndarray_v0_17")]
+    {
+        let dense = ndarray::Array2::from_shape_fn((n, p), |(i, j)| ((i + j) % 17) as f64 / 8.0);
+        measure(c, "dense", &dense);
+    }
 }
 
 criterion_group!(benches, benchmark);

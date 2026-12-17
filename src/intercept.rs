@@ -373,7 +373,9 @@ where
         self.inner
             .weighted_gram_with_execution(weights, &mut PredictorBlock(out), execution)?;
         let mut sums = vec![F::zero(); self.inner.ncols()];
-        self.inner.weighted_column_sums_into(weights, &mut sums)?;
+        crate::execution::with_serial_scope(execution, || {
+            self.inner.weighted_column_sums_into(weights, &mut sums)
+        })?;
         // Keep the intercept block untouched until both fallible operations succeed.
         for (j, value) in sums.into_iter().enumerate() {
             out.set(0, j + 1, value);
