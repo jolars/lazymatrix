@@ -197,6 +197,82 @@ assuming full API or numerical parity.
 - [ ] Expose submatrix selection in Python after defining indexing and
   ownership.
 
+## Parallel execution
+
+- [ ] Parallelize weighted column sums and squared norms on dense and CSC
+  designs, including indexed column selections. Share weight metadata and
+  any range sums across workers so centered sparse columns can account for
+  implicit zeros. Measure complete IRLS fits as well as the reductions. See
+  the [weighted-column benchmarks](benches/weighted_columns/README.md).
+
+- [ ] Extend parallel products to borrowed views. Start with `ColumnSelection`
+  transpose for screening, then cover independent output ranges in
+  `IndexedRows` and `Submatrix`. Base dispatch on the selected work and
+  preserve index order, repetitions, fitted parameters, and the bounds of
+  the underlying reads. Benchmark both small and large working sets.
+
+- [ ] Extend dense vector parallelism to remaining directions and layouts.
+  Benchmark column-major faer and nalgebra forward products, centered
+  ndarray transpose, and strided operands. Compare packing and direct
+  traversal before introducing extra scratch for strided inputs or outputs.
+
+- [ ] Evaluate parallel sparse products in the directions that scatter into
+  shared outputs, specifically CSC forward and CSR transpose. Compare
+  bounded partial outputs and reductions with serial traversal on uniform
+  and skewed inputs. Preserve storage orientation and account for scratch as
+  the output length and worker count grow.
+
+- [ ] Benchmark parallel batches beyond the centered dense kernels. Compare
+  outer tiling with native threading for uncentered dense batches. For
+  sparse batches, compare independent response panels with partitioning
+  along the storage axis so large batches can share reads of sparse entries.
+
+- [ ] Extend weighted Gram parallelism where consumers spend time in indexed or
+  rectangular assembly. Evaluate the serial panel kernels used by
+  `ColumnSelection` and `Submatrix`, and assess missing native Gram coverage
+  for dense nalgebra and for CSR in faer and nalgebra. Preserve direct
+  centering before accumulation and bound tile workspace.
+
+- [ ] Extend parallel normalization fitting to dense and CSR row ranges. Allow
+  exact median and quantile-range fitting on independent dense and CSC
+  columns with a cap on scratch buffers. Balance CSC fitting ranges by
+  stored entries, and measure direct column statistics and fitted-center
+  override paths that bypass the combined fitting hook.
+
+- [ ] Assess parallel column statistics on CSR and indexed rows. Compare row
+  partitions with mergeable summaries while respecting the CSR O(ncols)
+  workspace contract. Preserve coalesced duplicates, implicit zeros, and
+  stable centered statistics. Measure exact streaming quantiles separately
+  because they revisit the selected storage.
+
+- [ ] Carry execution policy through row normalization and ordered chains. Look
+  for independent work within a stage during fitting and in vector, batched,
+  and weighted products. Preserve the order of fitted stages and apply the
+  saved parameters in source coordinates for views.
+
+- [ ] Evaluate parallel eager conversion on large in-memory inputs. Split
+  writable dense storage into disjoint regions for in-place normalization,
+  and benchmark bounded panels for generic output destinations. Include
+  sparse-to-dense conversion and the bandwidth cost of writing the result.
+
+- [ ] Evaluate overlapping computation with serial Zarr reads after the
+  [out-of-core measurements](#out-of-core-storage). Bound decoded data and
+  codec scratch by chunk or outer-shard size. Preserve selected reads, fill
+  values, edge handling, and backend error behavior.
+
+- [ ] Use the Rust batched product API for Python's matrix-matrix products and
+  evaluate enabling `parallel` in the native extension. Measure ndarray and
+  SciPy sparse inputs, including copying and concurrent calls. Give callers
+  a way to control native workers alongside BLAS and other Python thread
+  pools.
+
+- [ ] Tune dispatch with kernel and downstream measurements. Compare small and
+  large workloads, storage layouts, sparsity, nested callers, and BLAS
+  configurations. Revisit tile scheduling for centered batches and weighted
+  Gram, and verify that `Execution::serial()` survives composed operators.
+  See the [vector benchmarks](benches/parallel_vectors.md) and [batched
+  benchmarks](benches/batched_products/README.md#parallel-centered-dense-products).
+
 ## Surface ownership decisions
 
 - [ ] Revisit whole-operator logical reductions only with a concrete consumer.
