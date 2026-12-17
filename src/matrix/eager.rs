@@ -1,5 +1,6 @@
 //! Dispatch explicit conversion by fitted metadata and storage capability.
 
+use crate::execution::ParallelData;
 use num_traits::Zero;
 
 use crate::normalization::pipeline::{Combine, Stage};
@@ -89,7 +90,7 @@ where
     })
 }
 
-impl<M: MatrixTraversal<F>, F: Scalar, S: AsRef<[F]>> Materialize<M>
+impl<M: MatrixTraversal<F>, F: Scalar + ParallelData, S: AsRef<[F]>> Materialize<M>
     for RowNormalizationParams<F, S>
 {
     type Owned = RowNormalizationParams<F>;
@@ -101,6 +102,16 @@ impl<M: MatrixTraversal<F>, F: Scalar, S: AsRef<[F]>> Materialize<M>
         data: &M,
         out: &mut O,
     ) -> Result<(), M::Error> {
+        #[cfg(feature = "parallel")]
+        let (centers, scales) = (self.centers(), self.scales());
+        #[cfg(feature = "parallel")]
+        if crate::materialize::parallel::copy_traversal(
+            data,
+            |v, i, _| crate::materialize::normalized(v, i, centers, scales),
+            out,
+        ) {
+            return Ok(());
+        }
         traverse(data, self, out)
     }
 }
@@ -108,6 +119,7 @@ impl<M: MatrixTraversal<F>, F: Scalar, S: AsRef<[F]>> Materialize<M>
 impl<M, A, B> Materialize<M> for NormalizationChainParams<A, B>
 where
     Self: CopyStage,
+    Self::Scalar: ParallelData,
     M: MatrixTraversal<Self::Scalar>,
 {
     type Owned = <Self as CopyStage>::OwnedStage;
@@ -119,6 +131,10 @@ where
         data: &M,
         out: &mut O,
     ) -> Result<(), M::Error> {
+        #[cfg(feature = "parallel")]
+        if crate::materialize::parallel::copy_traversal(data, self.shared_entry(), out) {
+            return Ok(());
+        }
         traverse(data, self, out)
     }
 }
@@ -135,33 +151,35 @@ impl<M: DenseNormalize<F>, F: Scalar, S: AsRef<[F]>> InPlace<M>
     }
 }
 
-fn normalize<M, P>(data: &mut M, params: &P)
-where
-    P: NormalizationParams,
-    M: MatrixRead<P::Scalar> + DenseNormalize<P::Scalar>,
-{
-    for j in 0..data.ncols() {
-        for i in 0..data.nrows() {
-            data.set(i, j, params.logical_entry(data.get(i, j), i, j));
-        }
-    }
-}
-
-impl<M, F: Scalar, S: AsRef<[F]>> InPlace<M> for RowNormalizationParams<F, S>
+impl<M, F: Scalar + ParallelData, S: AsRef<[F]>> InPlace<M> for RowNormalizationParams<F, S>
 where
     M: MatrixRead<F> + DenseNormalize<F>,
 {
     fn normalize(&self, data: &mut M) {
-        normalize(data, self);
+        let (centers, scales) = (self.centers(), self.scales());
+        if centers.is_none() && scales.is_none() {
+            return;
+        }
+        let entry = |v, i, _| crate::materialize::normalized(v, i, centers, scales);
+        #[cfg(feature = "parallel")]
+        if crate::materialize::parallel::map(data, entry) {
+            return;
+        }
+        crate::materialize::map_dense(data, entry);
     }
 }
 
 impl<M, A, B> InPlace<M> for NormalizationChainParams<A, B>
 where
-    Self: NormalizationParams,
+    Self: Stage,
+    Self::Scalar: ParallelData,
     M: MatrixRead<Self::Scalar> + DenseNormalize<Self::Scalar>,
 {
     fn normalize(&self, data: &mut M) {
-        normalize(data, self);
+        #[cfg(feature = "parallel")]
+        if crate::materialize::parallel::map(data, self.shared_entry()) {
+            return;
+        }
+        crate::materialize::map_dense(data, |v, i, j| self.entry(v, i, j));
     }
 }

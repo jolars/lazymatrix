@@ -676,7 +676,7 @@ impl<F: Scalar + nalgebra::Scalar> crate::MatrixOwned<F> for nalgebra::DMatrix<F
 
 impl<F, R, C, S> crate::MaterializeDense<F> for Matrix<F, R, C, S>
 where
-    F: Scalar + nalgebra::Scalar,
+    F: Scalar + crate::execution::ParallelData + nalgebra::Scalar,
     R: Dim,
     C: Dim,
     S: RawStorage<F, R, C>,
@@ -687,34 +687,20 @@ where
         scales: Option<&[F]>,
         out: &mut O,
     ) -> Result<(), Self::Error> {
-        crate::materialize::validate_output(self, out, centers, scales);
-        for j in 0..self.ncols() {
-            for i in 0..self.nrows() {
-                out.set(
-                    i,
-                    j,
-                    crate::materialize::normalized(self[(i, j)], j, centers, scales),
-                );
-            }
-        }
+        crate::materialize::dense(&self.columns(0, self.ncols()), centers, scales, out);
         Ok(())
     }
 }
 
 impl<F, R, C, S> crate::DenseNormalize<F> for Matrix<F, R, C, S>
 where
-    F: Scalar + nalgebra::Scalar,
+    F: Scalar + crate::execution::ParallelData + nalgebra::Scalar,
     R: Dim,
     C: Dim,
     S: RawStorageMut<F, R, C>,
 {
     fn normalize_in_place(&mut self, centers: Option<&[F]>, scales: Option<&[F]>) {
-        crate::gram::validate_normalization(self.ncols(), centers, scales);
-        for j in 0..self.ncols() {
-            for i in 0..self.nrows() {
-                self[(i, j)] = crate::materialize::normalized(self[(i, j)], j, centers, scales);
-            }
-        }
+        crate::materialize::normalize_dense(self, centers, scales);
     }
 }
 

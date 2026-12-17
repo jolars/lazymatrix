@@ -272,16 +272,17 @@ macro_rules! impl_materialization {
             type Error = std::convert::Infallible;
         }
 
-        impl<F: Scalar> crate::MaterializeDense<F> for $matrix {
+        impl<F: Scalar + crate::execution::ParallelData> crate::MaterializeDense<F> for $matrix {
             fn materialize_normalized_into<O: crate::MatrixWrite<F> + ?Sized>(
                 &self,
                 centers: Option<&[F]>,
                 scales: Option<&[F]>,
                 out: &mut O,
             ) -> Result<(), Self::Error> {
-                crate::materialize::sparse_outer(
+                crate::materialize::sparse(
                     self,
                     true,
+                    false,
                     centers,
                     scales,
                     out,

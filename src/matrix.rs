@@ -718,7 +718,9 @@ where
     /// normalization require [`crate::MatrixTraversal`], including explicit
     /// mixed chains on sparse or chunked storage. They apply stages in order
     /// with one scan, coalescing duplicates before normalization and including
-    /// transformed implicit zeros. Workspace is limited to traversal buffers.
+    /// transformed implicit zeros. With `parallel`, eligible in-memory sources
+    /// write large dense outputs through disjoint mutable regions. Workspace
+    /// is limited to bounded worker and traversal buffers.
     ///
     /// # Errors
     /// Returns the source error if reading the matrix fails.
@@ -774,7 +776,11 @@ where
     ) -> Result<(), M::Error> {
         crate::materialize::validate_output(self, out, None, None);
         self.normalization.assert_shape(self.nrows(), self.ncols());
-        self.normalization.materialize(&self.data, out)
+        let source = self.data.execution_policy();
+        let output = out.execution_policy();
+        crate::execution::with_serial_scope(source.restrict(&output), || {
+            self.normalization.materialize(&self.data, out)
+        })
     }
 }
 
@@ -789,7 +795,8 @@ where
     /// been fitted, and no new statistics or full matrix allocation are needed.
     /// The fitted parameter storage is retained unchanged, including any borrows.
     /// Row and chain conversion additionally require [`crate::MatrixRead`] and
-    /// apply every stage in order to each entry without workspace allocation.
+    /// apply every stage in order to each entry. With `parallel`, eligible dense
+    /// backends normalize independent mutable regions of large matrices.
     ///
     /// Borrowed immutable and sparse storage do not support in-place conversion:
     ///
@@ -801,7 +808,10 @@ where
     /// ```
     pub fn into_eager(mut self) -> crate::EagerMatrix<M, P> {
         self.normalization.assert_shape(self.nrows(), self.ncols());
-        self.normalization.normalize(&mut self.data);
+        let execution = self.data.execution_policy();
+        crate::execution::with_serial_scope(&execution, || {
+            self.normalization.normalize(&mut self.data);
+        });
         crate::EagerMatrix::from_normalized(self.data, self.normalization)
     }
 }

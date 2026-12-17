@@ -9,6 +9,8 @@ use crate::{
 };
 use faer::linalg::matmul::matmul;
 use faer::prelude::Reborrow;
+#[cfg(feature = "parallel")]
+use faer::prelude::ReborrowMut;
 use faer::sparse::{
     SparseColMat, SparseColMatMut, SparseColMatRef, SparseRowMat, SparseRowMatMut, SparseRowMatRef,
 };
@@ -26,10 +28,60 @@ impl<F: Scalar> MatrixWrite<F> for Mat<F> {
     fn set(&mut self, row: usize, column: usize, value: F) {
         self[(row, column)] = value;
     }
+
+    fn write_rows_first(&self) -> Option<bool> {
+        Some(false)
+    }
+
+    #[cfg(feature = "parallel")]
+    fn try_parallel_lanes(
+        &mut self,
+        rows_first: bool,
+        visit: &(dyn Fn(usize, &mut dyn VectorViewMut<F>) + Sync),
+    ) -> bool
+    where
+        F: Send + Sync,
+    {
+        self.as_mut().try_parallel_lanes(rows_first, visit)
+    }
 }
 impl<F: Scalar> MatrixWrite<F> for MatMut<'_, F> {
     fn set(&mut self, row: usize, column: usize, value: F) {
         self[(row, column)] = value;
+    }
+
+    fn write_rows_first(&self) -> Option<bool> {
+        Some(self.col_stride().unsigned_abs() < self.row_stride().unsigned_abs())
+    }
+
+    #[cfg(feature = "parallel")]
+    fn try_parallel_lanes(
+        &mut self,
+        rows_first: bool,
+        visit: &(dyn Fn(usize, &mut dyn VectorViewMut<F>) + Sync),
+    ) -> bool
+    where
+        F: Send + Sync,
+    {
+        use rayon::prelude::*;
+
+        let Some(workers) = crate::materialize::parallel::lane_workers(self, rows_first) else {
+            return false;
+        };
+        let data = self.rb_mut();
+        let data = if rows_first {
+            data.transpose_mut()
+        } else {
+            data
+        };
+        let width = data.ncols().div_ceil(workers);
+        data.par_col_iter_mut()
+            .with_min_len(width)
+            .enumerate()
+            .for_each(|(i, mut lane)| {
+                visit(i, &mut lane);
+            });
+        true
     }
 }
 

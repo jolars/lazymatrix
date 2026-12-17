@@ -19,6 +19,56 @@ where
     fn set(&mut self, row: usize, column: usize, value: F) {
         self[(row, column)] = value;
     }
+
+    fn write_rows_first(&self) -> Option<bool> {
+        Some(false)
+    }
+
+    #[cfg(feature = "parallel")]
+    fn try_parallel_lanes(
+        &mut self,
+        rows_first: bool,
+        visit: &(dyn Fn(usize, &mut dyn VectorViewMut<F>) + Sync),
+    ) -> bool
+    where
+        F: Send + Sync,
+    {
+        if rows_first {
+            return false;
+        }
+        let Some(workers) = crate::materialize::parallel::lane_workers(self, false) else {
+            return false;
+        };
+        visit_columns(self, 0, workers, visit);
+        true
+    }
+}
+
+#[cfg(feature = "parallel")]
+fn visit_columns<F, R, C, S>(
+    data: &mut Matrix<F, R, C, S>,
+    origin: usize,
+    workers: usize,
+    visit: &(dyn Fn(usize, &mut dyn VectorViewMut<F>) + Sync),
+) where
+    F: Scalar + nalgebra::Scalar + Send + Sync,
+    R: Dim,
+    C: Dim,
+    S: RawStorageMut<F, R, C>,
+{
+    let columns = data.ncols();
+    if workers == 1 || columns <= 1 {
+        for (i, mut column) in data.column_iter_mut().enumerate() {
+            visit(origin + i, &mut column);
+        }
+    } else {
+        let mid = columns / 2;
+        let (mut left, mut right) = data.columns_range_pair_mut(..mid, mid..);
+        rayon::join(
+            || visit_columns(&mut left, origin, workers / 2, visit),
+            || visit_columns(&mut right, origin + mid, workers - workers / 2, visit),
+        );
+    }
 }
 
 impl<F, R, C, S> WeightedGramInto<F> for Matrix<F, R, C, S>

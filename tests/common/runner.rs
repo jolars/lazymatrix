@@ -7105,3 +7105,86 @@ where
     );
     assert_eq!(wrong, vec![42.0; 3]);
 }
+
+#[cfg(feature = "parallel")]
+pub fn check_parallel_eager_copy<M, D>(source: &M)
+where
+    M: lazymatrix::MaterializeDense<f64> + Sync,
+    M::Error: std::fmt::Debug,
+    D: lazymatrix::MatrixOwned<f64> + lazymatrix::MatrixRead<f64>,
+{
+    use lazymatrix::{ColumnNormalizationParams, Execution};
+
+    let columns = source.ncols();
+    let params = ColumnNormalizationParams::from_parts(
+        columns,
+        Some((0..columns).map(|j| (j % 7) as f64 / 4.).collect()),
+        Some(
+            (0..columns)
+                .map(|j| if j % 3 == 0 { -2. } else { 0.5 })
+                .collect(),
+        ),
+    );
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(4)
+        .build()
+        .unwrap()
+        .install(|| {
+            let expected = params
+                .view()
+                .apply(source.with_execution(Execution::serial()))
+                .to_eager::<D>()
+                .unwrap();
+            let mut output = D::zeros(source.nrows(), columns);
+            output.set(source.nrows() - 1, columns - 1, f64::NAN);
+            let actual = params
+                .view()
+                .apply(source)
+                .to_eager_into(&mut output)
+                .unwrap();
+            for j in 0..columns {
+                for i in 0..source.nrows() {
+                    let a = actual.data().get(i, j);
+                    let b = expected.data().get(i, j);
+                    assert!(a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan()));
+                }
+            }
+        });
+}
+
+#[cfg(feature = "parallel")]
+pub fn check_parallel_eager_in_place<M>(source: M)
+where
+    M: lazymatrix::DenseNormalize<f64> + lazymatrix::MatrixRead<f64> + Clone + Send,
+{
+    use lazymatrix::{ColumnNormalizationParams, Execution};
+
+    let columns = source.ncols();
+    let params = ColumnNormalizationParams::from_parts(
+        columns,
+        Some((0..columns).map(|j| (j % 7) as f64 / 4.).collect()),
+        Some(
+            (0..columns)
+                .map(|j| if j % 3 == 0 { -2. } else { 0.5 })
+                .collect(),
+        ),
+    );
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(4)
+        .build()
+        .unwrap()
+        .install(|| {
+            let expected = params
+                .view()
+                .apply(source.clone().with_execution(Execution::serial()))
+                .into_eager();
+            let actual = params.view().apply(source).into_eager();
+            for j in 0..columns {
+                for i in 0..actual.nrows() {
+                    let a = actual.data().get(i, j);
+                    let b = expected.data().as_inner().get(i, j);
+                    assert!(a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan()));
+                }
+            }
+        });
+}

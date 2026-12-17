@@ -74,6 +74,10 @@ macro_rules! backend_suite {
 
                 let (n, p, offsets, indices, values) = common::parallel_scatter_data();
                 let csc = CscMatrix::try_from_csc_data(n + 1, p, offsets, indices, values).unwrap();
+                common::check_parallel_eager_copy::<_, DMatrix<f64>>(&csc);
+                common::check_parallel_eager_in_place(DMatrix::from_fn(2049, 513, |i, j| {
+                    ((i + j) % 17) as f64 / 8.0
+                }));
                 let csr = csc.clone().transpose_as_csr();
                 common::check_parallel_scatter::<_, _, DVector<f64>>(&csc, &csr);
 

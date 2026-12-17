@@ -655,6 +655,8 @@ macro_rules! backend_suite {
                 let symbolic =
                     SymbolicSparseColMat::new_unsorted_checked(n, p, offsets, None, indices);
                 let csc = SparseColMat::new(symbolic, values);
+                common::check_parallel_eager_copy::<_, Mat<f64>>(&csc);
+                common::check_parallel_eager_copy::<_, Mat<f64>>(&csc.as_ref().transpose());
                 let selected: Vec<_> = (0..n).filter(|i| i % 4 != 1).collect();
                 common::check_parallel_row_storage_stats(&lazymatrix::IndexedRows::new(
                     &csc, &selected,
@@ -665,6 +667,9 @@ macro_rules! backend_suite {
             #[cfg(feature = "parallel")]
             #[test]
             fn parallel_dense_forward_matches_serial() {
+                common::check_parallel_eager_in_place(Mat::from_fn(2049, 513, |i, j| {
+                    ((i + j) % 17) as f64 / 8.0
+                }));
                 let mut matrix = Mat::from_fn(4099, 129, |i, j| ((i + j) % 17) as f64 / 8.0);
                 common::check_parallel_forward::<_, Col<f64>>(&matrix);
                 common::check_parallel_forward::<_, Col<f64>>(

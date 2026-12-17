@@ -7,6 +7,27 @@ use super::{MatrixErrorType, MatrixShape, Scalar, VectorView};
 pub trait MatrixWrite<F: Scalar>: MatrixShape {
     /// Replace the entry at `(row, column)`.
     fn set(&mut self, row: usize, column: usize, value: F);
+
+    /// Identify the preferred write orientation when the storage exposes one.
+    #[doc(hidden)]
+    fn write_rows_first(&self) -> Option<bool> {
+        None
+    }
+
+    /// Run a visitor on disjoint mutable rows or columns, once per lane.
+    /// Return false without writing when parallel access is unavailable.
+    #[doc(hidden)]
+    #[cfg(feature = "parallel")]
+    fn try_parallel_lanes(
+        &mut self,
+        _rows_first: bool,
+        _visit: &(dyn Fn(usize, &mut dyn super::VectorViewMut<F>) + Sync),
+    ) -> bool
+    where
+        F: Send + Sync,
+    {
+        false
+    }
 }
 
 /// Weighted Gram product `out = Aᵀ diag(weights) A`.

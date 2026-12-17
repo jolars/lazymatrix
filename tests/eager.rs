@@ -486,3 +486,138 @@ fn allocating_conversion_checks_size_before_allocating_or_reading() {
     };
     let _ = LazyMatrix::<_>::from_column_parts(source, None, None).to_eager::<Dense>();
 }
+
+#[cfg(all(feature = "parallel", feature = "ndarray_all"))]
+#[test]
+fn large_eager_conversion_respects_output_policy_and_strided_views() {
+    use backend_aliases::ndarray::{Array2, s};
+    use lazymatrix::{Execution, VectorViewMut};
+
+    struct Output {
+        data: Array2<f64>,
+        parallel_calls: usize,
+    }
+    impl MatrixShape for Output {
+        fn nrows(&self) -> usize {
+            self.data.nrows()
+        }
+        fn ncols(&self) -> usize {
+            self.data.ncols()
+        }
+    }
+    impl MatrixWrite<f64> for Output {
+        fn set(&mut self, i: usize, j: usize, value: f64) {
+            self.data[(i, j)] = value;
+        }
+        fn write_rows_first(&self) -> Option<bool> {
+            self.data.write_rows_first()
+        }
+        fn try_parallel_lanes(
+            &mut self,
+            rows_first: bool,
+            visit: &(dyn Fn(usize, &mut dyn VectorViewMut<f64>) + Sync),
+        ) -> bool {
+            self.parallel_calls += 1;
+            self.data.try_parallel_lanes(rows_first, visit)
+        }
+    }
+
+    let (n, p) = (4099, 1025);
+    let source = Array2::from_shape_fn((n, p), |(i, j)| match (i + j) % 11 {
+        0 => -0.,
+        1 => f64::INFINITY,
+        2 => f64::NAN,
+        k => k as f64 / 8.,
+    });
+    let compare = |a: &Array2<f64>, b: &Array2<f64>| {
+        for (&a, &b) in a.iter().zip(b) {
+            assert!(a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan()));
+        }
+    };
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(4)
+        .build()
+        .unwrap()
+        .install(|| {
+            let columns = ColumnNormalizationParams::from_parts(p, None, Some(vec![-2.; p]));
+            let input = source.slice(s![..;-1, ..;-1]);
+            let mut target = Output {
+                data: Array2::from_elem((n, p), f64::NAN),
+                parallel_calls: 0,
+            };
+            let configured = columns
+                .view()
+                .apply(input.with_execution(Execution::serial()));
+            configured.to_eager_into(&mut target).unwrap();
+            assert_eq!(target.parallel_calls, 0);
+            let expected = target.data.clone();
+            let lazy = columns.view().apply(input);
+            lazy.to_eager_into(&mut (&mut target).with_execution(Execution::serial()))
+                .unwrap();
+            assert_eq!(target.parallel_calls, 0);
+            lazy.to_eager_into(&mut target).unwrap();
+            assert_eq!(target.parallel_calls, 1);
+            compare(&target.data, &expected);
+
+            let rows = RowNormalizationParams::from_parts(n, Some(vec![0.25; n]), None);
+            let stages = NormalizationChainParams::from_parts(
+                FittedRowNormalization::from_parts(RowNormalization::default(), rows),
+                columns,
+            );
+            let expected = stages
+                .view()
+                .apply_frozen(input.with_execution(Execution::serial()))
+                .to_eager::<Array2<f64>>()
+                .unwrap();
+            let copy = stages
+                .view()
+                .apply_frozen(input)
+                .to_eager::<Array2<f64>>()
+                .unwrap();
+            compare(copy.data(), expected.data());
+            let mut backing = source.clone();
+            let pointer = backing.as_ptr();
+            stages
+                .view()
+                .apply_frozen(backing.slice_mut(s![..;-1, ..;-1]))
+                .into_eager();
+            assert_eq!(backing.as_ptr(), pointer);
+            compare(
+                &backing,
+                &expected.data().slice(s![..;-1, ..;-1]).to_owned(),
+            );
+        });
+}
+
+#[cfg(all(feature = "parallel", feature = "ndarray_all", feature = "sprs_all"))]
+#[test]
+fn parallel_sparse_copy_preserves_stored_negative_zero_and_implicit_zeros() {
+    use backend_aliases::{ndarray::Array2, sprs::CsMat};
+    use lazymatrix::Execution;
+
+    let (n, p) = (2051, 513);
+    let mut pointers = vec![2usize; p + 1];
+    pointers[0] = 0;
+    let csc = CsMat::new_csc((n, p), pointers, vec![0, n - 1], vec![-0.0, f64::NAN]);
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(4)
+        .build()
+        .unwrap()
+        .install(|| {
+            common::check_parallel_eager_copy::<_, Array2<f64>>(&csc);
+            let serial = LazyMatrix::from_column_parts(
+                (&csc).with_execution(Execution::serial()),
+                None,
+                None,
+            );
+            let actual = LazyMatrix::from_column_parts(&csc, None, None)
+                .to_eager::<Array2<f64>>()
+                .unwrap();
+            let expected = serial.to_eager::<Array2<f64>>().unwrap();
+            assert_eq!(actual.data()[(0, 0)].to_bits(), (-0.0_f64).to_bits());
+            assert_eq!(actual.data()[(0, 1)].to_bits(), 0.0_f64.to_bits());
+            for (&a, &b) in actual.data().iter().zip(expected.data()) {
+                assert!(a.to_bits() == b.to_bits() || (a.is_nan() && b.is_nan()));
+            }
+        });
+}

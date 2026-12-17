@@ -645,7 +645,7 @@ impl<F: Scalar + 'static> crate::MatrixOwned<F> for ndarray::Array2<F> {
 
 impl<F, S> crate::MaterializeDense<F> for ArrayBase<S, Ix2>
 where
-    F: Scalar,
+    F: Scalar + crate::execution::ParallelData,
     S: Data<Elem = F>,
 {
     fn materialize_normalized_into<O: crate::MatrixWrite<F> + ?Sized>(
@@ -654,32 +654,59 @@ where
         scales: Option<&[F]>,
         out: &mut O,
     ) -> Result<(), Self::Error> {
-        crate::materialize::validate_output(self, out, centers, scales);
-        for j in 0..self.ncols() {
-            for i in 0..self.nrows() {
-                out.set(
-                    i,
-                    j,
-                    crate::materialize::normalized(self[(i, j)], j, centers, scales),
-                );
-            }
-        }
+        crate::materialize::dense(&self.view(), centers, scales, out);
         Ok(())
     }
 }
 
 impl<F, S> crate::DenseNormalize<F> for ArrayBase<S, Ix2>
 where
-    F: Scalar + 'static,
+    F: Scalar + crate::execution::ParallelData + 'static,
     S: DataMut<Elem = F>,
 {
     fn normalize_in_place(&mut self, centers: Option<&[F]>, scales: Option<&[F]>) {
         crate::gram::validate_normalization(self.ncols(), centers, scales);
-        for j in 0..self.ncols() {
-            for i in 0..self.nrows() {
-                self[(i, j)] = crate::materialize::normalized(self[(i, j)], j, centers, scales);
+        if self.is_empty() || (centers.is_none() && scales.is_none()) {
+            return;
+        }
+        #[cfg(feature = "parallel")]
+        if crate::materialize::parallel::map(self, |v, _, j| {
+            crate::materialize::normalized(v, j, centers, scales)
+        }) {
+            return;
+        }
+        let rows_first = self.strides()[1].unsigned_abs() <= self.strides()[0].unsigned_abs();
+        // Contiguous lanes let the serial loop load coefficients once per
+        // column or stream them alongside each row.
+        if let (Some(centers), Some(scales)) = (centers, scales) {
+            if rows_first {
+                let columns = self.ncols();
+                if let Some(values) = self.as_slice_mut() {
+                    for row in values.chunks_exact_mut(columns) {
+                        for ((value, &center), &scale) in row.iter_mut().zip(centers).zip(scales) {
+                            *value = (*value - center) / scale;
+                        }
+                    }
+                    return;
+                }
+            } else {
+                let rows = self.nrows();
+                let mut transposed = self.view_mut().reversed_axes();
+                if let Some(values) = transposed.as_slice_mut() {
+                    for ((column, &center), &scale) in
+                        values.chunks_exact_mut(rows).zip(centers).zip(scales)
+                    {
+                        for value in column {
+                            *value = (*value - center) / scale;
+                        }
+                    }
+                    return;
+                }
             }
         }
+        crate::materialize::for_each_cell(self.nrows(), self.ncols(), rows_first, |i, j| {
+            self[(i, j)] = crate::materialize::normalized(self[(i, j)], j, centers, scales);
+        });
     }
 }
 

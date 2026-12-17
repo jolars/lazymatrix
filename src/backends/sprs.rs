@@ -590,7 +590,7 @@ where
 
 impl<F, I, IP, IS, DS, Iptr> crate::MaterializeDense<F> for CsMatBase<F, I, IP, IS, DS, Iptr>
 where
-    F: Scalar,
+    F: Scalar + crate::execution::ParallelData,
     I: SpIndex,
     Iptr: SpIndex,
     IP: Deref<Target = [Iptr]>,
@@ -603,14 +603,16 @@ where
         scales: Option<&[F]>,
         out: &mut O,
     ) -> Result<(), Self::Error> {
-        crate::materialize::sparse_outer(
-            self,
-            self.is_csc(),
+        let view = self.view();
+        crate::materialize::sparse(
+            &view,
+            view.is_csc(),
+            true,
             centers,
             scales,
             out,
             |outer, visit| {
-                for (index, &value) in self
+                for (index, &value) in view
                     .outer_view(outer)
                     .expect("in-bounds outer index")
                     .iter()

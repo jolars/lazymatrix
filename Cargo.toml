@@ -307,3 +307,8 @@ required-features = ["parallel", "ndarray_all", "sprs_all"]
 name = "parallel_pipelines"
 harness = false
 required-features = ["parallel", "ndarray_all", "sprs_all"]
+
+[[bench]]
+name = "parallel_eager"
+harness = false
+required-features = ["parallel", "ndarray_all", "sprs_all"]

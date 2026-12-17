@@ -67,6 +67,13 @@ impl<F: Scalar> VectorViewMut<F> for ColMut<'_, F> {
     fn set(&mut self, index: usize, value: F) {
         self[index] = value;
     }
+
+    fn contiguous_values_mut(&mut self) -> Option<&mut [F]> {
+        use faer::prelude::ReborrowMut;
+        self.rb_mut()
+            .try_as_col_major_mut()
+            .map(|column| column.as_slice_mut())
+    }
 }
 
 fn column_reduction_values<F>(column: ColRef<'_, F>) -> Option<&[F]> {
@@ -722,88 +729,51 @@ impl<F: Scalar> crate::MatrixOwned<F> for Mat<F> {
     }
 }
 
-impl<F: Scalar> crate::MaterializeDense<F> for Mat<F> {
+impl<F: Scalar + crate::execution::ParallelData> crate::MaterializeDense<F> for Mat<F> {
     fn materialize_normalized_into<O: crate::MatrixWrite<F> + ?Sized>(
         &self,
         centers: Option<&[F]>,
         scales: Option<&[F]>,
         out: &mut O,
     ) -> Result<(), Self::Error> {
-        crate::materialize::validate_output(self, out, centers, scales);
-        for j in 0..self.ncols() {
-            for i in 0..self.nrows() {
-                out.set(
-                    i,
-                    j,
-                    crate::materialize::normalized(self[(i, j)], j, centers, scales),
-                );
-            }
-        }
+        crate::materialize::dense(&self.as_ref().as_dyn_stride(), centers, scales, out);
         Ok(())
     }
 }
 
-impl<F: Scalar> crate::MaterializeDense<F> for MatRef<'_, F> {
+impl<F: Scalar + crate::execution::ParallelData> crate::MaterializeDense<F> for MatRef<'_, F> {
     fn materialize_normalized_into<O: crate::MatrixWrite<F> + ?Sized>(
         &self,
         centers: Option<&[F]>,
         scales: Option<&[F]>,
         out: &mut O,
     ) -> Result<(), Self::Error> {
-        crate::materialize::validate_output(self, out, centers, scales);
-        for j in 0..self.ncols() {
-            for i in 0..self.nrows() {
-                out.set(
-                    i,
-                    j,
-                    crate::materialize::normalized(self[(i, j)], j, centers, scales),
-                );
-            }
-        }
+        crate::materialize::dense(&self.as_ref().as_dyn_stride(), centers, scales, out);
         Ok(())
     }
 }
 
-impl<F: Scalar> crate::MaterializeDense<F> for MatMut<'_, F> {
+impl<F: Scalar + crate::execution::ParallelData> crate::MaterializeDense<F> for MatMut<'_, F> {
     fn materialize_normalized_into<O: crate::MatrixWrite<F> + ?Sized>(
         &self,
         centers: Option<&[F]>,
         scales: Option<&[F]>,
         out: &mut O,
     ) -> Result<(), Self::Error> {
-        crate::materialize::validate_output(self, out, centers, scales);
-        for j in 0..self.ncols() {
-            for i in 0..self.nrows() {
-                out.set(
-                    i,
-                    j,
-                    crate::materialize::normalized(self[(i, j)], j, centers, scales),
-                );
-            }
-        }
+        crate::materialize::dense(&self.as_ref().as_dyn_stride(), centers, scales, out);
         Ok(())
     }
 }
 
-impl<F: Scalar> crate::DenseNormalize<F> for Mat<F> {
+impl<F: Scalar + crate::execution::ParallelData> crate::DenseNormalize<F> for Mat<F> {
     fn normalize_in_place(&mut self, centers: Option<&[F]>, scales: Option<&[F]>) {
-        crate::gram::validate_normalization(self.ncols(), centers, scales);
-        for j in 0..self.ncols() {
-            for i in 0..self.nrows() {
-                self[(i, j)] = crate::materialize::normalized(self[(i, j)], j, centers, scales);
-            }
-        }
+        crate::materialize::normalize_dense(self, centers, scales);
     }
 }
 
-impl<F: Scalar> crate::DenseNormalize<F> for MatMut<'_, F> {
+impl<F: Scalar + crate::execution::ParallelData> crate::DenseNormalize<F> for MatMut<'_, F> {
     fn normalize_in_place(&mut self, centers: Option<&[F]>, scales: Option<&[F]>) {
-        crate::gram::validate_normalization(self.ncols(), centers, scales);
-        for j in 0..self.ncols() {
-            for i in 0..self.nrows() {
-                self[(i, j)] = crate::materialize::normalized(self[(i, j)], j, centers, scales);
-            }
-        }
+        crate::materialize::normalize_dense(self, centers, scales);
     }
 }
 

@@ -13,7 +13,10 @@ pub trait MatrixOwned<F: Scalar>: MatrixWrite<F> + Sized {
 /// Apply active subtraction followed by active division. Include implicit
 /// zeros, and sum duplicate raw entries before normalization. Successful calls
 /// overwrite the whole output without depending on its previous values.
-/// Sparse implementations use one working row or column, not a full matrix.
+/// Sparse implementations use workspace proportional to one working row or
+/// column per worker. With `parallel`, eligible in-memory implementations
+/// write disjoint output regions. An attached [`crate::Execution::serial`]
+/// policy keeps conversion on the calling thread.
 pub trait MaterializeDense<F: Scalar>: MatrixShape + MatrixErrorType {
     /// Write the optionally normalized matrix to `out`.
     ///
@@ -69,6 +72,22 @@ impl<M: MaterializeDense<F> + ?Sized, F: Scalar> MaterializeDense<F> for &mut M 
 impl<M: MatrixWrite<F> + ?Sized, F: Scalar> MatrixWrite<F> for &mut M {
     fn set(&mut self, row: usize, column: usize, value: F) {
         (**self).set(row, column, value);
+    }
+
+    fn write_rows_first(&self) -> Option<bool> {
+        (**self).write_rows_first()
+    }
+
+    #[cfg(feature = "parallel")]
+    fn try_parallel_lanes(
+        &mut self,
+        rows_first: bool,
+        visit: &(dyn Fn(usize, &mut dyn super::VectorViewMut<F>) + Sync),
+    ) -> bool
+    where
+        F: Send + Sync,
+    {
+        (**self).try_parallel_lanes(rows_first, visit)
     }
 }
 

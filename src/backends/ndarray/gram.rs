@@ -16,6 +16,50 @@ where
     fn set(&mut self, row: usize, column: usize, value: F) {
         self[(row, column)] = value;
     }
+
+    fn write_rows_first(&self) -> Option<bool> {
+        Some(self.strides()[1].unsigned_abs() <= self.strides()[0].unsigned_abs())
+    }
+
+    #[cfg(feature = "parallel")]
+    fn try_parallel_lanes(
+        &mut self,
+        rows_first: bool,
+        visit: &(dyn Fn(usize, &mut dyn crate::VectorViewMut<F>) + Sync),
+    ) -> bool
+    where
+        F: Send + Sync,
+    {
+        let Some(workers) = crate::materialize::parallel::lane_workers(self, rows_first) else {
+            return false;
+        };
+        let axis = ndarray::Axis(usize::from(!rows_first));
+        visit_lanes(self.view_mut(), axis, 0, workers, visit);
+        true
+    }
+}
+
+#[cfg(feature = "parallel")]
+fn visit_lanes<F: Scalar + Send + Sync>(
+    mut data: ndarray::ArrayViewMut2<'_, F>,
+    axis: ndarray::Axis,
+    origin: usize,
+    workers: usize,
+    visit: &(dyn Fn(usize, &mut dyn crate::VectorViewMut<F>) + Sync),
+) {
+    let lanes = data.len_of(axis);
+    if workers == 1 || lanes <= 1 {
+        for (i, mut lane) in data.axis_iter_mut(axis).enumerate() {
+            visit(origin + i, &mut lane);
+        }
+    } else {
+        let mid = lanes / 2;
+        let (left, right) = data.split_at(axis, mid);
+        rayon::join(
+            || visit_lanes(left, axis, origin, workers / 2, visit),
+            || visit_lanes(right, axis, origin + mid, workers - workers / 2, visit),
+        );
+    }
 }
 
 impl<F, S> WeightedGramInto<F> for ArrayBase<S, Ix2>

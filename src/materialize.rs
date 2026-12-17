@@ -1,4 +1,14 @@
-use crate::{MatrixShape, MatrixWrite, Scalar};
+#[cfg(any(
+    feature = "faer_all",
+    feature = "nalgebra_all",
+    feature = "ndarray_all",
+    feature = "sprs_all"
+))]
+use crate::execution::ParallelData;
+use crate::{MatrixRead, MatrixShape, MatrixWrite, Scalar};
+
+#[cfg(feature = "parallel")]
+pub(crate) mod parallel;
 
 pub(crate) fn validate_allocation<F>(nrows: usize, ncols: usize) {
     assert!(
@@ -39,6 +49,112 @@ pub(crate) fn normalized<F: Scalar>(
     value
 }
 
+#[cfg(any(
+    feature = "faer_all",
+    feature = "nalgebra_all",
+    feature = "ndarray_all"
+))]
+pub(crate) fn dense<F: Scalar + ParallelData>(
+    data: &(impl MatrixRead<F> + ParallelData + ?Sized),
+    centers: Option<&[F]>,
+    scales: Option<&[F]>,
+    out: &mut (impl MatrixWrite<F> + ?Sized),
+) {
+    validate_output(data, out, centers, scales);
+    let rows_first = out.write_rows_first().unwrap_or(true);
+    #[cfg(feature = "parallel")]
+    if parallel::copy_dense(data, rows_first, centers, scales, out) {
+        return;
+    }
+    for_each_cell(data.nrows(), data.ncols(), rows_first, |i, j| {
+        out.set(i, j, normalized(data.get(i, j), j, centers, scales));
+    });
+}
+
+#[cfg(any(feature = "faer_all", feature = "nalgebra_all"))]
+pub(crate) fn normalize_dense<F: Scalar + ParallelData>(
+    data: &mut (impl MatrixRead<F> + MatrixWrite<F>),
+    centers: Option<&[F]>,
+    scales: Option<&[F]>,
+) {
+    crate::gram::validate_normalization(data.ncols(), centers, scales);
+    if centers.is_none() && scales.is_none() {
+        return;
+    }
+    #[cfg(feature = "parallel")]
+    if parallel::map(data, |v, _, j| normalized(v, j, centers, scales)) {
+        return;
+    }
+    map_dense(data, |v, _, j| normalized(v, j, centers, scales));
+}
+
+#[cfg(feature = "parallel")]
+pub(crate) fn map_lane<F: Scalar>(
+    lane: &mut (impl crate::VectorViewMut<F> + ?Sized),
+    entry: impl Fn(F, usize) -> F,
+) {
+    if let Some(values) = lane.contiguous_values_mut() {
+        for (i, value) in values.iter_mut().enumerate() {
+            *value = entry(*value, i);
+        }
+    } else {
+        for i in 0..lane.len() {
+            lane.set(i, entry(lane.get(i), i));
+        }
+    }
+}
+
+pub(crate) fn map_dense<F: Scalar>(
+    data: &mut (impl MatrixRead<F> + MatrixWrite<F>),
+    entry: impl Fn(F, usize, usize) -> F,
+) {
+    for_each_cell(
+        data.nrows(),
+        data.ncols(),
+        data.write_rows_first().unwrap_or(false),
+        |i, j| data.set(i, j, entry(data.get(i, j), i, j)),
+    );
+}
+
+pub(crate) fn for_each_cell(
+    nrows: usize,
+    ncols: usize,
+    rows_first: bool,
+    mut visit: impl FnMut(usize, usize),
+) {
+    if rows_first {
+        for i in 0..nrows {
+            for j in 0..ncols {
+                visit(i, j);
+            }
+        }
+    } else {
+        for j in 0..ncols {
+            for i in 0..nrows {
+                visit(i, j);
+            }
+        }
+    }
+}
+
+#[cfg(any(feature = "faer_all", feature = "nalgebra_all", feature = "sprs_all"))]
+pub(crate) fn sparse<F: Scalar + ParallelData, O: MatrixWrite<F> + ?Sized>(
+    data: &impl MatrixShape,
+    csc: bool,
+    _canonical: bool,
+    centers: Option<&[F]>,
+    scales: Option<&[F]>,
+    out: &mut O,
+    visit: impl Fn(usize, &mut dyn FnMut(usize, F)) + ParallelData,
+) {
+    validate_output(data, out, centers, scales);
+    #[cfg(feature = "parallel")]
+    if parallel::copy_sparse(csc, _canonical, centers, scales, out, &visit) {
+        return;
+    }
+    write_sparse_outer(data, csc, centers, scales, out, visit);
+}
+
 #[cfg(any(feature = "faer_all", feature = "nalgebra_all", feature = "sprs_all"))]
 pub(crate) fn sparse_outer<F: Scalar, O: MatrixWrite<F> + ?Sized>(
     shape: &impl MatrixShape,
@@ -46,9 +162,21 @@ pub(crate) fn sparse_outer<F: Scalar, O: MatrixWrite<F> + ?Sized>(
     centers: Option<&[F]>,
     scales: Option<&[F]>,
     out: &mut O,
-    mut visit: impl FnMut(usize, &mut dyn FnMut(usize, F)),
+    visit: impl FnMut(usize, &mut dyn FnMut(usize, F)),
 ) {
     validate_output(shape, out, centers, scales);
+    write_sparse_outer(shape, csc, centers, scales, out, visit);
+}
+
+#[cfg(any(feature = "faer_all", feature = "nalgebra_all", feature = "sprs_all"))]
+fn write_sparse_outer<F: Scalar, O: MatrixWrite<F> + ?Sized>(
+    shape: &impl MatrixShape,
+    csc: bool,
+    centers: Option<&[F]>,
+    scales: Option<&[F]>,
+    out: &mut O,
+    mut visit: impl FnMut(usize, &mut dyn FnMut(usize, F)),
+) {
     let (outer_len, inner_len) = if csc {
         (shape.ncols(), shape.nrows())
     } else {

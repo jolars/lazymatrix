@@ -258,10 +258,11 @@ assuming full API or numerical parity.
   saved parameters in source coordinates for views. See the
   [row and chain benchmarks](benches/parallel_pipelines.md).
 
-- [ ] Evaluate parallel eager conversion on large in-memory inputs. Split
+- [x] Evaluate parallel eager conversion on large in-memory inputs. Split
   writable dense storage into disjoint regions for in-place normalization,
   and benchmark bounded panels for generic output destinations. Include
   sparse-to-dense conversion and the bandwidth cost of writing the result.
+  See the [eager conversion benchmarks](benches/parallel_eager.md).
 
 - [ ] Evaluate overlapping computation with serial Zarr reads after the
   [out-of-core measurements](#out-of-core-storage). Bound decoded data and

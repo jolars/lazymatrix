@@ -178,7 +178,9 @@ impl<M: MaterializeDense<F> + ?Sized, F: Scalar> MaterializeDense<F> for WithExe
         scales: Option<&[F]>,
         out: &mut O,
     ) -> Result<(), Self::Error> {
-        self.inner.materialize_normalized_into(centers, scales, out)
+        with_serial_scope(&self.execution, || {
+            self.inner.materialize_normalized_into(centers, scales, out)
+        })
     }
 }
 
@@ -186,11 +188,30 @@ impl<M: MatrixWrite<F> + ?Sized, F: Scalar> MatrixWrite<F> for WithExecution<M> 
     fn set(&mut self, row: usize, column: usize, value: F) {
         self.inner.set(row, column, value);
     }
+
+    fn write_rows_first(&self) -> Option<bool> {
+        self.inner.write_rows_first()
+    }
+
+    #[cfg(feature = "parallel")]
+    fn try_parallel_lanes(
+        &mut self,
+        rows_first: bool,
+        visit: &(dyn Fn(usize, &mut dyn VectorViewMut<F>) + Sync),
+    ) -> bool
+    where
+        F: Send + Sync,
+    {
+        !self.execution.is_serial() && self.inner.try_parallel_lanes(rows_first, visit)
+    }
 }
 
 impl<M: DenseNormalize<F> + ?Sized, F: Scalar> DenseNormalize<F> for WithExecution<M> {
     fn normalize_in_place(&mut self, centers: Option<&[F]>, scales: Option<&[F]>) {
-        self.inner.normalize_in_place(centers, scales);
+        let execution = self.execution.clone();
+        with_serial_scope(&execution, || {
+            self.inner.normalize_in_place(centers, scales)
+        });
     }
 }
 
