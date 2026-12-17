@@ -1,5 +1,45 @@
 # Changelog
 
+## [0.15.0](https://github.com/jolars/lazymatrix/compare/v0.14.0...v0.15.0) (2026-12-17)
+
+### Breaking changes
+
+- select parallel column fitting automatically ([`c80cfbf`](https://github.com/jolars/lazymatrix/commit/c80cfbf5af1a51b611d0933e3aa59d779acb644b))
+
+### Features
+
+- select parallel column fitting automatically ([`c80cfbf`](https://github.com/jolars/lazymatrix/commit/c80cfbf5af1a51b611d0933e3aa59d779acb644b))
+- configure parallelism per matrix ([`d3b0ce7`](https://github.com/jolars/lazymatrix/commit/d3b0ce79c5b773289728ad282820d850fa99f527))
+- add indexed row selection to fitted column matrices ([`836489e`](https://github.com/jolars/lazymatrix/commit/836489efb591d3ad434d29e61aa7ba1cd1609bae))
+
+### Bug Fixes
+
+- recognize shared test feature gates in the core consumer ([`a847c0b`](https://github.com/jolars/lazymatrix/commit/a847c0bac65a6980065ba512cab2d6d53ad247bd))
+- restore CI after parallel execution changes ([`ab908a1`](https://github.com/jolars/lazymatrix/commit/ab908a1ed954d7117700e77bf2900823ba0a5729))
+- preserve serial execution in normalized batched products ([`ddde859`](https://github.com/jolars/lazymatrix/commit/ddde8599b2ecd82523c66fe9fb470ceb469c3892))
+
+### Performance Improvements
+
+- tune parallel dispatch using two-host measurements ([`72a7315`](https://github.com/jolars/lazymatrix/commit/72a73153e1364b283c05870a23f8845c974f50a1))
+- overlap Zarr reads with chunk processing ([`6af2fc4`](https://github.com/jolars/lazymatrix/commit/6af2fc466516e5c8ce6ace8c101efa46516d5837))
+- parallelize eager conversion into dense storage ([`c0e7a48`](https://github.com/jolars/lazymatrix/commit/c0e7a48f9f4807db1aff9cf6a39bcaf8e5575d01))
+- parallelize row normalization and ordered chains ([`2186db7`](https://github.com/jolars/lazymatrix/commit/2186db74785463aea9b7d837a64bd4014a84c55a))
+- parallelize CSR and indexed row column statistics ([`05a30ec`](https://github.com/jolars/lazymatrix/commit/05a30ecc7618923b4ad9209d9d2b12bc3c4c896e))
+- parallelize row fitting and exact column quantiles ([`74f0755`](https://github.com/jolars/lazymatrix/commit/74f075573db15a7591d7310142fdb7b68a243418))
+- extend parallel weighted Gram products ([`0146dfd`](https://github.com/jolars/lazymatrix/commit/0146dfd169d01d0230af8128cff98219f4793ca4))
+- parallelize uncentered dense and sparse batches ([`6ae6ab5`](https://github.com/jolars/lazymatrix/commit/6ae6ab59c794c5f4aabd4eb9c118159547b08381))
+- parallelize sparse scatter products ([`a75c8e8`](https://github.com/jolars/lazymatrix/commit/a75c8e82f6152fbb0a4407b8401ce16e6465edee))
+- parallelize remaining dense vector layouts ([`b7ec5d0`](https://github.com/jolars/lazymatrix/commit/b7ec5d0c2decbb91b04ad8295422a8445d8c0ccf))
+- parallelize borrowed view vector products ([`61823c1`](https://github.com/jolars/lazymatrix/commit/61823c129139d26e7c313caa99ff42290a8439fc))
+- parallelize weighted column reductions ([`b4288b3`](https://github.com/jolars/lazymatrix/commit/b4288b3cb794b91d6b2a53c46e5d535ec1985d6a))
+- parallelize centered dense batched products ([`c8ca421`](https://github.com/jolars/lazymatrix/commit/c8ca421f0756ac8ee7589cb7366405ffaa7f6776))
+- parallelize CSR forward vector products ([`c1d70d6`](https://github.com/jolars/lazymatrix/commit/c1d70d6d87be4cbe94b89cbdf834474fb2d77be0))
+- parallelize faer transpose vector products ([`08a365c`](https://github.com/jolars/lazymatrix/commit/08a365cb0983e50f13c1bdfcc969f727d6c57384))
+- parallelize nalgebra transpose vector products ([`4db442c`](https://github.com/jolars/lazymatrix/commit/4db442ca3e9bafe8e3c1162c5d64913e1d26394a))
+- parallelize ndarray and sprs vector products ([`6c11991`](https://github.com/jolars/lazymatrix/commit/6c1199134fa3aecead534629fd5004c049a626d8))
+- parallelize weighted Gram across in-memory backends ([`50aa0f5`](https://github.com/jolars/lazymatrix/commit/50aa0f53d629a15597ea12c62ee4279c69c5173c))
+- parallelize dense faer weighted Gram products ([`da55c02`](https://github.com/jolars/lazymatrix/commit/da55c021d8223aba219aed535dd3eaa5967f5d93))
+
 ## [0.14.0](https://github.com/jolars/lazymatrix/compare/v0.13.0...v0.14.0) (2026-12-14)
 
 ### Features
