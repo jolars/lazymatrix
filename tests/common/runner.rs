@@ -203,6 +203,111 @@ pub fn parallel_csr_data() -> (usize, usize, Vec<usize>, Vec<usize>, Vec<f64>) {
 }
 
 #[cfg(feature = "parallel")]
+pub fn parallel_scatter_data() -> (usize, usize, Vec<usize>, Vec<usize>, Vec<f64>) {
+    let (n, p) = (2049, 512);
+    let mut offsets = vec![0];
+    let mut indices = Vec::new();
+    let mut values = Vec::new();
+    for j in 0..p {
+        let count = if j < p / 4 { n } else { (j % 7) * 192 };
+        indices.extend((0..count).map(|i| i * n / count));
+        values.extend((0..count).map(|i| ((i + j) % 17) as f64 / 8.0 - 1.0));
+        offsets.push(indices.len());
+    }
+    (n, p, offsets, indices, values)
+}
+
+#[cfg(feature = "parallel")]
+pub fn check_parallel_scatter<C, R, V>(csc: &C, csr: &R)
+where
+    C: MatVecInto<V> + lazymatrix::MatVecScaledInto<V, V, f64> + Sync,
+    R: MatTransposeVecInto<V> + lazymatrix::MatTransposeVecScaledInto<V, V, f64> + Sync,
+    V: Clone
+        + DotSlice<f64>
+        + ElemDivAssign<f64>
+        + SubScalarAssign<f64>
+        + SumEntries<f64>
+        + ScaledSubSlice<f64>
+        + lazymatrix::VectorOwned<f64, Owned = V>
+        + lazymatrix::VectorViewMut<f64>
+        + Send
+        + Sync,
+{
+    use lazymatrix::{Execution, MatTransposeVecScaledInto, MatVecScaledInto};
+
+    let input = V::owned_from_fn(csc.ncols(), |i| (i % 7) as f64 / 8.0 - 0.25);
+    let csc_serial = csc.with_execution(Execution::serial());
+    let csr_serial = csr.with_execution(Execution::serial());
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(3)
+        .build()
+        .unwrap()
+        .install(|| {
+            for (alpha, beta) in [(0.0, -0.5), (1.0, 0.0), (-2.0, 0.5)] {
+                let initial = if beta == 0.0 { f64::NAN } else { -2.0 };
+                let mut out = V::owned_from_fn(csc.nrows(), |_| initial);
+                let mut expected = out.clone();
+                csc_serial
+                    .matvec_scaled_into(alpha, &input, beta, &mut expected)
+                    .unwrap();
+                csc.matvec_scaled_into(alpha, &input, beta, &mut out)
+                    .unwrap();
+                assert_close(
+                    out.contiguous_values().unwrap(),
+                    expected.contiguous_values().unwrap(),
+                    1e-10,
+                );
+
+                let mut out = V::owned_from_fn(csr.ncols(), |_| initial);
+                let mut expected = out.clone();
+                csr_serial
+                    .mat_transpose_vec_scaled_into(alpha, &input, beta, &mut expected)
+                    .unwrap();
+                csr.mat_transpose_vec_scaled_into(alpha, &input, beta, &mut out)
+                    .unwrap();
+                assert_close(
+                    out.contiguous_values().unwrap(),
+                    expected.contiguous_values().unwrap(),
+                    1e-10,
+                );
+            }
+
+            let csc = LazyMatrix::from_column_parts(
+                csc,
+                Some(vec![0.25; csc.ncols()]),
+                Some(vec![2.0; csc.ncols()]),
+            );
+            let csr = LazyMatrix::from_column_parts(
+                csr,
+                Some(vec![0.25; csr.ncols()]),
+                Some(vec![2.0; csr.ncols()]),
+            );
+            let mut out = V::owned_from_fn(csc.nrows(), |_| f64::NAN);
+            let mut expected = out.clone();
+            (&csc)
+                .with_execution(Execution::serial())
+                .matvec_into(&input, &mut expected)
+                .unwrap();
+            csc.matvec_into(&input, &mut out).unwrap();
+            assert_close(
+                out.contiguous_values().unwrap(),
+                expected.contiguous_values().unwrap(),
+                1e-10,
+            );
+            (&csr)
+                .with_execution(Execution::serial())
+                .mat_transpose_vec_into(&input, &mut expected)
+                .unwrap();
+            csr.mat_transpose_vec_into(&input, &mut out).unwrap();
+            assert_close(
+                out.contiguous_values().unwrap(),
+                expected.contiguous_values().unwrap(),
+                1e-10,
+            );
+        });
+}
+
+#[cfg(feature = "parallel")]
 pub fn check_parallel_forward<M, V>(matrix: &M)
 where
     M: MatVec<V> + MatVecInto<V> + lazymatrix::MatVecScaledInto<V, V, f64> + Sync,

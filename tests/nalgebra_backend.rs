@@ -62,6 +62,27 @@ macro_rules! backend_suite {
 
             #[cfg(feature = "parallel")]
             #[test]
+            fn parallel_scatter_matches_serial() {
+                use lazymatrix::{Execution, MatVecScaledInto, MatrixShape};
+
+                let (n, p, offsets, indices, values) = common::parallel_scatter_data();
+                let csc = CscMatrix::try_from_csc_data(n + 1, p, offsets, indices, values).unwrap();
+                let csr = csc.clone().transpose_as_csr();
+                common::check_parallel_scatter::<_, _, DVector<f64>>(&csc, &csr);
+
+                let x = DVector::from_element(p, 1.0);
+                let mut out = DVector::from_element(n + 1, f64::NAN);
+                let mut expected = out.clone();
+                (&csc)
+                    .with_execution(Execution::serial())
+                    .matvec_scaled_into(1.0, &x, -0.0, &mut expected)
+                    .unwrap();
+                csc.matvec_scaled_into(1.0, &x, -0.0, &mut out).unwrap();
+                assert_eq!(out[n].to_bits(), expected[n].to_bits());
+            }
+
+            #[cfg(feature = "parallel")]
+            #[test]
             fn parallel_dense_forward_matches_serial() {
                 let matrix = DMatrix::from_fn(8199, 129, |i, j| ((i + j) % 17) as f64 / 8.0);
                 common::check_parallel_forward::<_, DVector<f64>>(&matrix);

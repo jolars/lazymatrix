@@ -66,7 +66,11 @@ impl<F: Scalar> RawColumns<F> for CscMatrix<F> {
 
 impl<F> MatVec<DVector<F>> for CscMatrix<F>
 where
-    F: Scalar + nalgebra::Scalar + ClosedAddAssign + ClosedMulAssign,
+    F: Scalar
+        + crate::execution::ParallelData
+        + nalgebra::Scalar
+        + ClosedAddAssign
+        + ClosedMulAssign,
 {
     fn matvec(&self, x: &DVector<F>) -> Result<DVector<F>, Self::Error> {
         let mut out = DVector::zeros(self.nrows());
@@ -92,7 +96,11 @@ where
 
 impl<F> MatVecInto<DVector<F>> for CscMatrix<F>
 where
-    F: Scalar + nalgebra::Scalar + ClosedAddAssign + ClosedMulAssign,
+    F: Scalar
+        + crate::execution::ParallelData
+        + nalgebra::Scalar
+        + ClosedAddAssign
+        + ClosedMulAssign,
 {
     fn matvec_into(&self, x: &DVector<F>, out: &mut DVector<F>) -> Result<(), Self::Error> {
         self.matvec_scaled_into(F::one(), x, F::zero(), out)
@@ -101,7 +109,11 @@ where
 
 impl<F> MatVecScaledInto<DVector<F>, DVector<F>, F> for CscMatrix<F>
 where
-    F: Scalar + nalgebra::Scalar + ClosedAddAssign + ClosedMulAssign,
+    F: Scalar
+        + crate::execution::ParallelData
+        + nalgebra::Scalar
+        + ClosedAddAssign
+        + ClosedMulAssign,
 {
     fn matvec_scaled_into(
         &self,
@@ -122,6 +134,10 @@ where
         );
         if alpha == F::zero() {
             crate::traits::scale_output(beta, out);
+            return Ok(());
+        }
+        #[cfg(feature = "parallel")]
+        if try_parallel_scatter(self.csc_data(), alpha, x, beta, out) {
             return Ok(());
         }
         // The backend multiplies old output by beta, so zero beta alone retains NaNs.
@@ -154,6 +170,36 @@ where
     ) -> Result<(), Self::Error> {
         self.mat_transpose_vec_scaled_into(F::one(), x, F::zero(), out)
     }
+}
+
+#[cfg(feature = "parallel")]
+pub(super) fn try_parallel_scatter<F: Scalar + Send + Sync>(
+    (offsets, indices, values): (&[usize], &[usize], &[F]),
+    alpha: F,
+    x: &DVector<F>,
+    beta: F,
+    out: &mut DVector<F>,
+) -> bool {
+    // nalgebra pre-scales its zeroed destination, so an untouched entry
+    // starts at negative zero for this beta.
+    if beta == F::zero() && beta.is_sign_negative() {
+        return false;
+    }
+    crate::sparse_scatter::try_product(
+        |j| offsets[j],
+        |j| {
+            let range = offsets[j]..offsets[j + 1];
+            indices[range.clone()]
+                .iter()
+                .copied()
+                .zip(values[range].iter().copied())
+        },
+        alpha,
+        x.as_slice(),
+        beta,
+        out.as_mut_slice(),
+        |coefficient| move |value| (alpha * value) * coefficient,
+    )
 }
 
 impl<F> MatTransposeVecScaledInto<DVector<F>, DVector<F>, F> for CscMatrix<F>

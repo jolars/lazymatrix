@@ -218,11 +218,12 @@ assuming full API or numerical parity.
   traversal before introducing extra scratch for strided inputs or outputs.
   See the [dense layout benchmarks](benches/parallel_vectors.md#dense-layouts-and-strided-operands).
 
-- [ ] Evaluate parallel sparse products in the directions that scatter into
+- [x] Evaluate parallel sparse products in the directions that scatter into
   shared outputs, specifically CSC forward and CSR transpose. Compare
   bounded partial outputs and reductions with serial traversal on uniform
   and skewed inputs. Preserve storage orientation and account for scratch as
-  the output length and worker count grow.
+  the output length and worker count grow. See the
+  [sparse scatter benchmarks](benches/parallel_vectors.md#sparse-scatter-products).
 
 - [ ] Benchmark parallel batches beyond the centered dense kernels. Compare
   outer tiling with native threading for uncentered dense batches. For

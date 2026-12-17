@@ -55,12 +55,14 @@ macro_rules! check_serial {
             serial.mat_transpose_vec(&input).unwrap()[p - 1],
             nrows as f64
         );
+        assert_eq!(serial.matvec(&coefficients).unwrap()[0], p as f64);
 
         let csr = sparse
             .as_ref()
             .transpose()
             .with_execution(Execution::serial());
         assert_eq!(csr.matvec(&input).unwrap()[p - 1], nrows as f64);
+        assert_eq!(csr.mat_transpose_vec(&coefficients).unwrap()[0], p as f64);
 
         let rhs = Mat::from_fn(p, 17, |_, _| 1.0);
         let y: Mat<f64> = fitted.matmat(&rhs).unwrap();
@@ -155,8 +157,11 @@ fn serial_fitting_and_products_leave_rayon_uninitialized() {
         .unwrap();
         let serial = (&x).with_execution(Execution::serial());
         assert_eq!(serial.mat_transpose_vec(&input).unwrap()[p - 1], 12288.0);
+        let coefficients = DVector::from_element(p, 1.0);
+        assert_eq!(serial.matvec(&coefficients).unwrap()[0], 384.0);
         let csr = x.transpose_as_csr().with_execution(Execution::serial());
         assert_eq!(csr.matvec(&input).unwrap()[p - 1], 12288.0);
+        assert_eq!(csr.mat_transpose_vec(&coefficients).unwrap()[0], 384.0);
     }
 
     #[cfg(feature = "ndarray_all")]
@@ -203,6 +208,8 @@ fn serial_fitting_and_products_leave_rayon_uninitialized() {
         );
         let csr = x.transpose_view().with_execution(Execution::serial());
         assert_eq!(csr.matvec(&vec![1.0; 4096]).unwrap()[127], 12288.0);
+        assert_eq!(serial.matvec(&vec![1.0; 128]).unwrap()[0], 384.0);
+        assert_eq!(csr.mat_transpose_vec(&vec![1.0; 128]).unwrap()[0], 384.0);
     }
 
     rayon::ThreadPoolBuilder::new()

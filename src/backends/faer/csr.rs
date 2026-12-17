@@ -161,8 +161,8 @@ macro_rules! impl_products {
                 Ok(out)
             }
         }
-        impl<F: Scalar + super::faer_traits::ComplexField> crate::MatTransposeVec<faer::Col<F>>
-            for $matrix
+        impl<F: Scalar + crate::execution::ParallelData + super::faer_traits::ComplexField>
+            crate::MatTransposeVec<faer::Col<F>> for $matrix
         {
             fn mat_transpose_vec(&self, x: &faer::Col<F>) -> Result<faer::Col<F>, Self::Error> {
                 let mut out = faer::Col::zeros(self.ncols());
@@ -181,8 +181,8 @@ macro_rules! impl_products {
                 crate::MatVecScaledInto::matvec_scaled_into(self, F::one(), x, F::zero(), out)
             }
         }
-        impl<F: Scalar + super::faer_traits::ComplexField> crate::MatTransposeVecInto<faer::Col<F>>
-            for $matrix
+        impl<F: Scalar + crate::execution::ParallelData + super::faer_traits::ComplexField>
+            crate::MatTransposeVecInto<faer::Col<F>> for $matrix
         {
             fn mat_transpose_vec_into(
                 &self,
@@ -243,7 +243,7 @@ macro_rules! impl_products {
                 Ok(())
             }
         }
-        impl<F: Scalar + super::faer_traits::ComplexField>
+        impl<F: Scalar + crate::execution::ParallelData + super::faer_traits::ComplexField>
             crate::MatTransposeVecScaledInto<faer::Col<F>, faer::Col<F>, F> for $matrix
         {
             fn mat_transpose_vec_scaled_into(
@@ -265,6 +265,10 @@ macro_rules! impl_products {
                 );
                 if alpha == F::zero() {
                     crate::traits::scale_output(beta, out);
+                    return Ok(());
+                }
+                #[cfg(feature = "parallel")]
+                if super::sparse::try_parallel_scatter(self.rb().transpose(), alpha, x, beta, out) {
                     return Ok(());
                 }
                 let accumulation = if beta == F::zero() {

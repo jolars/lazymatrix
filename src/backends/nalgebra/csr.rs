@@ -85,7 +85,11 @@ where
 
 impl<F> MatTransposeVec<DVector<F>> for CsrMatrix<F>
 where
-    F: Scalar + nalgebra::Scalar + ClosedAddAssign + ClosedMulAssign,
+    F: Scalar
+        + crate::execution::ParallelData
+        + nalgebra::Scalar
+        + ClosedAddAssign
+        + ClosedMulAssign,
 {
     fn mat_transpose_vec(&self, x: &DVector<F>) -> Result<DVector<F>, Self::Error> {
         let mut out = DVector::zeros(self.ncols());
@@ -157,7 +161,11 @@ where
 
 impl<F> MatTransposeVecInto<DVector<F>> for CsrMatrix<F>
 where
-    F: Scalar + nalgebra::Scalar + ClosedAddAssign + ClosedMulAssign,
+    F: Scalar
+        + crate::execution::ParallelData
+        + nalgebra::Scalar
+        + ClosedAddAssign
+        + ClosedMulAssign,
 {
     fn mat_transpose_vec_into(
         &self,
@@ -170,7 +178,11 @@ where
 
 impl<F> MatTransposeVecScaledInto<DVector<F>, DVector<F>, F> for CsrMatrix<F>
 where
-    F: Scalar + nalgebra::Scalar + ClosedAddAssign + ClosedMulAssign,
+    F: Scalar
+        + crate::execution::ParallelData
+        + nalgebra::Scalar
+        + ClosedAddAssign
+        + ClosedMulAssign,
 {
     fn mat_transpose_vec_scaled_into(
         &self,
@@ -191,6 +203,10 @@ where
         );
         if alpha == F::zero() {
             crate::traits::scale_output(beta, out);
+            return Ok(());
+        }
+        #[cfg(feature = "parallel")]
+        if super::sparse::try_parallel_scatter(self.csr_data(), alpha, x, beta, out) {
             return Ok(());
         }
         // The backend multiplies old output by beta, so zero beta alone retains NaNs.

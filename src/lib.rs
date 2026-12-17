@@ -307,6 +307,10 @@
 //! input and output vectors in these kernels.
 //! Faer, nalgebra, and sprs can parallelize CSR forward and CSC transpose
 //! products with contiguous input and output vectors, including column-normalized matrices.
+//! Large compressed CSC forward and CSR transpose products can also split the
+//! stored entries across private outputs and merge those outputs. The partial
+//! buffers use at most 8 MiB per call. Summation order can change with the
+//! worker budget, and exceptional arithmetic uses the serial kernels.
 //! Contiguous-vector products on borrowed views can also use Rayon.
 //! [`ColumnSelection`] supports transpose products on dense and CSC designs.
 //! [`IndexedRows`] and in-memory [`Submatrix`] kernels can split dense outputs,
@@ -753,6 +757,11 @@ mod row_scaled;
     )
 ))]
 mod selected_products;
+#[cfg(all(
+    feature = "parallel",
+    any(feature = "sprs_all", feature = "faer_all", feature = "nalgebra_all")
+))]
+mod sparse_scatter;
 mod submatrix;
 #[cfg(any(
     feature = "faer_all",

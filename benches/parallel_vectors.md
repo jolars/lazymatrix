@@ -245,3 +245,84 @@ CRITERION_HOME="$scratch/criterion" devenv shell -- taskset -c 4-11 cargo bench 
   --bench parallel_vectors -- 'dense_layout/.*(4096x128|16384x512)/.*/8$' \
   --warm-up-time 0.2 --measurement-time 0.5 --sample-size 20 --noplot
 ```
+
+## Sparse scatter products
+
+The [scatter benchmark](sparse_scatter.rs) compares CSC forward and CSR
+transpose products. The CSR fixture represents the transpose of the CSC
+fixture, so both products traverse the same compressed arrays in native order.
+The uniform fixtures store the same number of entries in every CSC column or
+CSR row. The skewed fixtures place 75% of the entries in the first quarter of
+those vectors and keep the total entry count fixed.
+
+The prototype splits the stored vectors either by outer index or by cumulative
+stored-entry count. Both variants accumulate private dense outputs and merge
+those outputs in order. A third prototype partitions the destination and uses
+binary searches in the sorted index arrays to find each worker's entries. It
+requires no partial output buffers and repeats the outer traversal per worker.
+
+### Strategy comparison
+
+Times are medians in microseconds on logical CPUs 4–11 of an AMD Ryzen 9 7900
+with Rust 1.98.1 and sprs 0.11.6. Each result uses 15 Criterion samples, a 150 ms
+warmup, and a 400 ms target measurement time. The parallel prototypes request
+an eight-worker pool. The widest output caps the partial-buffer strategies at
+four actual tasks. Prototype times include allocating, clearing, and merging
+the buffers.
+
+| Output × input | Distribution | Serial CSC | Equal outer ranges | Stored-entry ranges | Output ranges |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 4,096 × 256 | Uniform | 6.1 | 37.5 | 38.5 | 11.9 |
+| 4,096 × 256 | Skewed | 6.0 | 39.0 | 35.2 | 10.4 |
+| 32,768 × 2,048 | Uniform | 460.1 | 391.5 | 270.4 | 407.3 |
+| 32,768 × 2,048 | Skewed | 456.7 | 453.1 | 279.6 | 244.0 |
+| 262,144 × 4,096 | Uniform | 4,108.5 | 2,230.1 | 2,247.8 | 2,444.8 |
+| 262,144 × 4,096 | Skewed | 3,724.9 | 3,600.0 | 1,450.2 | 1,615.3 |
+
+Across runs, equal outer ranges lost more time on the widest skewed fixture.
+Output ranges were fastest on some skewed fixtures and slowest on the widest
+uniform fixture. The production kernel balances by stored entries and caps
+private buffers at 8 MiB per call. Its dispatch also limits tasks by stored
+entries and output length. On these `f64` fixtures the eight-worker pool uses
+no partial buffers for 4,096 outputs, four 256 KiB buffers for 32,768 outputs,
+and four 2 MiB buffers for 262,144 outputs. A single unusually long outer vector
+constrains the balance because splits stay between stored vectors.
+
+### Backend results
+
+These `f64` measurements use the same commands and fixtures, faer 0.24.4,
+nalgebra 0.35.0, and nalgebra-sparse 0.12.0. The backend calls compare
+`Execution::serial()` with default execution in an eight-worker pool.
+The timings include the finite-arithmetic checks and scratch allocation.
+Products with spare capacity in faer, unsuitable arithmetic, or insufficient
+work use the native traversal. The backend keeps its multiplication order
+inside each task. The merge can change rounding across tasks.
+
+| Output × input | Distribution | Backend | CSC forward serial → auto (µs) | CSR transpose serial → auto (µs) |
+| --- | --- | --- | ---: | ---: |
+| 32,768 × 2,048 | Uniform | sprs | 460 → 292 | 448 → 318 |
+| 32,768 × 2,048 | Uniform | faer | 443 → 316 | 435 → 282 |
+| 32,768 × 2,048 | Uniform | nalgebra | 1,675 → 318 | 1,678 → 182 |
+| 32,768 × 2,048 | Skewed | sprs | 457 → 315 | 462 → 285 |
+| 32,768 × 2,048 | Skewed | faer | 440 → 704 | 913 → 303 |
+| 32,768 × 2,048 | Skewed | nalgebra | 1,631 → 323 | 1,627 → 325 |
+| 262,144 × 4,096 | Uniform | sprs | 4,109 → 2,354 | 4,082 → 2,712 |
+| 262,144 × 4,096 | Uniform | faer | 3,922 → 2,111 | 3,944 → 2,242 |
+| 262,144 × 4,096 | Uniform | nalgebra | 8,707 → 2,166 | 8,614 → 2,188 |
+| 262,144 × 4,096 | Skewed | sprs | 3,725 → 2,257 | 3,738 → 1,482 |
+| 262,144 × 4,096 | Skewed | faer | 3,578 → 2,799 | 3,580 → 2,178 |
+| 262,144 × 4,096 | Skewed | nalgebra | 8,465 → 2,940 | 8,550 → 1,467 |
+
+For the widest skewed sprs CSR case, the interquartile range was
+3,725–3,951 µs serial and 1,460–1,567 µs with automatic execution. Faer's
+32,768-row skewed CSC case was slower with automatic execution in the table
+run. A 20-sample rerun measured 437 µs serial and 280 µs with automatic
+execution for CSC, and 430 µs and 314 µs for CSR. Nalgebra's speedup includes
+replacing its native sparse-dense multiplication loop with a vector-specific
+loop. The 4,096-row backend products stayed serial in both configurations.
+
+```sh
+devenv shell -- taskset -c 4-11 cargo bench --locked \
+  --features parallel,sprs_v0_11,faer_v0_24,nalgebra_v0_35 --bench sparse_scatter \
+  -- 'scatter/.*(serial|/8)$' --warm-up-time 0.15 --measurement-time 0.4 --sample-size 15 --noplot
+```

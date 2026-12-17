@@ -345,6 +345,31 @@ where
                 );
             }
         } else {
+            #[cfg(feature = "parallel")]
+            if let (Some(input), Some(output)) =
+                (x.contiguous_values(), out.contiguous_values_mut())
+            {
+                let pointers = self.indptr();
+                let indices = self.indices();
+                let values = self.data();
+                if crate::sparse_scatter::try_product(
+                    |j| pointers.index(j).index(),
+                    |j| {
+                        let range = pointers.outer_inds_sz(j);
+                        indices[range.clone()]
+                            .iter()
+                            .map(|&i| i.index())
+                            .zip(values[range].iter().copied())
+                    },
+                    alpha,
+                    input,
+                    beta,
+                    output,
+                    |coefficient| move |value| alpha * (value * coefficient),
+                ) {
+                    return Ok(());
+                }
+            }
             for row in 0..out.len() {
                 out.set(
                     row,

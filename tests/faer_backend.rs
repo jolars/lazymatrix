@@ -618,6 +618,25 @@ macro_rules! backend_suite {
 
             #[cfg(feature = "parallel")]
             #[test]
+            fn parallel_scatter_preserves_unsorted_duplicates() {
+                use faer::sparse::{SparseColMat, SymbolicSparseColMat};
+
+                let (n, p, offsets, mut indices, values) = common::parallel_scatter_data();
+                for range in offsets.windows(2) {
+                    let (start, end) = (range[0], range[1]);
+                    if end - start >= 3 {
+                        indices[start + 1] = indices[start];
+                        indices.swap(start, end - 1);
+                    }
+                }
+                let symbolic =
+                    SymbolicSparseColMat::new_unsorted_checked(n, p, offsets, None, indices);
+                let csc = SparseColMat::new(symbolic, values);
+                common::check_parallel_scatter::<_, _, Col<f64>>(&csc, &csc.as_ref().transpose());
+            }
+
+            #[cfg(feature = "parallel")]
+            #[test]
             fn parallel_dense_forward_matches_serial() {
                 let mut matrix = Mat::from_fn(4099, 129, |i, j| ((i + j) % 17) as f64 / 8.0);
                 common::check_parallel_forward::<_, Col<f64>>(&matrix);

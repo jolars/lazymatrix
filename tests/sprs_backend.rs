@@ -30,6 +30,50 @@ fn row_scaled_csc_products() {
 
 #[cfg(feature = "parallel")]
 #[test]
+fn parallel_scatter_matches_serial_for_sliced_storage() {
+    let (n, p, offsets, indices, values) = common::parallel_scatter_data();
+    let matrix = ::sprs::CsMatI::new_csc((n, p), offsets, indices, values);
+    let csc = matrix.slice_outer(1..p - 1);
+    common::check_parallel_scatter::<_, _, Vec<f64>>(&csc, &csc.transpose_view());
+}
+
+#[cfg(feature = "parallel")]
+#[test]
+fn scatter_preserves_serial_overflow_and_empty_output() {
+    use lazymatrix::{Execution, MatVecScaledInto, MatrixShape};
+
+    let (n, p, offsets, indices, mut values) = common::parallel_scatter_data();
+    values.fill(0.0);
+    let last = (p / 2..p).find(|&j| offsets[j + 1] > offsets[j]).unwrap();
+    let large = f64::MAX * 0.75;
+    values[offsets[0]] = large;
+    values[offsets[last]] = large;
+    values[offsets[last + 1]] = -large;
+    let csc = ::sprs::CsMatI::new_csc((n + 1, p), offsets, indices, values);
+    let serial = (&csc).with_execution(Execution::serial());
+    let x = vec![1.0; p];
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(3)
+        .build()
+        .unwrap()
+        .install(|| {
+            let mut out = vec![f64::NAN; n + 1];
+            csc.matvec_scaled_into(1.0, &x, 0.0, &mut out).unwrap();
+            assert_eq!(out[0], f64::INFINITY);
+            assert_eq!(out[n], 0.0);
+            let mut expected = vec![-0.0; n + 1];
+            serial
+                .matvec_scaled_into(1.0, &x, 1.0, &mut expected)
+                .unwrap();
+            out.fill(-0.0);
+            csc.matvec_scaled_into(1.0, &x, 1.0, &mut out).unwrap();
+            assert_eq!(out, expected);
+            assert!(out[n].is_sign_negative());
+        });
+}
+
+#[cfg(feature = "parallel")]
+#[test]
 fn parallel_weighted_columns_match_serial() {
     let sparse = build(&common::random_matrix(325, 4096, 75, 0.2));
     let sliced = SprsCsc::try_new(sparse.slice_outer(1..74)).unwrap();

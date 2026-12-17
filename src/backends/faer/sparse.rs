@@ -74,7 +74,7 @@ macro_rules! impl_products {
     ($matrix:ty) => {
         impl<F> MatVec<Col<F>> for $matrix
         where
-            F: Scalar + faer_traits::ComplexField,
+            F: Scalar + crate::execution::ParallelData + faer_traits::ComplexField,
         {
             fn matvec(&self, x: &Col<F>) -> Result<Col<F>, Self::Error> {
                 let mut y = Col::<F>::zeros(self.nrows());
@@ -96,7 +96,7 @@ macro_rules! impl_products {
 
         impl<F> MatVecInto<Col<F>> for $matrix
         where
-            F: Scalar + faer_traits::ComplexField,
+            F: Scalar + crate::execution::ParallelData + faer_traits::ComplexField,
         {
             fn matvec_into(&self, x: &Col<F>, out: &mut Col<F>) -> Result<(), Self::Error> {
                 self.matvec_scaled_into(F::one(), x, F::zero(), out)
@@ -105,7 +105,7 @@ macro_rules! impl_products {
 
         impl<F> MatVecScaledInto<Col<F>, Col<F>, F> for $matrix
         where
-            F: Scalar + faer_traits::ComplexField,
+            F: Scalar + crate::execution::ParallelData + faer_traits::ComplexField,
         {
             fn matvec_scaled_into(
                 &self,
@@ -126,6 +126,10 @@ macro_rules! impl_products {
                 );
                 if alpha == F::zero() {
                     crate::traits::scale_output(beta, out);
+                    return Ok(());
+                }
+                #[cfg(feature = "parallel")]
+                if try_parallel_scatter(self.rb(), alpha, x, beta, out) {
                     return Ok(());
                 }
                 let accumulation = if beta == F::zero() {
@@ -199,6 +203,43 @@ macro_rules! impl_products {
             }
         }
     };
+}
+
+#[cfg(feature = "parallel")]
+pub(super) fn try_parallel_scatter<F: Scalar + Send + Sync>(
+    matrix: SparseColMatRef<'_, usize, F>,
+    alpha: F,
+    x: &Col<F>,
+    beta: F,
+    out: &mut Col<F>,
+) -> bool {
+    let symbolic = matrix.symbolic();
+    // Compressed pointers count live entries and can balance the work in O(log n)
+    // per split. Keep the native path for columns with spare capacity.
+    if symbolic.col_nnz().is_some() {
+        return false;
+    }
+    let offsets = symbolic.col_ptr();
+    let indices = matrix.row_idx();
+    let values = matrix.val();
+    crate::sparse_scatter::try_product(
+        |j| offsets[j],
+        |j| {
+            let range = matrix.col_range(j);
+            indices[range.clone()]
+                .iter()
+                .copied()
+                .zip(values[range].iter().copied())
+        },
+        alpha,
+        x.as_ref().try_as_col_major().unwrap().as_slice(),
+        beta,
+        out.try_as_col_major_mut().unwrap().as_slice_mut(),
+        |coefficient| {
+            let coefficient = coefficient * alpha;
+            move |value| value * coefficient
+        },
+    )
 }
 
 // --- column statistics over the CSC arrays ------------------------------------
