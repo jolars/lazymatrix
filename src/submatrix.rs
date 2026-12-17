@@ -314,14 +314,29 @@ impl<M: SubmatrixKernel<F>, F: Scalar, S: AsRef<[F]>> WeightedGramInto<F>
         W: VectorView<F> + ?Sized,
         O: MatrixWrite<F> + ?Sized,
     {
-        self.inner.data().submatrix_weighted_gram_into(
-            self.rows.clone(),
-            self.columns.clone(),
-            self.selected_centers(),
-            self.selected_scales(),
-            weights,
-            out,
-        )
+        self.weighted_gram_with_execution(weights, out, &crate::Execution::default())
+    }
+
+    fn weighted_gram_with_execution<W, O>(
+        &self,
+        weights: &W,
+        out: &mut O,
+        execution: &crate::Execution,
+    ) -> Result<(), Self::Error>
+    where
+        W: VectorView<F> + ?Sized,
+        O: MatrixWrite<F> + ?Sized,
+    {
+        crate::execution::with_serial_scope(execution, || {
+            self.inner.data().submatrix_weighted_gram_into(
+                self.rows.clone(),
+                self.columns.clone(),
+                self.selected_centers(),
+                self.selected_scales(),
+                weights,
+                out,
+            )
+        })
     }
 }
 

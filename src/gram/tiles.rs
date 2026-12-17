@@ -2,6 +2,12 @@ use crate::{MatrixWrite, Scalar};
 
 // All in-memory backends implement one normalized kernel. Raw calls pass
 // identity parameters, and unconfigured calls use automatic execution.
+#[cfg(any(
+    feature = "ndarray_all",
+    feature = "faer_all",
+    feature = "nalgebra_all",
+    feature = "sprs_all"
+))]
 macro_rules! raw_gram {
     () => {
         fn weighted_gram_into<W, O>(&self, weights: &W, out: &mut O) -> Result<(), Self::Error>
@@ -26,8 +32,20 @@ macro_rules! raw_gram {
         }
     };
 }
+#[cfg(any(
+    feature = "ndarray_all",
+    feature = "faer_all",
+    feature = "nalgebra_all",
+    feature = "sprs_all"
+))]
 pub(crate) use raw_gram;
 
+#[cfg(any(
+    feature = "ndarray_all",
+    feature = "faer_all",
+    feature = "nalgebra_all",
+    feature = "sprs_all"
+))]
 macro_rules! default_gram_kernel {
     () => {
         fn weighted_gram_normalized_into<W, O>(
@@ -51,6 +69,12 @@ macro_rules! default_gram_kernel {
         }
     };
 }
+#[cfg(any(
+    feature = "ndarray_all",
+    feature = "faer_all",
+    feature = "nalgebra_all",
+    feature = "sprs_all"
+))]
 pub(crate) use default_gram_kernel;
 
 pub(crate) const TILE: usize = 32;
@@ -80,6 +104,12 @@ pub(crate) fn write_tile<F: Scalar, O: MatrixWrite<F> + ?Sized>(
     }
 }
 
+#[cfg(any(
+    feature = "ndarray_all",
+    feature = "faer_all",
+    feature = "nalgebra_all",
+    feature = "sprs_all"
+))]
 pub(crate) use crate::execution::ParallelData as GramData;
 
 #[cfg(feature = "parallel")]
@@ -105,10 +135,12 @@ where
     use rayon::prelude::*;
 
     let blocks = columns.div_ceil(TILE);
-    if execution.is_serial() || blocks < 2 {
+    if execution.is_serial() || crate::execution::serial_requested() || blocks < 2 {
         return false;
     }
-    let workers = rayon::current_num_threads().min(blocks.saturating_mul(blocks + 1) / 2);
+    let workers = rayon::current_num_threads()
+        .min(8)
+        .min(blocks.saturating_mul(blocks + 1) / 2);
     if workers < 2 {
         return false;
     }

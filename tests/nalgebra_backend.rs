@@ -605,6 +605,29 @@ macro_rules! backend_suite {
                 let tm = common::random_matrix(679, 701, 129, 0.25);
                 common::check_parallel_gram(build(&tm), false);
                 common::check_parallel_gram(build(&tm), true);
+                common::check_parallel_gram(build_csr(&tm), true);
+                let dense = build_dense(&tm);
+                common::check_parallel_gram(dense.view((1, 1), (699, 127)), true);
+            }
+
+            #[test]
+            fn dense_gram_centers_large_offsets_before_multiplication() {
+                use lazymatrix::WeightedGramInto;
+                let (n, p) = (129, 35);
+                let value = |i, j| ((i + j) % 17) as f64 / 8.0;
+                let data = DMatrix::from_fn(n, p, |i, j| 1e12 + value(i, j));
+                let lazy =
+                    LazyMatrix::from_column_parts(data, Some(vec![1e12; p]), Some(vec![-2.0; p]));
+                let logical: Vec<Vec<_>> = (0..n)
+                    .map(|i| (0..p).map(|j| value(i, j) / -2.0).collect())
+                    .collect();
+                for first_weight in [1.0, f64::INFINITY] {
+                    let mut weights = (0..n).map(|i| [-0.5, 1.0, 2.0][i % 3]).collect::<Vec<_>>();
+                    weights[0] = first_weight;
+                    let mut out = common::GramOutput(vec![vec![f64::NAN; p]; p]);
+                    lazy.weighted_gram_into(&weights, &mut out).unwrap();
+                    common::assert_gram(&out, &logical, &weights);
+                }
             }
 
             #[test]

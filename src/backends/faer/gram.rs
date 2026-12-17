@@ -9,7 +9,9 @@ use crate::{
 };
 use faer::linalg::matmul::matmul;
 use faer::prelude::Reborrow;
-use faer::sparse::{SparseColMat, SparseColMatMut, SparseColMatRef};
+use faer::sparse::{
+    SparseColMat, SparseColMatMut, SparseColMatRef, SparseRowMat, SparseRowMatMut, SparseRowMatRef,
+};
 use faer::{Accum, Mat, MatMut, MatRef, Par};
 
 impl<F> MatrixShape for MatMut<'_, F> {
@@ -277,3 +279,35 @@ macro_rules! impl_sparse_weighted_products {
 impl_sparse_weighted_products!(SparseColMat<usize, F>);
 impl_sparse_weighted_products!(SparseColMatRef<'_, usize, F>);
 impl_sparse_weighted_products!(SparseColMatMut<'_, usize, F>);
+
+macro_rules! impl_csr_gram {
+    ($matrix:ty) => {
+        impl<F: Scalar + GramData> WeightedGramInto<F> for $matrix {
+            crate::gram::raw_gram!();
+        }
+
+        impl<F: Scalar + GramData> WeightedGramKernel<F> for $matrix {
+            crate::gram::default_gram_kernel!();
+
+            fn weighted_gram_normalized_with_execution<W, O>(
+                &self,
+                weights: &W,
+                centers: Option<&[F]>,
+                scales: Option<&[F]>,
+                out: &mut O,
+                execution: &crate::Execution,
+            ) -> Result<(), Self::Error>
+            where
+                W: VectorView<F> + ?Sized,
+                O: MatrixWrite<F> + ?Sized,
+            {
+                crate::gram::sparse_row_gram(&self.rb(), weights, centers, scales, out, execution);
+                Ok(())
+            }
+        }
+    };
+}
+
+impl_csr_gram!(SparseRowMat<usize, F>);
+impl_csr_gram!(SparseRowMatRef<'_, usize, F>);
+impl_csr_gram!(SparseRowMatMut<'_, usize, F>);

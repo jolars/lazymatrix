@@ -289,6 +289,8 @@ impl<F: Scalar> crate::MaterializeDense<F> for CscMatrix<F> {
 }
 
 impl<F: Scalar + crate::execution::ParallelData> crate::SubmatrixKernel<F> for CscMatrix<F> {
+    crate::submatrix_weighted::in_memory_gram!(self, self);
+
     fn submatrix_matvec_into<
         X: crate::VectorView<F> + ?Sized,
         Y: crate::VectorViewMut<F> + ?Sized,

@@ -330,10 +330,12 @@
 //! when operating on an indexed column selection. Workers share the weights
 //! and the range sums used for centered sparse columns.
 //! Large weighted Gram products can distribute output tiles across Rayon workers.
-//! This applies to dense faer and ndarray, CSC from faer, nalgebra, and sprs,
-//! and CSR through `SprsCsr`. With a matching ndarray BLAS feature, the BLAS
-//! provider controls threading. The Rayon path copies row weights once and
-//! uses bounded tile workspace per worker.
+//! This applies to dense and CSR faer and nalgebra, dense ndarray, CSC from
+//! faer, nalgebra, and sprs, and CSR through `SprsCsr`. In-memory
+//! [`ColumnSelection`] and [`Submatrix`] views can also run Gram tiles in parallel.
+//! For native ndarray Gram products with a matching BLAS feature, the provider
+//! controls threading. Rayon Gram kernels copy row weights once and use
+//! bounded tile workspace per worker.
 //! To set a Rayon worker budget, run the workload in an application-owned pool
 //! using `rayon::ThreadPool::install`.
 //!

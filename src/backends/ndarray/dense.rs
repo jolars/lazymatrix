@@ -665,6 +665,8 @@ where
 impl<F: Scalar + crate::execution::ParallelData + 'static, S: Data<Elem = F>>
     crate::SubmatrixKernel<F> for ArrayBase<S, Ix2>
 {
+    crate::submatrix_weighted::in_memory_gram!(self, self.view());
+
     fn submatrix_matvec_into<
         X: crate::VectorView<F> + ?Sized,
         Y: crate::VectorViewMut<F> + ?Sized,

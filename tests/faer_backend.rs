@@ -601,6 +601,7 @@ macro_rules! backend_suite {
                 let tm = common::random_matrix(679, 521, 129, 0.2);
                 common::check_parallel_gram(build_dense(&tm), true);
                 common::check_parallel_gram(build(&tm), true);
+                common::check_parallel_gram(build_csr(&tm), true);
             }
 
             #[cfg(feature = "parallel")]

@@ -394,10 +394,157 @@ fn indexed_gram_case<M: lazymatrix::RawColumns<f64> + lazymatrix::MatrixErrorTyp
     });
 }
 
+#[cfg(feature = "parallel")]
+fn benchmark_parallel_gram(c: &mut Criterion) {
+    use lazymatrix::Execution;
+    use rayon::ThreadPoolBuilder;
+    use std::time::Duration;
+
+    let pools: Vec<_> = [2, 4, 8]
+        .into_iter()
+        .map(|n| ThreadPoolBuilder::new().num_threads(n).build().unwrap())
+        .collect();
+    let mut group = c.benchmark_group("parallel_gram");
+    group
+        .warm_up_time(Duration::from_millis(80))
+        .measurement_time(Duration::from_millis(250))
+        .sample_size(12);
+
+    for (n, p) in [(384, 31), (512, 65), (2048, 65), (4096, 160)] {
+        let shape = format!("{n}x{p}");
+        let mut rng = ChaCha8Rng::seed_from_u64(517);
+        let dense =
+            Array2::from_shape_fn((n + 4, p + 4).f(), |_| 1e12 + rng.random_range(-2.0..2.0));
+        let mut triplets = Vec::new();
+        let mut sparse = sprs::TriMat::new(dense.dim());
+        for ((i, j), &value) in dense.indexed_iter() {
+            if rng.random::<f64>() < 0.02 {
+                let value = value - 1e12;
+                sparse.add_triplet(i, j, value);
+                triplets.push((i, j, value));
+            }
+        }
+        let csc = SprsCsc::try_new(sparse.to_csc::<usize>()).unwrap();
+        let csr = SprsCsr::try_new(sparse.to_csr::<usize>()).unwrap();
+        let selected = (0..p).map(|j| (j * 17 + 3) % (p + 4)).collect::<Vec<_>>();
+        let weights = (0..n + 4)
+            .map(|i| [-0.5, 1., 2.][i % 3])
+            .collect::<Vec<_>>();
+
+        let centers = |center| Some(vec![center; p + 4]);
+        let scales = || Some(vec![1.25; p + 4]);
+        let dense = LazyMatrix::from_column_parts(dense, centers(1e12), scales());
+        let csc = LazyMatrix::from_column_parts(&csc, centers(0.125), scales());
+        let csr = LazyMatrix::from_column_parts(&csr, centers(0.125), scales());
+
+        macro_rules! measure {
+            ($name:expr, $op:expr, $w:expr) => {{
+                let op = $op;
+                let w = $w;
+                let mut out = Array2::zeros((op.ncols(), op.ncols()));
+                let method = format!("{}/{shape}", $name);
+                group.bench_function(BenchmarkId::new(&method, "serial"), |b| {
+                    b.iter(|| {
+                        op.weighted_gram_with_execution(
+                            black_box(w),
+                            black_box(&mut out),
+                            &Execution::serial(),
+                        )
+                        .unwrap()
+                    });
+                });
+                for pool in &pools {
+                    group.bench_function(
+                        BenchmarkId::new(&method, pool.current_num_threads()),
+                        |b| {
+                            pool.install(|| {
+                                b.iter(|| {
+                                    op.weighted_gram_into(black_box(w), black_box(&mut out))
+                                        .unwrap()
+                                })
+                            });
+                        },
+                    );
+                }
+            }};
+        }
+
+        use lazymatrix::MatrixShape;
+        measure!("indexed_dense", dense.select_columns(&selected), &weights);
+        measure!("indexed_csc", csc.select_columns(&selected), &weights);
+        measure!(
+            "rectangle_dense",
+            dense.submatrix(2..n + 2, 2..p + 2),
+            &weights[2..n + 2]
+        );
+        measure!(
+            "rectangle_csc",
+            csc.submatrix(2..n + 2, 2..p + 2),
+            &weights[2..n + 2]
+        );
+        measure!(
+            "rectangle_csr",
+            csr.submatrix(2..n + 2, 2..p + 2),
+            &weights[2..n + 2]
+        );
+
+        #[cfg(feature = "nalgebra_all")]
+        {
+            use backend_aliases::{nalgebra, nalgebra_sparse};
+            let values = dense.data();
+            let matrix = nalgebra::DMatrix::from_fn(n + 4, p + 4, |i, j| values[(i, j)]);
+            let matrix = LazyMatrix::from_column_parts(matrix, centers(1e12), scales());
+            let mut coo = nalgebra_sparse::CooMatrix::new(n + 4, p + 4);
+            for &(i, j, value) in &triplets {
+                coo.push(i, j, value);
+            }
+            let csr = LazyMatrix::from_column_parts(
+                nalgebra_sparse::CsrMatrix::from(&coo),
+                centers(0.125),
+                scales(),
+            );
+            measure!(
+                "nalgebra_dense_full_panel",
+                matrix.submatrix(0..n + 4, 0..p + 4),
+                &weights
+            );
+            measure!("nalgebra_dense", &matrix, &weights);
+            measure!(
+                "nalgebra_csr_full_panel",
+                csr.submatrix(0..n + 4, 0..p + 4),
+                &weights
+            );
+            measure!("nalgebra_csr", &csr, &weights);
+        }
+
+        #[cfg(feature = "faer_all")]
+        {
+            use faer::sparse::{SparseRowMat, Triplet};
+            let triplets: Vec<_> = triplets
+                .iter()
+                .map(|&(i, j, v)| Triplet::new(i, j, v))
+                .collect();
+            let csr = SparseRowMat::try_new_from_triplets(n + 4, p + 4, &triplets).unwrap();
+            let csr = LazyMatrix::from_column_parts(csr, centers(0.125), scales());
+            measure!(
+                "faer_csr_full_panel",
+                csr.submatrix(0..n + 4, 0..p + 4),
+                &weights
+            );
+            measure!("faer_csr", &csr, &weights);
+        }
+    }
+    group.finish();
+}
+
+#[cfg(not(feature = "parallel"))]
+fn benchmark_parallel_gram(_: &mut Criterion) {}
+
 criterion_group!(
     benches,
     benchmark_gram,
     benchmark_normalized_weighted,
-    benchmark_indexed_gram
+    benchmark_indexed_gram,
+    benchmark_parallel_gram
 );
 criterion_main!(benches);

@@ -254,6 +254,8 @@ pub(super) fn try_parallel_product<F: Scalar + nalgebra::Scalar + Send + Sync>(
 crate::csr_stats::impl_column_stats!(CsrMatrix<F>);
 
 impl<F: Scalar + crate::execution::ParallelData> crate::SubmatrixKernel<F> for CsrMatrix<F> {
+    crate::submatrix_weighted::in_memory_gram!(self, self);
+
     fn submatrix_matvec_into<
         X: crate::VectorView<F> + ?Sized,
         Y: crate::VectorViewMut<F> + ?Sized,

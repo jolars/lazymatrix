@@ -166,3 +166,63 @@ vectors. ndarray uses row-major input, and faer uses column-major input.
 
 Both dense kernels use directly centered panels with bounded workspace.
 The intercept cases include the separate stable weighted-column-sum pass.
+
+## Parallel indexed, rectangular, and native Gram products
+
+Run the parallel cases on eight physical cores with:
+
+```sh
+taskset -c 4-11 cargo bench --locked --bench weighted_gram \
+  --features parallel,ndarray,sprs,nalgebra,faer -- '^parallel_gram/' --noplot
+```
+
+These `f64` runs used Rust 1.98.1 and a Ryzen 9 7900 (CPUs 4–11), with
+ndarray 0.17.2, sprs 0.11.6, nalgebra 0.35.0, nalgebra-sparse 0.12.0, and
+faer 0.24.4. BLAS was disabled. The dense designs have an offset of
+`1e12`. The sparse designs store about 2% of their cells. The operators use
+signed row weights, fitted centers, and scales of 1.25. Cases reuse their
+coefficient output, and timings include preparing the packed panels.
+
+The table reports median milliseconds with 95% bootstrap confidence
+intervals. Each estimate uses 12 Criterion samples after an 80 ms warmup,
+with a target measurement time of 250 ms. The nominal shape is
+4,096 × 160. Indexed cases select 160 columns from a parent with four extra
+rows and columns. Rectangles use the nominal shape. Native cases and
+their corresponding baselines use the full 4,100 × 164 parent.
+
+| Operation | Baseline serial | New serial | 4 workers | 8 workers |
+| --- | ---: | ---: | ---: | ---: |
+| Indexed ndarray | 12.284 [12.133–12.432] | 11.000 [10.993–11.037] | 3.461 [3.434–3.534] | 2.369 [2.348–2.407] |
+| Indexed CSC | 17.954 [17.927–18.037] | 17.544 [17.514–17.580] | 5.324 [5.214–5.402] | 3.565 [3.453–3.593] |
+| Dense rectangle | 12.547 [12.452–12.772] | 12.019 [12.011–12.030] | 3.380 [3.366–3.449] | 2.084 [1.834–2.289] |
+| CSC rectangle | 16.751 [16.533–16.891] | 16.168 [16.127–16.290] | 4.842 [4.806–4.895] | 3.340 [3.000–3.753] |
+| CSR rectangle | 13.673 [13.596–13.798] | 13.284 [13.248–13.312] | 3.811 [3.768–4.102] | 3.193 [3.143–3.221] |
+| Nalgebra dense | 13.098 [13.074–13.130] | 6.643 [6.621–6.716] | 2.602 [2.554–2.654] | 1.989 [1.868–2.282] |
+| Nalgebra CSR | 15.247 [15.219–15.343] | 13.853 [13.843–13.858] | 6.088 [6.035–6.280] | 3.771 [3.719–3.832] |
+| Faer CSR | 14.938 [14.907–14.965] | 13.458 [13.408–13.482] | 6.013 [6.003–6.030] | 3.745 [3.699–3.815] |
+
+At 512 × 65, close to the work cutoff, four workers reduced median times
+from 234–381 µs to 128–224 µs across these cases, with speedups ranging from
+1.65× to 2.68×. The 384 × 31 indexed and rectangular cases stayed serial.
+
+The baseline is `4c1d480`. The native cases use the previous whole-design
+rectangular implementation as their baseline because it already computed
+the same product. The nalgebra dense kernel packs directly centered
+256-by-32 panels for GEMM. The faer and nalgebra CSR kernels share the
+borrowed-row kernel used by sprs. They retain CSR storage and account for
+implicit zeros.
+
+The new paths use the existing dense work estimate of `nrows × ncols²`.
+They require at least 2 million estimated terms, more than one output tile,
+and at least two Rayon workers. The Gram tile scheduler uses up to eight
+workers. Indexed and rectangular paths use about 24 KiB of `f64` tile buffers
+per worker. Native dense nalgebra uses up to 136 KiB of tile buffers per
+worker, and the CSR kernel uses an 8 KiB tile accumulator plus two fixed-size
+row buffers. The parallel scheduler shares one packed weight vector. It
+keeps the original accumulation order within each output entry of the
+indexed, rectangular, and CSR kernels.
+
+`ColumnSelection::weighted_gram_with_workspace` uses its supplied workspace
+on the calling thread. The usual `WeightedGramInto` entry points use automatic
+execution. Rectangular kernels can read panels in parallel from in-memory
+backends. The default rectangular kernel reads storage on the calling thread.

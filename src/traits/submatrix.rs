@@ -172,7 +172,9 @@ macro_rules! forward {
                 W: VectorView<F> + ?Sized,
                 O: MatrixWrite<F> + ?Sized,
             {
-                $inner.submatrix_weighted_gram_into(rows, columns, centers, scales, weights, out)
+                crate::execution::with_serial_scope($execution, || {
+                    $inner.submatrix_weighted_gram_into(rows, columns, centers, scales, weights, out)
+                })
             }
         }
     };

@@ -244,6 +244,8 @@ impl<M: crate::MaterializeDense<F>, F: Scalar> crate::MaterializeDense<F> for Sp
 }
 
 impl<M: crate::SubmatrixKernel<F>, F: Scalar> crate::SubmatrixKernel<F> for SprsCsr<M> {
+    crate::submatrix_weighted::forward_gram!(self, self.inner);
+
     fn submatrix_matvec_into<
         X: crate::VectorView<F> + ?Sized,
         Y: crate::VectorViewMut<F> + ?Sized,

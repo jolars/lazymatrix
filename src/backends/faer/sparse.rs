@@ -297,6 +297,8 @@ macro_rules! impl_materialization {
         }
 
         impl<F: Scalar + crate::execution::ParallelData> crate::SubmatrixKernel<F> for $matrix {
+            crate::submatrix_weighted::in_memory_gram!(self, self.rb());
+
             fn submatrix_matvec_into<
                 X: crate::VectorView<F> + ?Sized,
                 Y: crate::VectorViewMut<F> + ?Sized,

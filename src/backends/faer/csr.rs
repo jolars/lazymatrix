@@ -359,6 +359,8 @@ crate::csr_stats::impl_column_stats!(SparseRowMatMut<'_, usize, F>);
 impl<F: Scalar + crate::execution::ParallelData> crate::SubmatrixKernel<F>
     for SparseRowMat<usize, F>
 {
+    crate::submatrix_weighted::in_memory_gram!(self, self.rb());
+
     fn submatrix_matvec_into<
         X: crate::VectorView<F> + ?Sized,
         Y: crate::VectorViewMut<F> + ?Sized,
@@ -457,6 +459,8 @@ impl<F: Scalar + crate::execution::ParallelData> crate::SubmatrixKernel<F>
 impl<F: Scalar + crate::execution::ParallelData> crate::SubmatrixKernel<F>
     for SparseRowMatRef<'_, usize, F>
 {
+    crate::submatrix_weighted::in_memory_gram!(self, self.rb());
+
     fn submatrix_matvec_into<
         X: crate::VectorView<F> + ?Sized,
         Y: crate::VectorViewMut<F> + ?Sized,
@@ -555,6 +559,8 @@ impl<F: Scalar + crate::execution::ParallelData> crate::SubmatrixKernel<F>
 impl<F: Scalar + crate::execution::ParallelData> crate::SubmatrixKernel<F>
     for SparseRowMatMut<'_, usize, F>
 {
+    crate::submatrix_weighted::in_memory_gram!(self, self.rb());
+
     fn submatrix_matvec_into<
         X: crate::VectorView<F> + ?Sized,
         Y: crate::VectorViewMut<F> + ?Sized,

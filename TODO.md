@@ -231,11 +231,12 @@ assuming full API or numerical parity.
   along the storage axis so large batches can share reads of sparse entries.
   See the [batched product benchmarks](benches/parallel_batched_products.md).
 
-- [ ] Extend weighted Gram parallelism where consumers spend time in indexed or
+- [x] Extend weighted Gram parallelism where consumers spend time in indexed or
   rectangular assembly. Evaluate the serial panel kernels used by
   `ColumnSelection` and `Submatrix`, and assess missing native Gram coverage
   for dense nalgebra and for CSR in faer and nalgebra. Preserve direct
-  centering before accumulation and bound tile workspace.
+  centering before accumulation and bound tile workspace. See the
+  [parallel Gram benchmarks](benches/weighted_gram.md#parallel-indexed-rectangular-and-native-gram-products).
 
 - [ ] Extend parallel normalization fitting to dense and CSR row ranges. Allow
   exact median and quantile-range fitting on independent dense and CSC

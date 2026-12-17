@@ -487,6 +487,142 @@ fn sparse_submatrices_support_alternate_indices_and_exclude_nonfinite_entries() 
     check(wrapped_csr);
 }
 
+#[cfg(all(feature = "parallel", feature = "ndarray_all", feature = "sprs_all"))]
+#[test]
+fn parallel_indexed_and_rectangular_gram_preserve_values_and_policy() {
+    use backend_aliases::{ndarray, sprs};
+    use lazymatrix::{Execution, SprsCsc, SprsCsr, WeightedGramInto};
+
+    struct Weights<'a> {
+        values: &'a [f64],
+        reads: Cell<usize>,
+    }
+
+    impl VectorView<f64> for Weights<'_> {
+        fn len(&self) -> usize {
+            self.values.len()
+        }
+
+        fn get(&self, i: usize) -> f64 {
+            self.reads.set(self.reads.get() + 1);
+            self.values[i]
+        }
+    }
+
+    fn check<O: WeightedGramInto<f64>>(
+        op: &O,
+        weights: &[f64],
+        actual_entry: impl Fn(usize, usize) -> f64,
+    ) {
+        let p = op.ncols();
+        let weights = Weights {
+            values: weights,
+            reads: Cell::new(0),
+        };
+        let mut serial = ndarray::Array2::from_elem((p, p), f64::NAN);
+        let mut automatic = serial.clone();
+        op.weighted_gram_into(&weights, &mut automatic).unwrap();
+        assert_eq!(weights.reads.replace(0), op.nrows());
+        op.weighted_gram_with_execution(&weights, &mut serial, &Execution::serial())
+            .unwrap();
+        assert!(weights.reads.get() > op.nrows());
+        for j in 0..p {
+            for k in j..p {
+                let mut expected = 0.0;
+                for (i, &weight) in weights.values.iter().enumerate() {
+                    expected += (actual_entry(i, j) * weight) * actual_entry(i, k);
+                }
+                for actual in [automatic[(j, k)], automatic[(k, j)], serial[(j, k)]] {
+                    if expected.is_nan() {
+                        assert!(actual.is_nan());
+                    } else {
+                        assert_eq!(actual.to_bits(), expected.to_bits());
+                    }
+                }
+            }
+        }
+    }
+
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(4)
+        .build()
+        .unwrap()
+        .install(|| {
+            use ndarray::{Array2, ShapeBuilder};
+            let (n, p) = (600, 70);
+            let data =
+                Array2::from_shape_fn((n, p).f(), |(i, j)| 1e12 + ((i + j) % 17) as f64 / 8.0);
+            let mut triplets = sprs::TriMat::new((n, p));
+            for ((i, j), &value) in data.indexed_iter() {
+                if (i * 3 + j) % 13 == 0 {
+                    triplets.add_triplet(i, j, value - 1e12);
+                }
+            }
+            let csc = triplets.to_csc::<usize>();
+            let csr = triplets.to_csr::<usize>();
+            let scales: Vec<_> = (0..p)
+                .map(|j| if j % 3 == 0 { -2.0 } else { 4.0 })
+                .collect();
+            let dense =
+                LazyMatrix::from_column_parts(&data, Some(vec![1e12; p]), Some(scales.clone()));
+            let csc = LazyMatrix::from_column_parts(
+                SprsCsc::try_new(csc.view()).unwrap(),
+                Some(vec![0.125; p]),
+                Some(scales.clone()),
+            );
+            let csr = LazyMatrix::from_column_parts(
+                SprsCsr::try_new(csr.view()).unwrap(),
+                Some(vec![0.125; p]),
+                Some(scales.clone()),
+            );
+            let mut weights = (0..n).map(|i| [-0.5, 1.0, 2.0][i % 3]).collect::<Vec<_>>();
+            weights[32] = f64::INFINITY;
+
+            // Repeated indices exercise source-coordinate normalization.
+            let selected = (0..65).map(|j| (j * 3 + 2) % 30).collect::<Vec<_>>();
+            check(&dense.select_columns(&selected), &weights, |i, j| {
+                let j = selected[j];
+                (data[(i, j)] - 1e12) / scales[j]
+            });
+            check(&csc.select_columns(&selected), &weights, |i, j| {
+                let j = selected[j];
+                (csc.data().as_inner().get(i, j).copied().unwrap_or(0.0) - 0.125) / scales[j]
+            });
+
+            let rows = 3..n - 2;
+            let columns = 2..p - 3;
+            let w = &weights[rows.clone()];
+            check(
+                &dense.submatrix(rows.clone(), columns.clone()),
+                w,
+                |i, j| {
+                    let j = j + columns.start;
+                    (data[(i + rows.start, j)] - 1e12) / scales[j]
+                },
+            );
+            let sparse_entry = |i, j| {
+                let j = j + columns.start;
+                (csc.data()
+                    .as_inner()
+                    .get(i + rows.start, j)
+                    .copied()
+                    .unwrap_or(0.0)
+                    - 0.125)
+                    / scales[j]
+            };
+            check(
+                &csc.submatrix(rows.clone(), columns.clone()),
+                w,
+                sparse_entry,
+            );
+            check(
+                &csr.submatrix(rows.clone(), columns.clone()),
+                w,
+                sparse_entry,
+            );
+        });
+}
+
 #[cfg(all(
     feature = "parallel",
     feature = "sprs_all",

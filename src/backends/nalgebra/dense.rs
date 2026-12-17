@@ -719,6 +719,8 @@ impl<
     S: RawStorage<F, R, C>,
 > crate::SubmatrixKernel<F> for Matrix<F, R, C, S>
 {
+    crate::submatrix_weighted::in_memory_gram!(self, self.columns(0, self.ncols()));
+
     fn submatrix_matvec_into<
         X: crate::VectorView<F> + ?Sized,
         Y: crate::VectorViewMut<F> + ?Sized,

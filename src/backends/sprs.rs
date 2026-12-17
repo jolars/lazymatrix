@@ -590,6 +590,8 @@ where
     IS: Deref<Target = [I]>,
     DS: Deref<Target = [F]>,
 {
+    crate::submatrix_weighted::in_memory_gram!(self, self.view());
+
     fn submatrix_matvec_into<
         X: crate::VectorView<F> + ?Sized,
         Y: crate::VectorViewMut<F> + ?Sized,

@@ -790,6 +790,8 @@ impl<F: Scalar> crate::DenseNormalize<F> for MatMut<'_, F> {
 }
 
 impl<F: Scalar + crate::execution::ParallelData> crate::SubmatrixKernel<F> for Mat<F> {
+    crate::submatrix_weighted::in_memory_gram!(self, self.as_ref());
+
     fn submatrix_matvec_into<
         X: crate::VectorView<F> + ?Sized,
         Y: crate::VectorViewMut<F> + ?Sized,
@@ -872,6 +874,8 @@ impl<F: Scalar + crate::execution::ParallelData> crate::SubmatrixKernel<F> for M
 }
 
 impl<F: Scalar + crate::execution::ParallelData> crate::SubmatrixKernel<F> for MatRef<'_, F> {
+    crate::submatrix_weighted::in_memory_gram!(self, self.as_ref());
+
     fn submatrix_matvec_into<
         X: crate::VectorView<F> + ?Sized,
         Y: crate::VectorViewMut<F> + ?Sized,
@@ -954,6 +958,8 @@ impl<F: Scalar + crate::execution::ParallelData> crate::SubmatrixKernel<F> for M
 }
 
 impl<F: Scalar + crate::execution::ParallelData> crate::SubmatrixKernel<F> for MatMut<'_, F> {
+    crate::submatrix_weighted::in_memory_gram!(self, self.as_ref());
+
     fn submatrix_matvec_into<
         X: crate::VectorView<F> + ?Sized,
         Y: crate::VectorViewMut<F> + ?Sized,

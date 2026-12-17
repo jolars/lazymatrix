@@ -2,22 +2,14 @@
 
 use crate::{MatrixWrite, Scalar, VectorView};
 
-#[cfg(any(
-    feature = "ndarray_all",
-    feature = "faer_all",
-    feature = "nalgebra_all",
-    feature = "sprs_all"
-))]
 mod tiles;
-#[cfg(any(
-    feature = "ndarray_all",
-    feature = "faer_all",
-    feature = "nalgebra_all",
-    feature = "sprs_all"
-))]
 pub(crate) use tiles::*;
 
-#[cfg(any(feature = "faer_all", feature = "ndarray_all"))]
+#[cfg(any(
+    feature = "faer_all",
+    feature = "ndarray_all",
+    feature = "nalgebra_all"
+))]
 pub(crate) fn dense_is_finite<F, W>(
     shape: (usize, usize),
     at: impl Fn(usize, usize) -> F,
@@ -41,7 +33,11 @@ where
         })
 }
 
-#[cfg(any(feature = "faer_all", feature = "ndarray_all"))]
+#[cfg(any(
+    feature = "faer_all",
+    feature = "ndarray_all",
+    feature = "nalgebra_all"
+))]
 pub(crate) fn dense_gram_direct<F, W, O>(
     shape: (usize, usize),
     at: impl Fn(usize, usize) -> F,
@@ -73,7 +69,7 @@ pub(crate) fn dense_gram_direct<F, W, O>(
 }
 
 /// Normalize borrowed CSR rows in bounded panels, including implicit zeros.
-#[cfg(feature = "sprs_all")]
+#[cfg(any(feature = "faer_all", feature = "nalgebra_all", feature = "sprs_all"))]
 pub(crate) fn sparse_row_gram<F, M, W, O>(
     matrix: &M,
     weights: &W,
@@ -112,7 +108,7 @@ pub(crate) fn sparse_row_gram<F, M, W, O>(
     }
 }
 
-#[cfg(feature = "sprs_all")]
+#[cfg(any(feature = "faer_all", feature = "nalgebra_all", feature = "sprs_all"))]
 fn sparse_row_tile<F, M, W>(
     matrix: &M,
     weights: &W,

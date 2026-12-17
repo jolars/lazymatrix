@@ -4,7 +4,7 @@ use std::ops::Range;
 
 use crate::{MatrixShape, MatrixWrite, Scalar, VectorView, VectorViewMut};
 
-pub(crate) const TILE: usize = 32;
+pub(crate) use crate::gram::TILE;
 
 pub(crate) struct Panel<F> {
     values: [F; TILE * TILE],
@@ -141,43 +141,74 @@ where
 {
     let (nrows, ncols) = shape;
     crate::gram::validate(nrows, ncols, weights, None, None, out);
-    let WeightedGramWorkspace { left, right, block } = workspace;
-    for j in (0..ncols).step_by(TILE) {
-        let j_end = (ncols - j).min(TILE) + j;
-        for k in (j..ncols).step_by(TILE) {
-            let k_end = (ncols - k).min(TILE) + k;
-            block.fill(F::zero());
-            for i in (0..nrows).step_by(TILE) {
-                let nr = (nrows - i).min(TILE);
-                left.read(i..i + nr, j..j_end, &mut read)?;
-                if j != k {
-                    right.read(i..i + nr, k..k_end, &mut read)?;
-                }
-                let rhs = if j == k { &*left } else { &*right };
-                for r in 0..nr {
-                    let weight = weights.get(i + r);
-                    for a in 0..j_end - j {
-                        let weighted = left.get(r, a) * weight;
-                        let first = if j == k { a } else { 0 };
-                        for b in first..k_end - k {
-                            let sum = &mut block[a * TILE + b];
-                            *sum = *sum + weighted * rhs.get(r, b);
-                        }
-                    }
-                }
+    for (j, k) in crate::gram::upper_tiles(ncols) {
+        workspace.compute(shape, weights, j, k, &mut read)?;
+        workspace.write(ncols, out, j, k);
+    }
+    Ok(())
+}
+
+impl<F: Scalar> WeightedGramWorkspace<F> {
+    fn compute<W: VectorView<F> + ?Sized, E>(
+        &mut self,
+        (nrows, ncols): (usize, usize),
+        weights: &W,
+        j: usize,
+        k: usize,
+        read: &mut impl FnMut(Range<usize>, Range<usize>, &mut Panel<F>) -> Result<(), E>,
+    ) -> Result<(), E> {
+        let Self { left, right, block } = self;
+        let nj = (ncols - j).min(TILE);
+        let nk = (ncols - k).min(TILE);
+        block.fill(F::zero());
+        for i in (0..nrows).step_by(TILE) {
+            let nr = (nrows - i).min(TILE);
+            left.read(i..i + nr, j..j + nj, read)?;
+            if j != k {
+                right.read(i..i + nr, k..k + nk, read)?;
             }
-            for a in 0..j_end - j {
-                for b in 0..k_end - k {
-                    if j + a <= k + b {
-                        let value = block[a * TILE + b];
-                        out.set(j + a, k + b, value);
-                        if j + a != k + b {
-                            out.set(k + b, j + a, value);
-                        }
+            let rhs = if j == k { &*left } else { &*right };
+            for r in 0..nr {
+                let weight = weights.get(i + r);
+                for a in 0..nj {
+                    let weighted = left.get(r, a) * weight;
+                    let first = if j == k { a } else { 0 };
+                    for b in first..nk {
+                        let sum = &mut block[a * TILE + b];
+                        *sum = *sum + weighted * rhs.get(r, b);
                     }
                 }
             }
         }
+        Ok(())
     }
-    Ok(())
+
+    fn write(&self, ncols: usize, out: &mut (impl MatrixWrite<F> + ?Sized), j: usize, k: usize) {
+        crate::gram::write_tile(ncols, j, k, out, |a, b| self.block[a * TILE + b]);
+    }
+}
+
+#[cfg(feature = "parallel")]
+pub(crate) fn try_parallel_gram<F: Scalar + Send + Sync>(
+    shape: (usize, usize),
+    weights: &(impl VectorView<F> + ?Sized),
+    out: &mut (impl MatrixWrite<F> + ?Sized),
+    execution: &crate::Execution,
+    read: impl Fn(Range<usize>, Range<usize>, &mut Panel<F>) + Sync,
+) -> bool {
+    crate::gram::parallel_tiles(
+        execution,
+        shape.1,
+        weights,
+        WeightedGramWorkspace::new,
+        |workspace, weights, j, k| {
+            let result: Result<(), std::convert::Infallible> =
+                workspace.compute(shape, weights, j, k, &mut |r, c, panel| {
+                    read(r, c, panel);
+                    Ok(())
+                });
+            result.unwrap();
+        },
+        |workspace, j, k| workspace.write(shape.1, out, j, k),
+    )
 }
