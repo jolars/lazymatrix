@@ -2,6 +2,9 @@
 
 use crate::{Scalar, VectorView, VectorViewMut};
 
+#[cfg(feature = "parallel")]
+pub(crate) mod parallel;
+
 const PANEL: usize = 128;
 
 fn parameters<F: Scalar, N: Scalar>(
@@ -46,9 +49,9 @@ pub(crate) fn raw_matvec<F: Scalar>(
     at: impl Fn(usize, usize) -> F,
     column_major: bool,
     alpha: F,
-    x: &impl VectorView<F>,
+    x: &(impl VectorView<F> + ?Sized),
     beta: F,
-    out: &mut impl VectorViewMut<F>,
+    out: &mut (impl VectorViewMut<F> + ?Sized),
 ) {
     assert_eq!(x.len(), columns, "matvec_scaled_into: dimension mismatch");
     assert_eq!(
@@ -83,9 +86,9 @@ pub(crate) fn raw_panels<F: Scalar>(
     at: impl Fn(usize, usize) -> F,
     initial: F,
     alpha: F,
-    x: &impl VectorView<F>,
+    x: &(impl VectorView<F> + ?Sized),
     beta: F,
-    out: &mut impl VectorViewMut<F>,
+    out: &mut (impl VectorViewMut<F> + ?Sized),
 ) {
     forward_panels(
         shape,
@@ -350,22 +353,31 @@ fn panel_product<F, N, X, Y, At, const SCALED: bool, const TRANSPOSE: bool>(
 /// Parallel dense transpose for a view with contiguous columns.
 #[cfg(all(
     feature = "parallel",
-    any(feature = "faer_all", feature = "nalgebra_all")
+    any(
+        feature = "faer_all",
+        feature = "nalgebra_all",
+        feature = "ndarray_all"
+    )
 ))]
-pub(crate) fn try_parallel_transpose<F: Scalar + Send + Sync, N: Scalar>(
+pub(crate) fn try_parallel_transpose<F, N, X, Y>(
     matrix: &(impl crate::RawColumns<F> + Sync),
     alpha: F,
-    input: &[F],
+    input: impl Fn() -> X + Sync,
     beta: F,
     centers: Option<&[N]>,
     scales: Option<&[N]>,
-    out: &mut [F],
-) -> bool {
+    mut out: Y,
+) -> bool
+where
+    F: Scalar + Send + Sync,
+    N: Scalar,
+    X: ExactSizeIterator<Item = F>,
+    Y: parallel::SplitOutput<F>,
+{
     use crate::RawColumn;
-    use rayon::prelude::*;
 
     let (rows, cols) = (matrix.nrows(), matrix.ncols());
-    if alpha == F::zero() || input.len() != rows || out.len() != cols {
+    if alpha == F::zero() || input().len() != rows || out.vector_mut().len() != cols {
         return false;
     }
     let Some(workers) = crate::execution::vector_workers(rows.saturating_mul(cols), cols) else {
@@ -377,29 +389,19 @@ pub(crate) fn try_parallel_transpose<F: Scalar + Send + Sync, N: Scalar>(
             .map(|j| parameters(j, centers, scales))
             .collect::<Vec<_>>()
     });
-    let width = cols.div_ceil(workers);
-    out.par_chunks_mut(width)
-        .enumerate()
-        .for_each(|(part, output)| {
-            for (offset, out) in output.iter_mut().enumerate() {
-                let j = part * width + offset;
-                let column = matrix.raw_column(j);
-                let values = column.dense_values().unwrap();
-                let sum: F = match &params {
-                    Some(params) => values
-                        .iter()
-                        .zip(input)
-                        .map(|(&value, &x)| normalized(value, params[j]) * x)
-                        .sum(),
-                    None => values.iter().zip(input).map(|(&value, &x)| value * x).sum(),
-                };
-                let product = alpha * sum;
-                *out = if beta == F::zero() {
-                    product
-                } else {
-                    product + beta * *out
-                };
-            }
-        });
+    parallel::for_each_output_range(out, 0, workers, &|start, out| {
+        for i in 0..out.len() {
+            let j = start + i;
+            let column = matrix.raw_column(j);
+            let pairs = column.dense_values().unwrap().iter().zip(input());
+            let sum = match &params {
+                Some(params) => pairs
+                    .map(|(&value, x)| normalized(value, params[j]) * x)
+                    .sum(),
+                None => pairs.map(|(&value, x)| value * x).sum(),
+            };
+            write(out, i, sum, alpha, beta);
+        }
+    });
     true
 }

@@ -41,6 +41,21 @@ where
     }
 }
 
+#[cfg(feature = "parallel")]
+impl<F: Scalar + Send> crate::dense_products::parallel::SplitOutput<F>
+    for ndarray::ArrayViewMut1<'_, F>
+{
+    type View = Self;
+
+    fn split(self, index: usize) -> (Self, Self) {
+        self.split_at(ndarray::Axis(0), index)
+    }
+
+    fn vector_mut(&mut self) -> &mut Self::View {
+        self
+    }
+}
+
 fn column_reduction_values<F, S>(column: &ArrayBase<S, Ix1>) -> Option<&[F]>
 where
     S: Data<Elem = F>,

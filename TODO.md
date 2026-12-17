@@ -212,10 +212,11 @@ assuming full API or numerical parity.
   the underlying reads. Benchmark both small and large working sets. See the
   [borrowed-view benchmarks](benches/parallel_vectors.md#borrowed-views).
 
-- [ ] Extend dense vector parallelism to remaining directions and layouts.
+- [x] Extend dense vector parallelism to remaining directions and layouts.
   Benchmark column-major faer and nalgebra forward products, centered
   ndarray transpose, and strided operands. Compare packing and direct
   traversal before introducing extra scratch for strided inputs or outputs.
+  See the [dense layout benchmarks](benches/parallel_vectors.md#dense-layouts-and-strided-operands).
 
 - [ ] Evaluate parallel sparse products in the directions that scatter into
   shared outputs, specifically CSC forward and CSR transpose. Compare

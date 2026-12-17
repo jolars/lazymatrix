@@ -301,8 +301,10 @@
 //! [`Execution::default()`](Default::default) lets eligible kernels use Rayon
 //! when `parallel` is enabled. Both settings work without that feature.
 //!
-//! Large vector products can use Rayon for row-major ndarray forward products
-//! and dense transpose products with contiguous columns in faer and nalgebra.
+//! Faer, nalgebra, and ndarray can use Rayon for large dense forward and
+//! transpose products, including column-normalized matrices. Workers split the
+//! output and read the native matrix layout. Ndarray also supports strided
+//! input and output vectors in these kernels.
 //! Faer, nalgebra, and sprs can parallelize CSR forward and CSC transpose
 //! products with contiguous input and output vectors, including column-normalized matrices.
 //! Contiguous-vector products on borrowed views can also use Rayon.

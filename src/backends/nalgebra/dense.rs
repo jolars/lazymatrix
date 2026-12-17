@@ -178,7 +178,7 @@ where
 
 impl<F, R, C, S> MatVec<DVector<F>> for Matrix<F, R, C, S>
 where
-    F: Scalar + nalgebra::Scalar,
+    F: Scalar + crate::execution::ParallelData + nalgebra::Scalar,
     R: Dim,
     C: Dim,
     S: RawStorage<F, R, C>,
@@ -235,7 +235,7 @@ where
 
 impl<F, R, C, S> MatVecInto<DVector<F>> for Matrix<F, R, C, S>
 where
-    F: Scalar + nalgebra::Scalar,
+    F: Scalar + crate::execution::ParallelData + nalgebra::Scalar,
     R: Dim,
     C: Dim,
     S: RawStorage<F, R, C>,
@@ -256,17 +256,7 @@ where
         DVector<F>: crate::SubScalarAssign<N>,
     {
         if let Some(centers) = centers {
-            crate::dense_products::matvec(
-                (self.nrows(), self.ncols()),
-                |i, j| self[(i, j)],
-                self.strides().0 <= self.strides().1,
-                centers,
-                scales,
-                F::one(),
-                x,
-                F::zero(),
-                out,
-            );
+            centered_product(self, false, centers, scales, F::one(), x, F::zero(), out);
             Ok(())
         } else {
             crate::traits::matvec_normalized_into(self, x, centers, scales, out)
@@ -276,7 +266,7 @@ where
 
 impl<F, R, C, S> MatVecScaledInto<DVector<F>, DVector<F>, F> for Matrix<F, R, C, S>
 where
-    F: Scalar + nalgebra::Scalar,
+    F: Scalar + crate::execution::ParallelData + nalgebra::Scalar,
     R: Dim,
     C: Dim,
     S: RawStorage<F, R, C>,
@@ -288,15 +278,7 @@ where
         beta: F,
         out: &mut DVector<F>,
     ) -> Result<(), Self::Error> {
-        crate::dense_products::raw_matvec(
-            (self.nrows(), self.ncols()),
-            |i, j| self[(i, j)],
-            self.strides().0 <= self.strides().1,
-            alpha,
-            x,
-            beta,
-            out,
-        );
+        raw_product(self, false, alpha, x, beta, out);
         Ok(())
     }
 
@@ -310,17 +292,7 @@ where
         out: &mut DVector<F>,
     ) -> Option<Result<(), Self::Error>> {
         let centers = centers?;
-        crate::dense_products::matvec(
-            (self.nrows(), self.ncols()),
-            |i, j| self[(i, j)],
-            self.strides().0 <= self.strides().1,
-            centers,
-            scales,
-            alpha,
-            x,
-            beta,
-            out,
-        );
+        centered_product(self, false, centers, scales, alpha, x, beta, out);
         Some(Ok(()))
     }
 }
@@ -352,7 +324,7 @@ where
         DVector<F>: crate::ScaledSubSlice<N> + crate::ElemDivAssign<N>,
     {
         if let Some(centers) = centers {
-            centered_transpose(self, centers, scales, F::one(), x, F::zero(), out);
+            centered_product(self, true, centers, scales, F::one(), x, F::zero(), out);
             Ok(())
         } else {
             crate::traits::mat_transpose_vec_normalized_into(self, x, centers, scales, out)
@@ -374,19 +346,7 @@ where
         beta: F,
         out: &mut DVector<F>,
     ) -> Result<(), Self::Error> {
-        #[cfg(feature = "parallel")]
-        if try_parallel_transpose(self, alpha, x, beta, None::<&[F]>, None, out) {
-            return Ok(());
-        }
-        crate::dense_products::raw_matvec(
-            (self.ncols(), self.nrows()),
-            |i, j| self[(j, i)],
-            self.strides().1 <= self.strides().0,
-            alpha,
-            x,
-            beta,
-            out,
-        );
+        raw_product(self, true, alpha, x, beta, out);
         Ok(())
     }
 
@@ -400,13 +360,78 @@ where
         out: &mut DVector<F>,
     ) -> Option<Result<(), Self::Error>> {
         let centers = centers?;
-        centered_transpose(self, centers, scales, alpha, x, beta, out);
+        centered_product(self, true, centers, scales, alpha, x, beta, out);
         Some(Ok(()))
     }
 }
 
-fn centered_transpose<F, N, R, C, S>(
+fn raw_product<F, R, C, S>(
     matrix: &Matrix<F, R, C, S>,
+    transpose: bool,
+    alpha: F,
+    x: &DVector<F>,
+    beta: F,
+    out: &mut DVector<F>,
+) where
+    F: Scalar + crate::execution::ParallelData + nalgebra::Scalar,
+    R: Dim,
+    C: Dim,
+    S: RawStorage<F, R, C>,
+{
+    let (rows, cols) = matrix.shape();
+    let (row_stride, col_stride) = matrix.strides();
+    let (shape, column_major) = if transpose {
+        ((cols, rows), col_stride <= row_stride)
+    } else {
+        ((rows, cols), row_stride <= col_stride)
+    };
+    #[cfg(feature = "parallel")]
+    {
+        let parallel = if transpose && row_stride == 1 {
+            try_parallel_transpose(matrix, alpha, x, beta, None::<&[F]>, None, out)
+        } else {
+            let data = matrix.view((0, 0), (rows, cols));
+            crate::dense_products::parallel::try_raw(
+                shape,
+                |i, j| {
+                    if transpose {
+                        data[(j, i)]
+                    } else {
+                        data[(i, j)]
+                    }
+                },
+                column_major,
+                alpha,
+                x.as_slice(),
+                beta,
+                out.as_mut_slice(),
+            )
+        };
+        if parallel {
+            return;
+        }
+    }
+    crate::dense_products::raw_matvec(
+        shape,
+        |i, j| {
+            if transpose {
+                matrix[(j, i)]
+            } else {
+                matrix[(i, j)]
+            }
+        },
+        column_major,
+        alpha,
+        x,
+        beta,
+        out,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn centered_product<F, N, R, C, S>(
+    matrix: &Matrix<F, R, C, S>,
+    transpose: bool,
     centers: &[N],
     scales: Option<&[N]>,
     alpha: F,
@@ -420,21 +445,57 @@ fn centered_transpose<F, N, R, C, S>(
     C: Dim,
     S: RawStorage<F, R, C>,
 {
+    let shape = matrix.shape();
+    let (row_stride, col_stride) = matrix.strides();
+    let column_major = row_stride <= col_stride;
     #[cfg(feature = "parallel")]
-    if try_parallel_transpose(matrix, alpha, x, beta, Some(centers), scales, out) {
-        return;
+    {
+        let parallel = if transpose && row_stride == 1 {
+            try_parallel_transpose(matrix, alpha, x, beta, Some(centers), scales, out)
+        } else {
+            let data = matrix.view((0, 0), shape);
+            crate::dense_products::parallel::try_centered(
+                shape,
+                |i, j| data[(i, j)],
+                column_major,
+                transpose,
+                centers,
+                scales,
+                alpha,
+                x.as_slice(),
+                beta,
+                out.as_mut_slice(),
+            )
+        };
+        if parallel {
+            return;
+        }
     }
-    crate::dense_products::transpose(
-        (matrix.nrows(), matrix.ncols()),
-        |i, j| matrix[(i, j)],
-        matrix.strides().0 <= matrix.strides().1,
-        centers,
-        scales,
-        alpha,
-        x,
-        beta,
-        out,
-    );
+    if transpose {
+        crate::dense_products::transpose(
+            shape,
+            |i, j| matrix[(i, j)],
+            column_major,
+            centers,
+            scales,
+            alpha,
+            x,
+            beta,
+            out,
+        );
+    } else {
+        crate::dense_products::matvec(
+            shape,
+            |i, j| matrix[(i, j)],
+            column_major,
+            centers,
+            scales,
+            alpha,
+            x,
+            beta,
+            out,
+        );
+    }
 }
 
 #[cfg(feature = "parallel")]
@@ -458,7 +519,7 @@ where
         && crate::dense_products::try_parallel_transpose(
             &matrix.columns(0, matrix.ncols()),
             alpha,
-            x.as_slice(),
+            || x.as_slice().iter().copied(),
             beta,
             centers,
             scales,

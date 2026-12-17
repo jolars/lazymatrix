@@ -36,6 +36,8 @@ macro_rules! check_serial {
         let input = backend_aliases::$backend::Col::from_fn(n, |_| 1.0);
         let transpose = fitted.mat_transpose_vec(&input).unwrap();
         approx::assert_abs_diff_eq!(transpose[0], 0.0, epsilon = 1e-8);
+        let coefficients = backend_aliases::$backend::Col::from_fn(p, |_| 1.0);
+        assert!(fitted.matvec(&coefficients).unwrap()[0].is_finite());
 
         let nrows = 8192;
         let triplets: Vec<_> = (0..p)
@@ -134,6 +136,10 @@ fn serial_fitting_and_products_leave_rayon_uninitialized() {
         let op = (&serial).with_execution(Execution::default());
         let input = DVector::from_element(n, 1.0);
         assert_eq!(op.mat_transpose_vec(&input).unwrap()[p - 1], 4096.0);
+        assert_eq!(
+            op.matvec(&DVector::from_element(p, 1.0)).unwrap()[0],
+            p as f64
+        );
 
         let rhs = DMatrix::from_element(p, 17, 1.0);
         let y: DMatrix<f64> = lazymatrix::MatMat::matmat(&op, &rhs).unwrap();
@@ -156,13 +162,17 @@ fn serial_fitting_and_products_leave_rayon_uninitialized() {
     #[cfg(feature = "ndarray_all")]
     {
         use backend_aliases::ndarray::{Array1, Array2};
-        use lazymatrix::{MatVec, MatVecScaledInto};
+        use lazymatrix::{MatTransposeVec, MatVec, MatVecScaledInto};
         let x = Array2::from_elem((4096, 128), 3.0);
         let input = Array1::ones(128);
         let centered = LazyMatrix::from_column_parts(&x, Some(vec![2.0; 128]), None);
         let serial = (&centered).with_execution(Execution::serial());
         let op = (&serial).with_execution(Execution::default());
         assert_eq!(op.matvec(&input).unwrap()[0], 128.0);
+        assert_eq!(
+            op.mat_transpose_vec(&Array1::ones(4096)).unwrap()[0],
+            4096.0
+        );
 
         let rhs = Array2::from_elem((128, 17), 1.0);
         let y: Array2<f64> = lazymatrix::MatMat::matmat(&op, &rhs).unwrap();

@@ -181,3 +181,67 @@ CRITERION_HOME="$scratch/criterion" devenv shell -- taskset -c 4-11 cargo bench 
   --features parallel,ndarray_v0_17,sprs_v0_11 --bench parallel_vectors \
   -- borrowed_products/ --warm-up-time 0.2 --measurement-time 0.5 --sample-size 20 --noplot
 ```
+
+## Dense layouts and strided operands
+
+The [dense layout cases](parallel_vectors/dense_layouts.rs) cover column-major
+faer and nalgebra forward products and centered, scaled ndarray transpose in
+both layouts. The kernels split independent output ranges and traverse the
+matrix in its native layout. Ndarray also splits mutable strided output views
+without copying vector entries. The benchmark tests 2,048 × 64, 4,096 × 128,
+and 16,384 × 512 matrices. The smallest fixture falls below the Rayon cutoff.
+
+These measurements use faer 0.24.4, nalgebra 0.35.0, ndarray 0.17.2, and Rust
+1.98.1 on CPUs 4–11 of an AMD Ryzen 9 7900. Each result uses 20 Criterion
+samples, a 200 ms warmup, and a 500 ms target measurement time. The baseline
+uses LazyMatrix `61823c1`. The table gives medians and interquartile ranges in
+microseconds on the 16,384 × 512 fixture, with an eight-worker pool in both
+builds. All six cases use contiguous vectors.
+
+| Product | Baseline (µs) | Parallel (µs) | Speedup |
+| --- | ---: | ---: | ---: |
+| faer forward, raw | 4,775 [4,636–4,931] | 1,566 [1,532–1,759] | 3.0× |
+| faer forward, standardized | 6,278 [6,042–6,451] | 1,757 [1,711–2,755] | 3.6× |
+| nalgebra forward, raw | 4,548 [4,474–4,724] | 1,457 [1,418–1,646] | 3.1× |
+| nalgebra forward, standardized | 5,719 [5,268–5,923] | 1,682 [1,649–1,729] | 3.4× |
+| ndarray transpose, row-major | 11,168 [11,110–11,296] | 2,829 [2,716–4,051] | 3.9× |
+| ndarray transpose, column-major | 9,224 [9,197–9,246] | 1,654 [1,415–2,085] | 5.6× |
+
+The strided transpose fixture reads every second input entry in reverse order
+and writes every second output entry. Packing times include copying the input
+and scattering the output on each call. The allocated case also creates both
+buffers on each call. Direct traversal had lower medians in both layouts at
+4,096 × 128. At 16,384 × 512 the interquartile ranges overlap, so the kernel
+uses direct traversal for strided operands.
+
+| Matrix layout and shape | Direct (µs) | Reused packing (µs) | Allocated packing (µs) |
+| --- | ---: | ---: | ---: |
+| Row-major, 4,096 × 128 | 48.2 [47.7–48.8] | 52.5 [52.0–53.0] | 59.4 [59.1–59.8] |
+| Column-major, 4,096 × 128 | 71.6 [71.3–72.7] | 80.5 [77.5–136.8] | 81.6 [81.1–82.4] |
+| Row-major, 16,384 × 512 | 2,567 [2,459–3,447] | 2,616 [2,475–3,625] | 2,818 [2,672–3,149] |
+| Column-major, 16,384 × 512 | 1,813 [1,450–2,226] | 1,859 [1,655–2,473] | 1,743 [1,566–1,904] |
+
+### Reproduce the dense layout comparison
+
+```sh
+devenv shell -- taskset -c 4-11 cargo bench --locked \
+  --features parallel,ndarray_v0_17,sprs_v0_11,nalgebra_v0_35,faer_v0_24 \
+  --bench parallel_vectors -- 'dense_layout/.*(4096x128|16384x512)/.*/8$' \
+  --warm-up-time 0.2 --measurement-time 0.5 --sample-size 20 --noplot
+```
+
+For the baseline, copy the harness into an archive of
+`61823c129139d26e7c313caa99ff42290a8439fc` and use a separate Cargo target.
+
+```sh
+scratch=$(mktemp -d "$PWD/target/dense-layouts.XXXXXX")
+mkdir "$scratch/src"
+git archive 61823c129139d26e7c313caa99ff42290a8439fc | tar -xf - -C "$scratch/src"
+cp benches/parallel_vectors.rs "$scratch/src/benches/"
+cp benches/parallel_vectors/dense_layouts.rs "$scratch/src/benches/parallel_vectors/"
+CRITERION_HOME="$scratch/criterion" devenv shell -- taskset -c 4-11 cargo bench --locked \
+  --manifest-path "$scratch/src/Cargo.toml" --target-dir "$scratch/build" \
+  --features parallel,ndarray_v0_17,sprs_v0_11,nalgebra_v0_35,faer_v0_24 \
+  --bench parallel_vectors -- 'dense_layout/.*(4096x128|16384x512)/.*/8$' \
+  --warm-up-time 0.2 --measurement-time 0.5 --sample-size 20 --noplot
+```

@@ -36,13 +36,22 @@ fn raw_matvec<F, S, X, Y>(
         crate::traits::scale_output(beta, out);
         return;
     }
+    // Keep GEMV for opt-in BLAS and ndarray's existing reductions for strided
+    // matrices and products that already read contiguous rows.
+    let columns = if !super::BLAS && rows > 1 && cols > 1 && matrix.strides() == [1, rows as isize]
+    {
+        matrix.as_slice_memory_order()
+    } else {
+        None
+    };
     #[cfg(feature = "parallel")]
     if !super::BLAS {
-        if let (Some(values), Some(input), Some(output)) =
-            (matrix.as_slice(), x.as_slice(), out.as_slice_mut())
-        {
-            if let Some(workers) = crate::execution::vector_workers(values.len(), rows) {
+        if let Some(workers) = crate::execution::vector_workers(rows.saturating_mul(cols), rows) {
+            if let (Some(values), Some(input), Some(output)) =
+                (matrix.as_slice(), x.as_slice(), out.as_slice_mut())
+            {
                 use rayon::prelude::*;
+
                 let height = rows.div_ceil(workers);
                 values
                     .par_chunks(height * cols)
@@ -55,16 +64,35 @@ fn raw_matvec<F, S, X, Y>(
                     });
                 return;
             }
+            let matrix = matrix.view();
+            let x = x.view();
+            crate::dense_products::parallel::for_each_output_range::<F, _>(
+                out.view_mut(),
+                0,
+                workers,
+                &|start, out| {
+                    if let Some(values) = columns {
+                        crate::dense_products::raw_panels(
+                            (out.len(), cols),
+                            |i, j| values[j * rows + start + i],
+                            F::zero(),
+                            alpha,
+                            &x,
+                            beta,
+                            out,
+                        );
+                    } else {
+                        let selected = matrix.slice_axis(
+                            ndarray::Axis(0),
+                            ndarray::Slice::from(start..start + out.len()),
+                        );
+                        general_mat_vec_mul(alpha, &selected, &x, beta, out);
+                    }
+                },
+            );
+            return;
         }
     }
-    // Keep GEMV for opt-in BLAS and ndarray's existing reductions for strided
-    // matrices and products that already read contiguous rows.
-    let columns = if !super::BLAS && rows > 1 && cols > 1 && matrix.strides() == [1, rows as isize]
-    {
-        matrix.as_slice_memory_order()
-    } else {
-        None
-    };
     if let Some(values) = columns {
         crate::dense_products::raw_panels(
             (rows, cols),
@@ -80,8 +108,10 @@ fn raw_matvec<F, S, X, Y>(
     }
 }
 
-fn centered_matvec<F, N, S, X, Y>(
+#[allow(clippy::too_many_arguments)]
+fn centered_product<F, N, S, X, Y>(
     matrix: &ArrayBase<S, Ix2>,
+    transpose: bool,
     centers: &[N],
     scales: Option<&[N]>,
     alpha: F,
@@ -89,36 +119,118 @@ fn centered_matvec<F, N, S, X, Y>(
     beta: F,
     out: &mut ArrayBase<Y, Ix1>,
 ) where
-    F: Scalar + crate::execution::ParallelData,
+    F: Scalar + crate::execution::ParallelData + 'static,
     N: Scalar,
     S: Data<Elem = F>,
     X: Data<Elem = F>,
     Y: DataMut<Elem = F>,
 {
+    let (rows, cols) = matrix.dim();
+    let column_major = matrix.strides()[0].unsigned_abs() <= matrix.strides()[1].unsigned_abs();
     #[cfg(feature = "parallel")]
-    if alpha != F::zero() && x.len() == matrix.ncols() && out.len() == matrix.nrows() {
-        if let (Some(values), Some(input), Some(output)) =
-            (matrix.as_slice(), x.as_slice(), out.as_slice_mut())
-        {
-            if let Some(workers) = crate::execution::vector_workers(values.len(), matrix.nrows()) {
-                crate::dense_products::parallel_centered_rows(
-                    values, input, output, centers, scales, alpha, beta, workers,
-                );
-                return;
+    let (input_len, output_len) = if transpose {
+        (rows, cols)
+    } else {
+        (cols, rows)
+    };
+    #[cfg(feature = "parallel")]
+    if alpha != F::zero()
+        && x.len() == input_len
+        && out.len() == output_len
+        && crate::execution::vector_work_is_large(rows.saturating_mul(cols), output_len)
+    {
+        if !transpose {
+            if let (Some(values), Some(input), Some(output)) =
+                (matrix.as_slice(), x.as_slice(), out.as_slice_mut())
+            {
+                if let Some(workers) = crate::execution::vector_workers(values.len(), rows) {
+                    crate::dense_products::parallel_centered_rows(
+                        values, input, output, centers, scales, alpha, beta, workers,
+                    );
+                    return;
+                }
             }
         }
+        let data = matrix.view();
+        let x = x.view();
+        let parallel = if transpose && matrix.strides()[0] == 1 {
+            if let Some(input) = x.as_slice() {
+                crate::dense_products::try_parallel_transpose(
+                    &data,
+                    alpha,
+                    || input.iter().copied(),
+                    beta,
+                    Some(centers),
+                    scales,
+                    out.view_mut(),
+                )
+            } else {
+                crate::dense_products::try_parallel_transpose(
+                    &data,
+                    alpha,
+                    || x.iter().copied(),
+                    beta,
+                    Some(centers),
+                    scales,
+                    out.view_mut(),
+                )
+            }
+        } else if let Some(values) = matrix.as_slice() {
+            crate::dense_products::parallel::try_centered(
+                (rows, cols),
+                |i, j| values[i * cols + j],
+                column_major,
+                transpose,
+                centers,
+                scales,
+                alpha,
+                &x,
+                beta,
+                out.view_mut(),
+            )
+        } else {
+            crate::dense_products::parallel::try_centered(
+                (rows, cols),
+                |i, j| data[(i, j)],
+                column_major,
+                transpose,
+                centers,
+                scales,
+                alpha,
+                &x,
+                beta,
+                out.view_mut(),
+            )
+        };
+        if parallel {
+            return;
+        }
     }
-    crate::dense_products::matvec(
-        matrix.dim(),
-        |i, j| matrix[(i, j)],
-        matrix.strides()[0].unsigned_abs() <= matrix.strides()[1].unsigned_abs(),
-        centers,
-        scales,
-        alpha,
-        x,
-        beta,
-        out,
-    );
+    if transpose {
+        crate::dense_products::transpose(
+            (rows, cols),
+            |i, j| matrix[(i, j)],
+            column_major,
+            centers,
+            scales,
+            alpha,
+            x,
+            beta,
+            out,
+        );
+    } else {
+        crate::dense_products::matvec(
+            (rows, cols),
+            |i, j| matrix[(i, j)],
+            column_major,
+            centers,
+            scales,
+            alpha,
+            x,
+            beta,
+            out,
+        );
+    }
 }
 
 impl<F: Scalar, S: Data<Elem = F>> crate::RowStats<F> for ArrayBase<S, Ix2> {
@@ -261,7 +373,7 @@ where
         ArrayBase<Y, Ix1>: crate::SubScalarAssign<N>,
     {
         if let Some(centers) = centers {
-            centered_matvec(self, centers, scales, F::one(), x, F::zero(), out);
+            centered_product(self, false, centers, scales, F::one(), x, F::zero(), out);
             Ok(())
         } else {
             crate::traits::matvec_normalized_into(self, x, centers, scales, out)
@@ -297,7 +409,7 @@ where
         out: &mut ArrayBase<Y, Ix1>,
     ) -> Option<Result<(), Self::Error>> {
         let centers = centers?;
-        centered_matvec(self, centers, scales, alpha, x, beta, out);
+        centered_product(self, false, centers, scales, alpha, x, beta, out);
         Some(Ok(()))
     }
 }
@@ -329,17 +441,7 @@ where
         ArrayBase<Y, Ix1>: crate::ScaledSubSlice<N> + crate::ElemDivAssign<N>,
     {
         if let Some(centers) = centers {
-            crate::dense_products::transpose(
-                (self.nrows(), self.ncols()),
-                |i, j| self[(i, j)],
-                self.strides()[0].unsigned_abs() <= self.strides()[1].unsigned_abs(),
-                centers,
-                scales,
-                F::one(),
-                x,
-                F::zero(),
-                out,
-            );
+            centered_product(self, true, centers, scales, F::one(), x, F::zero(), out);
             Ok(())
         } else {
             crate::traits::mat_transpose_vec_normalized_into(self, x, centers, scales, out)
@@ -376,17 +478,7 @@ where
         out: &mut ArrayBase<Y, Ix1>,
     ) -> Option<Result<(), Self::Error>> {
         let centers = centers?;
-        crate::dense_products::transpose(
-            (self.nrows(), self.ncols()),
-            |i, j| self[(i, j)],
-            self.strides()[0].unsigned_abs() <= self.strides()[1].unsigned_abs(),
-            centers,
-            scales,
-            alpha,
-            x,
-            beta,
-            out,
-        );
+        centered_product(self, true, centers, scales, alpha, x, beta, out);
         Some(Ok(()))
     }
 }

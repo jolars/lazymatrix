@@ -612,8 +612,22 @@ macro_rules! backend_suite {
                     col_idx,
                 );
                 let mut matrix = SparseRowMat::new(symbolic, stored);
-                common::check_parallel_csr_forward::<_, Col<f64>>(&matrix.as_ref());
-                common::check_parallel_csr_forward::<_, Col<f64>>(&matrix.rb_mut());
+                common::check_parallel_forward::<_, Col<f64>>(&matrix.as_ref());
+                common::check_parallel_forward::<_, Col<f64>>(&matrix.rb_mut());
+            }
+
+            #[cfg(feature = "parallel")]
+            #[test]
+            fn parallel_dense_forward_matches_serial() {
+                let mut matrix = Mat::from_fn(4099, 129, |i, j| ((i + j) % 17) as f64 / 8.0);
+                common::check_parallel_forward::<_, Col<f64>>(&matrix);
+                common::check_parallel_forward::<_, Col<f64>>(
+                    &matrix.as_ref().transpose().as_dyn_stride(),
+                );
+                common::check_parallel_forward::<_, Col<f64>>(
+                    &matrix.as_ref().reverse_rows().as_dyn_stride(),
+                );
+                common::check_parallel_forward::<_, Col<f64>>(&matrix.rb_mut());
             }
 
             #[cfg(feature = "parallel")]

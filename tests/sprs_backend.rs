@@ -54,7 +54,7 @@ fn parallel_csr_forward_matches_serial_for_sliced_rows() {
     let (n, p, offsets, indices, values) = common::parallel_csr_data();
     let matrix = CsMat::new((n, p), offsets, indices, values);
     let sliced = SprsCsr::try_new(matrix.slice_outer(1..n - 1)).unwrap();
-    common::check_parallel_csr_forward::<_, Vec<f64>>(&sliced);
+    common::check_parallel_forward::<_, Vec<f64>>(&sliced);
 }
 
 #[cfg(feature = "parallel")]

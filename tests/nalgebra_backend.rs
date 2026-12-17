@@ -57,7 +57,16 @@ macro_rules! backend_suite {
             fn parallel_csr_forward_matches_serial() {
                 let (n, p, offsets, indices, values) = common::parallel_csr_data();
                 let matrix = CsrMatrix::try_from_csr_data(n, p, offsets, indices, values).unwrap();
-                common::check_parallel_csr_forward::<_, DVector<f64>>(&matrix);
+                common::check_parallel_forward::<_, DVector<f64>>(&matrix);
+            }
+
+            #[cfg(feature = "parallel")]
+            #[test]
+            fn parallel_dense_forward_matches_serial() {
+                let matrix = DMatrix::from_fn(8199, 129, |i, j| ((i + j) % 17) as f64 / 8.0);
+                common::check_parallel_forward::<_, DVector<f64>>(&matrix);
+                let stepped = matrix.view_with_steps((1, 0), (4099, 129), (1, 0));
+                common::check_parallel_forward::<_, DVector<f64>>(&stepped);
             }
 
             #[cfg(feature = "parallel")]

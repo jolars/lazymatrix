@@ -114,6 +114,53 @@ macro_rules! backend_suite {
 
             #[cfg(feature = "parallel")]
             #[test]
+            fn parallel_dense_products_with_strides_match_serial() {
+                use lazymatrix::{Execution, MatTransposeVecScaledInto, MatVecScaledInto, MatrixShape};
+
+                let (n, p) = (2053, 137);
+                let pool = rayon::ThreadPoolBuilder::new().num_threads(3).build().unwrap();
+                pool.install(|| {
+                    for column_major in [false, true] {
+                        let parent = Array2::from_shape_fn((2 * n, 2 * p).set_f(column_major), |(i, j)| {
+                            1e9 + ((i + 3 * j) % 17) as f64 / 8.0
+                        });
+                        let regular = parent.slice(s![0..n, 0..p]);
+                        let stepped = parent.slice(s![..;-2, 1..;2]);
+                        for view in [regular, stepped] {
+                            for (centers, scales) in [
+                                (None, None),
+                                (Some(vec![1e9; p]), None),
+                                (Some(vec![1e9; p]), Some(vec![-2.0; p])),
+                            ] {
+                                let matrix = LazyMatrix::from_column_parts(view, centers, scales);
+                                let serial = (&matrix).with_execution(Execution::serial());
+                                for (alpha, beta) in [(0.0, -0.5), (1.0, 0.0), (-0.5, 2.0)] {
+                                    let initial = if beta == 0.0 { f64::NAN } else { 3.0 };
+                                    for transpose in [false, true] {
+                                        let (input, output) = if transpose { (n, p) } else { (p, n) };
+                                        let x = Array1::from_shape_fn(2 * input, |i| (i % 7) as f64 / 8.0 - 0.25);
+                                        let x = x.slice(s![..;-2]);
+                                        let mut out = Array1::from_elem(2 * output, 99.0);
+                                        out.slice_mut(s![1..;-2]).fill(initial);
+                                        let mut expected = out.clone();
+                                        if transpose {
+                                            matrix.mat_transpose_vec_scaled_into(alpha, &x, beta, &mut out.slice_mut(s![1..;-2])).unwrap();
+                                            serial.mat_transpose_vec_scaled_into(alpha, &x, beta, &mut expected.slice_mut(s![1..;-2])).unwrap();
+                                        } else {
+                                            matrix.matvec_scaled_into(alpha, &x, beta, &mut out.slice_mut(s![1..;-2])).unwrap();
+                                            serial.matvec_scaled_into(alpha, &x, beta, &mut expected.slice_mut(s![1..;-2])).unwrap();
+                                        }
+                                        assert_eq!(out, expected);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                });
+            }
+
+            #[cfg(feature = "parallel")]
+            #[test]
             fn parallel_centered_batches_match_serial() {
                 let matrix = Array2::from_shape_fn((1035, 139), |(i, j)| 1e12 + ((i + j) % 17) as f64 / 8.0);
                 let view = matrix.slice(s![1..1034, 1..138;-1]);

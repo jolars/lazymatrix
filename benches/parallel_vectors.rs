@@ -14,6 +14,8 @@ use rayon::{ThreadPool, ThreadPoolBuilder};
 
 #[path = "parallel_vectors/borrowed.rs"]
 mod borrowed;
+#[path = "parallel_vectors/dense_layouts.rs"]
+mod dense_layouts;
 
 #[path = "../tests/common/backend_aliases.rs"]
 mod backend_aliases;
@@ -29,6 +31,7 @@ fn bench(c: &mut Criterion) {
     dense(c, &pools);
     sparse(c, &pools);
     borrowed::bench(c, &pools);
+    dense_layouts::bench(c, &pools);
     #[cfg(feature = "nalgebra_all")]
     nalgebra_products(c, &pools);
     #[cfg(feature = "faer_all")]

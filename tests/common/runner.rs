@@ -203,7 +203,7 @@ pub fn parallel_csr_data() -> (usize, usize, Vec<usize>, Vec<usize>, Vec<f64>) {
 }
 
 #[cfg(feature = "parallel")]
-pub fn check_parallel_csr_forward<M, V>(matrix: &M)
+pub fn check_parallel_forward<M, V>(matrix: &M)
 where
     M: MatVec<V> + MatVecInto<V> + lazymatrix::MatVecScaledInto<V, V, f64> + Sync,
     V: Clone
