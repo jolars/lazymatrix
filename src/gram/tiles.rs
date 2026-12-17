@@ -115,7 +115,12 @@ pub(crate) use crate::execution::ParallelData as GramData;
 #[cfg(feature = "parallel")]
 pub(crate) fn should_parallelize_dense(rows: usize, columns: usize) -> bool {
     // Small products rarely amortize weight packing and Rayon dispatch.
-    rows.saturating_mul(columns).saturating_mul(columns) >= 2_000_000
+    dense_work(rows, columns) >= 1_500_000
+}
+
+#[cfg(feature = "parallel")]
+fn dense_work(rows: usize, columns: usize) -> usize {
+    rows.saturating_mul(columns).saturating_mul(columns)
 }
 
 #[cfg(feature = "parallel")]
@@ -138,8 +143,15 @@ where
     if execution.is_serial() || crate::execution::serial_requested() || blocks < 2 {
         return false;
     }
+    // At the crossover, extra workspaces and short edge tiles can cost
+    // more than spreading the full-sized tiles over additional workers.
+    let limit = if dense_work(weights.len(), columns) < 2_000_000 {
+        4
+    } else {
+        8
+    };
     let workers = rayon::current_num_threads()
-        .min(8)
+        .min(limit)
         .min(blocks.saturating_mul(blocks + 1) / 2);
     if workers < 2 {
         return false;

@@ -212,10 +212,10 @@ the same product. The nalgebra dense kernel packs directly centered
 borrowed-row kernel used by sprs. They retain CSR storage and account for
 implicit zeros.
 
-The new paths use the existing dense work estimate of `nrows × ncols²`.
-They require at least 2 million estimated terms, more than one output tile,
-and at least two Rayon workers. The Gram tile scheduler uses up to eight
-workers. Indexed and rectangular paths use about 24 KiB of `f64` tile buffers
+The measurements used a cutoff of 2 million estimated terms, using
+`nrows × ncols²`, more than one output tile, and at least two Rayon workers.
+See the [dispatch audit](parallel_dispatch.md) for the current cutoff.
+Indexed and rectangular paths use about 24 KiB of `f64` tile buffers
 per worker. Native dense nalgebra uses up to 136 KiB of tile buffers per
 worker, and the CSR kernel uses an 8 KiB tile accumulator plus two fixed-size
 row buffers. The parallel scheduler shares one packed weight vector. It

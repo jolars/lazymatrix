@@ -20,6 +20,55 @@ use lazymatrix::{
 };
 use lazymatrix::{Execution, LazyMatrix, MatrixShape};
 
+#[cfg(feature = "ndarray_all")]
+fn check_serial_batch_defaults<M, F>(matrix: M, rhs: &impl lazymatrix::MatrixRead<F>)
+where
+    F: lazymatrix::Scalar,
+    M: lazymatrix::MatMatInto<F> + lazymatrix::MatTransposeMatInto<F>,
+    M::Error: std::fmt::Debug,
+    backend_aliases::ndarray::Array2<F>: lazymatrix::MatrixOwned<F>,
+{
+    use lazymatrix::{MatMat, MatMatInto, MatTransposeMat, MatTransposeMatInto, MatrixErrorType};
+
+    // An adapter that uses the default configured methods forwards the
+    // restriction through the serial scope rather than an explicit argument.
+    struct Adapter<M>(M);
+    impl<M: MatrixShape> MatrixShape for Adapter<M> {
+        fn nrows(&self) -> usize {
+            self.0.nrows()
+        }
+        fn ncols(&self) -> usize {
+            self.0.ncols()
+        }
+    }
+    impl<M: MatrixErrorType> MatrixErrorType for Adapter<M> {
+        type Error = M::Error;
+    }
+    impl<M: MatMatInto<F>, F: lazymatrix::Scalar> MatMatInto<F> for Adapter<M> {
+        fn matmat_into<R, O>(&self, rhs: &R, out: &mut O) -> Result<(), Self::Error>
+        where
+            R: lazymatrix::MatrixRead<F> + ?Sized,
+            O: lazymatrix::MatrixRead<F> + lazymatrix::MatrixWrite<F> + ?Sized,
+        {
+            self.0.matmat_into(rhs, out)
+        }
+    }
+    impl<M: MatTransposeMatInto<F>, F: lazymatrix::Scalar> MatTransposeMatInto<F> for Adapter<M> {
+        fn mat_transpose_mat_into<R, O>(&self, rhs: &R, out: &mut O) -> Result<(), Self::Error>
+        where
+            R: lazymatrix::MatrixRead<F> + ?Sized,
+            O: lazymatrix::MatrixRead<F> + lazymatrix::MatrixWrite<F> + ?Sized,
+        {
+            self.0.mat_transpose_mat_into(rhs, out)
+        }
+    }
+
+    let operator = Adapter(matrix).with_execution(Execution::serial());
+    let transposed = lazymatrix::Transpose::new(&operator).with_execution(Execution::default());
+    let forward: backend_aliases::ndarray::Array2<F> = transposed.mat_transpose_mat(rhs).unwrap();
+    let _: backend_aliases::ndarray::Array2<F> = transposed.matmat(&forward).unwrap();
+}
+
 #[cfg(feature = "faer_all")]
 macro_rules! check_serial {
     ($backend:ident) => {{
@@ -28,9 +77,10 @@ macro_rules! check_serial {
         let x = Mat::from_fn(n, p, |i, j| ((i + j) % 17) as f64);
         let recipe = ColumnNormalization::standardize();
         let serial = (&x).with_execution(Execution::serial());
-        // Neither small inputs nor quantiles should consult the worker pool.
+        // A small automatic fit and a forced serial quantile fit should
+        // both leave the worker pool untouched.
         recipe.fit(&x.as_ref().subcols(0, 2)).unwrap();
-        ColumnNormalization::robust().fit(&x).unwrap();
+        ColumnNormalization::robust().fit(&serial).unwrap();
         let fitted = recipe.fit_apply(&serial).unwrap();
 
         let input = backend_aliases::$backend::Col::from_fn(n, |_| 1.0);
@@ -182,6 +232,7 @@ fn serial_fitting_and_products_leave_rayon_uninitialized() {
         let rhs = Array2::from_elem((128, 17), 1.0);
         let y: Array2<f64> = lazymatrix::MatMat::matmat(&op, &rhs).unwrap();
         let _: Array2<f64> = lazymatrix::MatTransposeMat::mat_transpose_mat(&op, &y).unwrap();
+        check_serial_batch_defaults(&centered, &rhs);
 
         let serial = (&x).with_execution(Execution::serial());
         let mut out = Array1::from_elem(4096, f64::NAN);

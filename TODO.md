@@ -276,12 +276,11 @@ assuming full API or numerical parity.
   a way to control native workers alongside BLAS and other Python thread
   pools.
 
-- [ ] Tune dispatch with kernel and downstream measurements. Compare small and
+- [x] Tune dispatch with kernel and downstream measurements. Compare small and
   large workloads, storage layouts, sparsity, nested callers, and BLAS
   configurations. Revisit tile scheduling for centered batches and weighted
   Gram, and verify that `Execution::serial()` survives composed operators.
-  See the [vector benchmarks](benches/parallel_vectors.md) and [batched
-  benchmarks](benches/batched_products/README.md#parallel-centered-dense-products).
+  See the [two-host dispatch audit](benches/parallel_dispatch.md).
 
 ## Surface ownership decisions
 

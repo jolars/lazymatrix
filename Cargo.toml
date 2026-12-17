@@ -294,6 +294,11 @@ harness = false
 required-features = ["parallel", "faer_all", "nalgebra_all", "ndarray_all"]
 
 [[bench]]
+name = "parallel_dispatch"
+harness = false
+required-features = ["parallel", "faer_all", "nalgebra_all", "ndarray_all", "sprs_all"]
+
+[[bench]]
 name = "parallel_fitting"
 harness = false
 required-features = ["parallel", "ndarray_all", "sprs_all"]

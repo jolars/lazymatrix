@@ -188,6 +188,22 @@ fn centered_product<F, N, S, X, Y>(
                 beta,
                 out.view_mut(),
             )
+        } else if let Some(values) = matrix
+            .as_slice_memory_order()
+            .filter(|_| !transpose && matrix.strides() == [1, rows as isize])
+        {
+            crate::dense_products::parallel::try_centered(
+                (rows, cols),
+                |i, j| values[j * rows + i],
+                true,
+                false,
+                centers,
+                scales,
+                alpha,
+                &x,
+                beta,
+                out.view_mut(),
+            )
         } else {
             crate::dense_products::parallel::try_centered(
                 (rows, cols),

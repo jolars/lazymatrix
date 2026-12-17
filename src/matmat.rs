@@ -229,10 +229,14 @@ pub(crate) mod dense {
         let Some(tile_count) = row_tiles.checked_mul(response_tiles) else {
             return false;
         };
-        if execution.is_serial() || work < 2_000_000 || tile_count < 2 {
+        if execution.is_serial()
+            || crate::execution::serial_requested()
+            || work < 1_000_000
+            || tile_count < 2
+        {
             return false;
         }
-        let workers = rayon::current_num_threads().min(tile_count);
+        let workers = rayon::current_num_threads().min(8).min(tile_count);
         if workers < 2 {
             return false;
         }
@@ -242,10 +246,17 @@ pub(crate) mod dense {
         const DEPTH: usize = 1024;
         let panel_depth = depth.min(DEPTH);
         let panel_size = panel_depth * RESPONSES;
-        let panels = response_tiles.min(1 + (workers - 1).div_ceil(row_tiles));
+        // Reuse each packed panel across several tiles per worker to reduce
+        // both packing and the number of joins on long output axes.
+        let wave = if row_tiles < 2 * workers {
+            workers
+        } else {
+            tile_count.min(workers * 4)
+        };
+        let panels = response_tiles.min(1 + (wave - 1).div_ceil(row_tiles));
         let mut packed = vec![F::zero(); panels * panel_size];
         let initial = std::iter::empty::<F>().sum();
-        let mut sums = vec![[initial; ROWS * RESPONSES]; workers];
+        let mut sums = vec![[initial; ROWS * RESPONSES]; wave];
         let tile = |index: usize| {
             Tile::new(
                 (index % row_tiles) * ROWS,
@@ -254,8 +265,21 @@ pub(crate) mod dense {
             )
         };
 
-        for begin in (0..tile_count).step_by(workers) {
-            let count = workers.min(tile_count - begin);
+        // A short final response panel has much less work per tile. Give
+        // full panels their own batch when the row axis can occupy the pool.
+        let full_end = if row_tiles >= workers && shape.1 % RESPONSES != 0 {
+            tile_count - row_tiles
+        } else {
+            tile_count
+        };
+        let mut begin = 0;
+        while begin < tile_count {
+            let end = if begin < full_end {
+                full_end
+            } else {
+                tile_count
+            };
+            let count = wave.min(end - begin);
             let first_panel = begin / row_tiles;
             let last_panel = (begin + count - 1) / row_tiles;
             sums[..count].fill([initial; ROWS * RESPONSES]);
@@ -271,23 +295,32 @@ pub(crate) mod dense {
                         }
                     }
                 }
-                sums[..count]
-                    .par_iter_mut()
+                let tasks = workers.min(count);
+                let size = count / tasks;
+                let extra = count % tasks;
+                let (long, short) = sums[..count].split_at_mut(extra * (size + 1));
+                long.par_chunks_mut(size + 1)
+                    .chain(short.par_chunks_mut(size))
                     .enumerate()
-                    .for_each(|(offset, sums)| {
-                        let tile = tile(begin + offset);
-                        let base = (tile.responses.start / RESPONSES - first_panel) * panel_size;
-                        product.accumulate_packed(
-                            &tile,
-                            start,
-                            &packed[base..base + rows * RESPONSES],
-                            sums,
-                        );
+                    .for_each(|(task, sums)| {
+                        let first = begin + task * size + task.min(extra);
+                        for (index, sums) in (first..).zip(sums) {
+                            let tile = tile(index);
+                            let base =
+                                (tile.responses.start / RESPONSES - first_panel) * panel_size;
+                            product.accumulate_packed(
+                                &tile,
+                                start,
+                                &packed[base..base + rows * RESPONSES],
+                                sums,
+                            );
+                        }
                     });
             }
             for (offset, sums) in sums[..count].iter().enumerate() {
                 tile(begin + offset).write(sums, out);
             }
+            begin += count;
         }
         true
     }
