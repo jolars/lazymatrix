@@ -270,11 +270,13 @@ assuming full API or numerical parity.
   values, edge handling, and backend error behavior. See the
   [overlap benchmarks](benches/zarr_read_overlap.md).
 
-- [ ] Use the Rust batched product API for Python's matrix-matrix products and
-  evaluate enabling `parallel` in the native extension. Measure ndarray and
-  SciPy sparse inputs, including copying and concurrent calls. Give callers
-  a way to control native workers alongside BLAS and other Python thread
-  pools.
+- [ ] Route Python's matrix-matrix products through Rust's batched kernels.
+  The extension currently copies each right-hand-side column and runs a
+  separate vector product. Compare forward and transpose batches at several
+  response counts for ndarray and SciPy sparse inputs, including copying and
+  concurrent calls. Evaluate enabling `parallel` in the extension and give
+  callers a way to control native workers alongside BLAS and other Python
+  thread pools.
 
 - [x] Tune dispatch with kernel and downstream measurements. Compare small and
   large workloads, storage layouts, sparsity, nested callers, and BLAS
@@ -288,9 +290,27 @@ assuming full API or numerical parity.
   - Column sums and squared norms are already available through `LogicalColumn`;
     do not duplicate them as matrix-wide allocation-returning methods merely for
     symmetry.
-  - Spectral norms, bilinear forms such as `u^T A v`, and quadratic forms such
-    as `A^T A v` remain compositions of existing primitives unless fusion is
-    shown to matter.
+  - Benchmark a fused bilinear form `u^T A v` against both orders of the
+    existing product and dot with reusable buffers. Use row or column dots
+    according to storage layout, with one partial scalar per worker. Compare
+    matched partitions to isolate the effect of removing the intermediate
+    vector. Include small, tall, and wide inputs and skewed sparse storage.
+    See [Armadillo's scalar evaluation](https://arma.sourceforge.net/docs.html#as_scalar).
+  - Evaluate a scalar weighted projection norm `sum_i w_i (A v)_i^2` for
+    consumers that need only directional curvature. Compare a fused row
+    reduction with a reusable forward product and weighted dot. Start with
+    row-major dense and CSR storage. For column-major and chunked inputs,
+    finish each row panel's projection across all columns before squaring it.
+
+- [ ] Prototype a blocked weighted normal-operator product `A^T W A v` for
+  workloads that need the full output vector. Compute the projection and
+  transpose contribution while the same row panel is in cache. Preserve
+  fitted normalization and account for sparse implicit zeros. For parallel
+  execution, cap the memory used by private coefficient outputs and their
+  merge. For Zarr, start with chunks spanning the full column axis, where
+  both products can share one decode. Measure reads and peak memory before
+  extending to column-tiled layouts. Compare against composed products with
+  reusable buffers in the [weighted ADMM example](examples/weighted_admm.rs).
 
 - [ ] Keep general vector algebra outside the normalization trait surface.
   - Hadamard products, arbitrary maps and reductions, vector construction, and
