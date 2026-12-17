@@ -28,6 +28,10 @@ use crate::{
 /// entries in selected outer rows or columns, filtering the other axis. They
 /// use O(selected rows + selected columns) workspace, never a dense design copy.
 /// Column filtering scans the parent column; row filtering scans the parent row.
+/// With `parallel`, eligible column-normalized and eager in-memory rectangles
+/// can split contiguous outputs across workers. Dense kernels support both
+/// directions, CSC kernels support transpose products, and CSR kernels support
+/// forward products. Sparse workers each use scratch for the selected inner axis.
 ///
 /// Zarr products, eager conversion, and weighted column sums read each
 /// intersecting chunk once, serially, excluding values outside the selection.

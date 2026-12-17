@@ -352,7 +352,9 @@ crate::csr_stats::impl_column_stats!(SparseRowMat<usize, F>);
 crate::csr_stats::impl_column_stats!(SparseRowMatRef<'_, usize, F>);
 crate::csr_stats::impl_column_stats!(SparseRowMatMut<'_, usize, F>);
 
-impl<F: Scalar> crate::SubmatrixKernel<F> for SparseRowMat<usize, F> {
+impl<F: Scalar + crate::execution::ParallelData> crate::SubmatrixKernel<F>
+    for SparseRowMat<usize, F>
+{
     fn submatrix_matvec_into<
         X: crate::VectorView<F> + ?Sized,
         Y: crate::VectorViewMut<F> + ?Sized,
@@ -367,16 +369,15 @@ impl<F: Scalar> crate::SubmatrixKernel<F> for SparseRowMat<usize, F> {
         beta: F,
         out: &mut Y,
     ) -> Result<(), Self::Error> {
+        let data = self.rb();
         crate::submatrix_kernels::sparse_product(
             self,
             rows,
             columns,
             false,
-            |outer, f| {
-                let (indices, values) = crate::SparseRows::sparse_row(self, outer);
-                for (&i, &v) in indices.iter().zip(values) {
-                    f(i, v);
-                }
+            |outer| {
+                let (indices, values) = crate::SparseRows::sparse_row(&data, outer);
+                indices.iter().copied().zip(values.iter().copied())
             },
             centers,
             scales,
@@ -402,16 +403,15 @@ impl<F: Scalar> crate::SubmatrixKernel<F> for SparseRowMat<usize, F> {
         beta: F,
         out: &mut Y,
     ) -> Result<(), Self::Error> {
+        let data = self.rb();
         crate::submatrix_kernels::sparse_product(
             self,
             rows,
             columns,
             false,
-            |outer, f| {
-                let (indices, values) = crate::SparseRows::sparse_row(self, outer);
-                for (&i, &v) in indices.iter().zip(values) {
-                    f(i, v);
-                }
+            |outer| {
+                let (indices, values) = crate::SparseRows::sparse_row(&data, outer);
+                indices.iter().copied().zip(values.iter().copied())
             },
             centers,
             scales,
@@ -450,7 +450,9 @@ impl<F: Scalar> crate::SubmatrixKernel<F> for SparseRowMat<usize, F> {
     }
 }
 
-impl<F: Scalar> crate::SubmatrixKernel<F> for SparseRowMatRef<'_, usize, F> {
+impl<F: Scalar + crate::execution::ParallelData> crate::SubmatrixKernel<F>
+    for SparseRowMatRef<'_, usize, F>
+{
     fn submatrix_matvec_into<
         X: crate::VectorView<F> + ?Sized,
         Y: crate::VectorViewMut<F> + ?Sized,
@@ -465,16 +467,15 @@ impl<F: Scalar> crate::SubmatrixKernel<F> for SparseRowMatRef<'_, usize, F> {
         beta: F,
         out: &mut Y,
     ) -> Result<(), Self::Error> {
+        let data = self.rb();
         crate::submatrix_kernels::sparse_product(
             self,
             rows,
             columns,
             false,
-            |outer, f| {
-                let (indices, values) = crate::SparseRows::sparse_row(self, outer);
-                for (&i, &v) in indices.iter().zip(values) {
-                    f(i, v);
-                }
+            |outer| {
+                let (indices, values) = crate::SparseRows::sparse_row(&data, outer);
+                indices.iter().copied().zip(values.iter().copied())
             },
             centers,
             scales,
@@ -500,16 +501,15 @@ impl<F: Scalar> crate::SubmatrixKernel<F> for SparseRowMatRef<'_, usize, F> {
         beta: F,
         out: &mut Y,
     ) -> Result<(), Self::Error> {
+        let data = self.rb();
         crate::submatrix_kernels::sparse_product(
             self,
             rows,
             columns,
             false,
-            |outer, f| {
-                let (indices, values) = crate::SparseRows::sparse_row(self, outer);
-                for (&i, &v) in indices.iter().zip(values) {
-                    f(i, v);
-                }
+            |outer| {
+                let (indices, values) = crate::SparseRows::sparse_row(&data, outer);
+                indices.iter().copied().zip(values.iter().copied())
             },
             centers,
             scales,
@@ -548,7 +548,9 @@ impl<F: Scalar> crate::SubmatrixKernel<F> for SparseRowMatRef<'_, usize, F> {
     }
 }
 
-impl<F: Scalar> crate::SubmatrixKernel<F> for SparseRowMatMut<'_, usize, F> {
+impl<F: Scalar + crate::execution::ParallelData> crate::SubmatrixKernel<F>
+    for SparseRowMatMut<'_, usize, F>
+{
     fn submatrix_matvec_into<
         X: crate::VectorView<F> + ?Sized,
         Y: crate::VectorViewMut<F> + ?Sized,
@@ -563,16 +565,15 @@ impl<F: Scalar> crate::SubmatrixKernel<F> for SparseRowMatMut<'_, usize, F> {
         beta: F,
         out: &mut Y,
     ) -> Result<(), Self::Error> {
+        let data = self.rb();
         crate::submatrix_kernels::sparse_product(
             self,
             rows,
             columns,
             false,
-            |outer, f| {
-                let (indices, values) = crate::SparseRows::sparse_row(self, outer);
-                for (&i, &v) in indices.iter().zip(values) {
-                    f(i, v);
-                }
+            |outer| {
+                let (indices, values) = crate::SparseRows::sparse_row(&data, outer);
+                indices.iter().copied().zip(values.iter().copied())
             },
             centers,
             scales,
@@ -598,16 +599,15 @@ impl<F: Scalar> crate::SubmatrixKernel<F> for SparseRowMatMut<'_, usize, F> {
         beta: F,
         out: &mut Y,
     ) -> Result<(), Self::Error> {
+        let data = self.rb();
         crate::submatrix_kernels::sparse_product(
             self,
             rows,
             columns,
             false,
-            |outer, f| {
-                let (indices, values) = crate::SparseRows::sparse_row(self, outer);
-                for (&i, &v) in indices.iter().zip(values) {
-                    f(i, v);
-                }
+            |outer| {
+                let (indices, values) = crate::SparseRows::sparse_row(&data, outer);
+                indices.iter().copied().zip(values.iter().copied())
             },
             centers,
             scales,

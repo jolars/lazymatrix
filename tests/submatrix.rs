@@ -486,3 +486,193 @@ fn sparse_submatrices_support_alternate_indices_and_exclude_nonfinite_entries() 
     check(wrapped_csc);
     check(wrapped_csr);
 }
+
+#[cfg(all(
+    feature = "parallel",
+    feature = "sprs_all",
+    any(
+        feature = "ndarray_all",
+        feature = "faer_all",
+        feature = "nalgebra_all"
+    )
+))]
+fn check_parallel_borrowed_products<M>(
+    make_dense: impl FnOnce(usize, usize, fn(usize, usize) -> f64) -> M,
+) where
+    M: lazymatrix::RawColumns<f64>
+        + lazymatrix::IndexedRowSource<f64>
+        + lazymatrix::MatrixRead<f64>
+        + SubmatrixKernel<f64>
+        + Sync,
+{
+    use backend_aliases::sprs;
+    use lazymatrix::{
+        Execution, IndexedRows, MatTransposeVecScaledInto, MatVecScaledInto, SprsCsc,
+    };
+
+    fn check<O>(view: &O)
+    where
+        O: MatVecScaledInto<Vec<f64>, Vec<f64>, f64>
+            + MatTransposeVecScaledInto<Vec<f64>, Vec<f64>, f64>,
+    {
+        let serial = view.with_execution(Execution::serial());
+        let rows: Vec<_> = (0..view.nrows()).map(|i| (i % 11) as f64 / 8.0).collect();
+        let columns: Vec<_> = (0..view.ncols()).map(|j| (j % 7) as f64 / 8.0).collect();
+        for (alpha, beta) in [(1.0, 0.0), (-0.5, 2.0)] {
+            let initial = if beta == 0.0 { f64::NAN } else { 3.0 };
+            let mut out = vec![initial; rows.len()];
+            let mut expected = out.clone();
+            serial
+                .matvec_scaled_into(alpha, &columns, beta, &mut expected)
+                .unwrap();
+            view.matvec_scaled_into(alpha, &columns, beta, &mut out)
+                .unwrap();
+            assert_eq!(out, expected);
+
+            let mut out = vec![initial; columns.len()];
+            let mut expected = out.clone();
+            serial
+                .mat_transpose_vec_scaled_into(alpha, &rows, beta, &mut expected)
+                .unwrap();
+            view.mat_transpose_vec_scaled_into(alpha, &rows, beta, &mut out)
+                .unwrap();
+            assert_eq!(out, expected);
+        }
+    }
+
+    let (n, p) = (4099, 259);
+    let centers: Vec<_> = (0..p).map(|j| (j % 9) as f64 / 4.0).collect();
+    let scales: Vec<_> = (0..p)
+        .map(|j| if j % 3 == 0 { -2.0 } else { 1.5 })
+        .collect();
+    let data = make_dense(n, p, |i, j| {
+        if (i * 13 + j * 7) % 7 == 0 {
+            ((i + j) % 13) as f64
+        } else {
+            0.0
+        }
+    });
+    let mut triplets = sprs::TriMat::new((n, p));
+    for i in 0..n {
+        for j in 0..p {
+            let value = data.get(i, j);
+            if value != 0.0 {
+                triplets.add_triplet(i, j, value);
+            }
+        }
+    }
+    // These entries are outside the rectangle and the selected index sets.
+    triplets.add_triplet(0, 0, f64::NAN);
+    triplets.add_triplet(n - 1, p - 1, f64::INFINITY);
+    let csc = triplets.to_csc::<usize>();
+    let csr = csc.to_csr();
+    let csc_design = LazyMatrix::from_column_parts(
+        SprsCsc::try_new(csc.view()).unwrap(),
+        Some(centers.clone()),
+        Some(scales.clone()),
+    );
+    let csr_design =
+        LazyMatrix::from_column_parts(csr.view(), Some(centers.clone()), Some(scales.clone()));
+    let dense = LazyMatrix::from_column_parts(&data, Some(centers.clone()), Some(scales.clone()));
+    let rows: Vec<_> = (1..n - 1).step_by(2).collect();
+    let columns: Vec<_> = (1..p - 1).rev().chain((2..p - 1).step_by(2)).collect();
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(3)
+        .build()
+        .unwrap();
+    pool.install(|| {
+        check(&dense.select_columns(&columns));
+        check(&csc_design.select_columns(&columns));
+        check(&IndexedRows::new(csc.view(), &rows));
+        check(&IndexedRows::new(csr.view(), &rows));
+        let inner = IndexedRows::new(&data, &rows);
+        let subset: Vec<_> = (0..rows.len()).step_by(2).collect();
+        let nested = IndexedRows::new(inner, &subset);
+        let dense_rows = LazyMatrix::from_column_parts(nested, Some(centers), Some(scales));
+        check(&dense_rows);
+        check(
+            &dense
+                .submatrix(1..n - 1, 1..p - 1)
+                .submatrix(0..n - 3, 0..p - 3),
+        );
+        check(&csc_design.submatrix(1..n - 1, 1..p - 1));
+        check(&csr_design.submatrix(1..n - 1, 1..p - 1));
+    });
+}
+
+#[cfg(all(
+    feature = "parallel",
+    feature = "sprs_all",
+    any(
+        feature = "ndarray_all",
+        feature = "faer_all",
+        feature = "nalgebra_all"
+    )
+))]
+macro_rules! check_parallel_views {
+    ($feature:literal, $test:ident, $make:expr) => {
+        #[cfg(feature = $feature)]
+        #[test]
+        fn $test() {
+            check_parallel_borrowed_products($make);
+        }
+    };
+}
+
+#[cfg(all(
+    feature = "parallel",
+    feature = "sprs_all",
+    any(
+        feature = "ndarray_all",
+        feature = "faer_all",
+        feature = "nalgebra_all"
+    )
+))]
+mod borrowed_products {
+    use super::{backend_aliases, check_parallel_borrowed_products};
+
+    check_parallel_views!("ndarray_v0_15", ndarray_15, |n, p, f| {
+        backend_aliases::ndarray_0_15::Array2::from_shape_fn((n, p), |(i, j)| f(i, j))
+    });
+    check_parallel_views!("ndarray_v0_16", ndarray_16, |n, p, f| {
+        backend_aliases::ndarray_0_16::Array2::from_shape_fn((n, p), |(i, j)| f(i, j))
+    });
+    check_parallel_views!("ndarray_v0_17", ndarray_17, |n, p, f| {
+        backend_aliases::ndarray_0_17::Array2::from_shape_fn((n, p), |(i, j)| f(i, j))
+    });
+    check_parallel_views!(
+        "faer_v0_22",
+        faer_22,
+        backend_aliases::faer_0_22::Mat::from_fn
+    );
+    check_parallel_views!(
+        "faer_v0_23",
+        faer_23,
+        backend_aliases::faer_0_23::Mat::from_fn
+    );
+    check_parallel_views!(
+        "faer_v0_24",
+        faer_24,
+        backend_aliases::faer_0_24::Mat::from_fn
+    );
+    check_parallel_views!(
+        "nalgebra_v0_32",
+        nalgebra_32,
+        backend_aliases::nalgebra_0_32::DMatrix::from_fn
+    );
+    check_parallel_views!(
+        "nalgebra_v0_33",
+        nalgebra_33,
+        backend_aliases::nalgebra_0_33::DMatrix::from_fn
+    );
+    check_parallel_views!(
+        "nalgebra_v0_34",
+        nalgebra_34,
+        backend_aliases::nalgebra_0_34::DMatrix::from_fn
+    );
+    check_parallel_views!(
+        "nalgebra_v0_35",
+        nalgebra_35,
+        backend_aliases::nalgebra_0_35::DMatrix::from_fn
+    );
+}

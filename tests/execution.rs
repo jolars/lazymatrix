@@ -80,6 +80,24 @@ macro_rules! check_serial {
         fitted.weighted_gram_into(&vec![1.; n], &mut gram).unwrap();
         approx::assert_relative_eq!(gram[(0, 0)], n as f64, epsilon = 1e-8);
 
+        let columns: Vec<_> = (0..p).rev().collect();
+        let selected = fitted.select_columns(&columns);
+        selected
+            .mat_transpose_vec_into(&weights, &mut sums)
+            .unwrap();
+        approx::assert_abs_diff_eq!(sums[0], 0.0, epsilon = 1e-8);
+
+        let rectangle = fitted.submatrix(0..n, 0..p);
+        lazymatrix::MatTransposeVecInto::mat_transpose_vec_into(&rectangle, &weights, &mut sums)
+            .unwrap();
+        approx::assert_abs_diff_eq!(sums[0], 0.0, epsilon = 1e-8);
+
+        let rows: Vec<_> = (0..n).collect();
+        let indexed = lazymatrix::IndexedRows::new(&serial, &rows);
+        lazymatrix::MatTransposeVecInto::mat_transpose_vec_into(&indexed, &weights, &mut sums)
+            .unwrap();
+        assert_eq!(sums[0], n as f64);
+
         let scaled = LazyMatrix::from_column_parts(&x, None, Some(vec![2.; p]));
         let op = WithIntercept::<_, f64>::new(&scaled).with_execution(Execution::serial());
         let rhs = Mat::from_fn(p + 1, 2, |_, _| 1.);

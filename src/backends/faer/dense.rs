@@ -733,7 +733,7 @@ impl<F: Scalar> crate::DenseNormalize<F> for MatMut<'_, F> {
     }
 }
 
-impl<F: Scalar> crate::SubmatrixKernel<F> for Mat<F> {
+impl<F: Scalar + crate::execution::ParallelData> crate::SubmatrixKernel<F> for Mat<F> {
     fn submatrix_matvec_into<
         X: crate::VectorView<F> + ?Sized,
         Y: crate::VectorViewMut<F> + ?Sized,
@@ -748,11 +748,12 @@ impl<F: Scalar> crate::SubmatrixKernel<F> for Mat<F> {
         beta: F,
         out: &mut Y,
     ) -> Result<(), Self::Error> {
+        let data = self.as_ref().as_dyn_stride();
         crate::submatrix_kernels::dense_product(
             self,
             rows,
             columns,
-            |i, j| self[(i, j)],
+            |i, j| data[(i, j)],
             centers,
             scales,
             false,
@@ -777,11 +778,12 @@ impl<F: Scalar> crate::SubmatrixKernel<F> for Mat<F> {
         beta: F,
         out: &mut Y,
     ) -> Result<(), Self::Error> {
+        let data = self.as_ref().as_dyn_stride();
         crate::submatrix_kernels::dense_product(
             self,
             rows,
             columns,
-            |i, j| self[(i, j)],
+            |i, j| data[(i, j)],
             centers,
             scales,
             true,
@@ -813,7 +815,7 @@ impl<F: Scalar> crate::SubmatrixKernel<F> for Mat<F> {
     }
 }
 
-impl<F: Scalar> crate::SubmatrixKernel<F> for MatRef<'_, F> {
+impl<F: Scalar + crate::execution::ParallelData> crate::SubmatrixKernel<F> for MatRef<'_, F> {
     fn submatrix_matvec_into<
         X: crate::VectorView<F> + ?Sized,
         Y: crate::VectorViewMut<F> + ?Sized,
@@ -828,11 +830,12 @@ impl<F: Scalar> crate::SubmatrixKernel<F> for MatRef<'_, F> {
         beta: F,
         out: &mut Y,
     ) -> Result<(), Self::Error> {
+        let data = self.as_ref().as_dyn_stride();
         crate::submatrix_kernels::dense_product(
             self,
             rows,
             columns,
-            |i, j| self[(i, j)],
+            |i, j| data[(i, j)],
             centers,
             scales,
             false,
@@ -857,11 +860,12 @@ impl<F: Scalar> crate::SubmatrixKernel<F> for MatRef<'_, F> {
         beta: F,
         out: &mut Y,
     ) -> Result<(), Self::Error> {
+        let data = self.as_ref().as_dyn_stride();
         crate::submatrix_kernels::dense_product(
             self,
             rows,
             columns,
-            |i, j| self[(i, j)],
+            |i, j| data[(i, j)],
             centers,
             scales,
             true,
@@ -893,7 +897,7 @@ impl<F: Scalar> crate::SubmatrixKernel<F> for MatRef<'_, F> {
     }
 }
 
-impl<F: Scalar> crate::SubmatrixKernel<F> for MatMut<'_, F> {
+impl<F: Scalar + crate::execution::ParallelData> crate::SubmatrixKernel<F> for MatMut<'_, F> {
     fn submatrix_matvec_into<
         X: crate::VectorView<F> + ?Sized,
         Y: crate::VectorViewMut<F> + ?Sized,
@@ -908,11 +912,12 @@ impl<F: Scalar> crate::SubmatrixKernel<F> for MatMut<'_, F> {
         beta: F,
         out: &mut Y,
     ) -> Result<(), Self::Error> {
+        let data = self.as_ref().as_dyn_stride();
         crate::submatrix_kernels::dense_product(
             self,
             rows,
             columns,
-            |i, j| self[(i, j)],
+            |i, j| data[(i, j)],
             centers,
             scales,
             false,
@@ -937,11 +942,12 @@ impl<F: Scalar> crate::SubmatrixKernel<F> for MatMut<'_, F> {
         beta: F,
         out: &mut Y,
     ) -> Result<(), Self::Error> {
+        let data = self.as_ref().as_dyn_stride();
         crate::submatrix_kernels::dense_product(
             self,
             rows,
             columns,
-            |i, j| self[(i, j)],
+            |i, j| data[(i, j)],
             centers,
             scales,
             true,

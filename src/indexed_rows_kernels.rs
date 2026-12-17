@@ -5,21 +5,21 @@ use crate::Scalar;
 
 /// Keep scratch proportional to the selected inner dimension, including duplicates.
 #[cfg(any(feature = "faer_all", feature = "nalgebra_all", feature = "sprs_all"))]
-struct Accumulator<F> {
+pub(crate) struct Accumulator<F> {
     values: Vec<F>,
     seen: Vec<bool>,
     touched: Vec<usize>,
 }
 #[cfg(any(feature = "faer_all", feature = "nalgebra_all", feature = "sprs_all"))]
 impl<F: Scalar> Accumulator<F> {
-    fn new(len: usize) -> Self {
+    pub(crate) fn new(len: usize) -> Self {
         Self {
             values: vec![F::zero(); len],
             seen: vec![false; len],
             touched: Vec::new(),
         }
     }
-    fn add(&mut self, i: usize, value: F) {
+    pub(crate) fn add(&mut self, i: usize, value: F) {
         if self.seen[i] {
             self.values[i] = self.values[i] + value;
         } else {
@@ -28,7 +28,7 @@ impl<F: Scalar> Accumulator<F> {
             self.touched.push(i);
         }
     }
-    fn drain(&mut self, mut visit: impl FnMut(usize, F)) {
+    pub(crate) fn drain(&mut self, mut visit: impl FnMut(usize, F)) {
         for i in self.touched.drain(..) {
             visit(i, self.values[i]);
             self.seen[i] = false;
@@ -82,6 +82,31 @@ macro_rules! dense_source {
                 }
                 Ok(())
             }
+
+            #[cfg(feature = "parallel")]
+            fn try_parallel_indexed_product<N: crate::Scalar>(
+                &self,
+                rows: &[usize],
+                transpose: bool,
+                x: &[F],
+                out: &mut [F],
+                centers: Option<&[N]>,
+                scales: Option<&[N]>,
+            ) -> bool
+            where
+                F: Send + Sync,
+            {
+                let data = self.as_ref().as_dyn_stride();
+                crate::indexed_rows_kernels::parallel_dense(
+                    rows,
+                    transpose,
+                    x,
+                    out,
+                    centers,
+                    scales,
+                    |i, j| data[(i, j)],
+                )
+            }
         }
     };
 }
@@ -111,8 +136,128 @@ macro_rules! sparse_source {
                 );
                 Ok(())
             }
+
+            #[cfg(feature = "parallel")]
+            fn try_parallel_indexed_product<N: crate::Scalar>(
+                &self,
+                rows: &[usize],
+                transpose: bool,
+                x: &[F],
+                out: &mut [F],
+                centers: Option<&[N]>,
+                scales: Option<&[N]>,
+            ) -> bool
+            where
+                F: Send + Sync,
+            {
+                debug_assert!(centers.is_none() && scales.is_none());
+                crate::indexed_rows_kernels::parallel_sparse(
+                    rows,
+                    transpose,
+                    $csc,
+                    x,
+                    out,
+                    |outer| {
+                        let (indices, values) = $borrow(self, outer);
+                        indices.iter().copied().zip(values.iter().copied())
+                    },
+                )
+            }
         }
     };
 }
 #[cfg(any(feature = "faer_all", feature = "nalgebra_all"))]
 pub(crate) use sparse_source;
+
+#[cfg(all(
+    feature = "parallel",
+    any(
+        feature = "faer_all",
+        feature = "nalgebra_all",
+        feature = "ndarray_all"
+    )
+))]
+pub(crate) fn parallel_dense<F: crate::Scalar + Send + Sync, N: crate::Scalar>(
+    rows: &[usize],
+    transpose: bool,
+    x: &[F],
+    out: &mut [F],
+    centers: Option<&[N]>,
+    scales: Option<&[N]>,
+    at: impl Fn(usize, usize) -> F + Sync,
+) -> bool {
+    let Some(workers) =
+        crate::execution::vector_workers(x.len().saturating_mul(out.len()), out.len())
+    else {
+        return false;
+    };
+    let convert = |parameters: &[N]| {
+        parameters
+            .iter()
+            .map(|&v| F::from(v).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let centers = centers.map(convert);
+    let scales = scales.map(convert);
+    let entry = |outer: usize, inner: usize| {
+        let (i, j) = if transpose {
+            (inner, outer)
+        } else {
+            (outer, inner)
+        };
+        crate::materialize::normalized(at(rows[i], j), j, centers.as_deref(), scales.as_deref())
+    };
+    crate::selected_products::output_ranges(out, workers, |start, out| {
+        for (i, out) in out.iter_mut().enumerate() {
+            *out = x
+                .iter()
+                .enumerate()
+                .fold(F::zero(), |sum, (j, &x)| sum + entry(start + i, j) * x);
+        }
+    });
+    true
+}
+
+#[cfg(all(
+    feature = "parallel",
+    any(feature = "faer_all", feature = "nalgebra_all", feature = "sprs_all")
+))]
+pub(crate) fn parallel_sparse<F: Scalar + Send + Sync, E: ExactSizeIterator<Item = (usize, F)>>(
+    rows: &[usize],
+    transpose: bool,
+    csc: bool,
+    x: &[F],
+    out: &mut [F],
+    entries: impl Fn(usize) -> E + Sync,
+) -> bool {
+    if transpose != csc {
+        return false;
+    }
+    // CSC visits stored entries in every column even when few rows are selected.
+    // For CSR all scans start from the selected rows.
+    if !csc && !crate::execution::vector_work_is_large(x.len().saturating_mul(out.len()), out.len())
+    {
+        return false;
+    }
+    let entries = |j| entries(if csc { j } else { rows[j] });
+    let Some(workers) = crate::selected_products::sparse_workers(out.len(), |j| entries(j).len())
+    else {
+        return false;
+    };
+    crate::selected_products::sparse_dots(
+        out,
+        x.len(),
+        workers,
+        entries,
+        |index| {
+            if csc {
+                rows.binary_search(&index).ok()
+            } else {
+                Some(index)
+            }
+        },
+        |i| x[i],
+        |_, value, out| *out = value,
+    );
+    true
+}

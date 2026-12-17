@@ -27,6 +27,25 @@ pub trait IndexedRowSource<F: Scalar>: MatrixShape + MatrixErrorType {
         rows: &[usize],
         visit: impl FnMut(usize, usize, F),
     ) -> Result<(), Self::Error>;
+
+    /// Try an in-memory parallel product over the selected rows.
+    /// Return false without writing when the serial traversal should run.
+    #[doc(hidden)]
+    #[cfg(feature = "parallel")]
+    fn try_parallel_indexed_product<N: Scalar>(
+        &self,
+        _rows: &[usize],
+        _transpose: bool,
+        _x: &[F],
+        _out: &mut [F],
+        _centers: Option<&[N]>,
+        _scales: Option<&[N]>,
+    ) -> bool
+    where
+        F: Send + Sync,
+    {
+        false
+    }
 }
 
 impl<F: Scalar, M: IndexedRowSource<F> + ?Sized> IndexedRowSource<F> for &M {
@@ -39,6 +58,22 @@ impl<F: Scalar, M: IndexedRowSource<F> + ?Sized> IndexedRowSource<F> for &M {
     ) -> Result<(), Self::Error> {
         (**self).for_each_indexed_entry(rows, visit)
     }
+
+    #[cfg(feature = "parallel")]
+    fn try_parallel_indexed_product<N: Scalar>(
+        &self,
+        rows: &[usize],
+        transpose: bool,
+        x: &[F],
+        out: &mut [F],
+        centers: Option<&[N]>,
+        scales: Option<&[N]>,
+    ) -> bool
+    where
+        F: Send + Sync,
+    {
+        (**self).try_parallel_indexed_product(rows, transpose, x, out, centers, scales)
+    }
 }
 
 impl<F: Scalar, M: IndexedRowSource<F> + ?Sized> IndexedRowSource<F> for &mut M {
@@ -50,5 +85,21 @@ impl<F: Scalar, M: IndexedRowSource<F> + ?Sized> IndexedRowSource<F> for &mut M 
         visit: impl FnMut(usize, usize, F),
     ) -> Result<(), Self::Error> {
         (**self).for_each_indexed_entry(rows, visit)
+    }
+
+    #[cfg(feature = "parallel")]
+    fn try_parallel_indexed_product<N: Scalar>(
+        &self,
+        rows: &[usize],
+        transpose: bool,
+        x: &[F],
+        out: &mut [F],
+        centers: Option<&[N]>,
+        scales: Option<&[N]>,
+    ) -> bool
+    where
+        F: Send + Sync,
+    {
+        (**self).try_parallel_indexed_product(rows, transpose, x, out, centers, scales)
     }
 }

@@ -1,7 +1,7 @@
 //! Shared rectangular traversal and arithmetic for in-memory backends.
 #![allow(clippy::too_many_arguments)]
 
-use crate::{MatrixShape, MatrixWrite, Scalar, VectorView, VectorViewMut};
+use crate::{MatrixShape, MatrixWrite, Scalar, VectorView, VectorViewMut, execution::ParallelData};
 use std::ops::Range;
 
 struct Shape(usize, usize);
@@ -48,11 +48,15 @@ fn write<F: Scalar, Y: VectorViewMut<F> + ?Sized>(
     feature = "nalgebra_all",
     feature = "ndarray_all"
 ))]
-pub(crate) fn dense_product<F: Scalar, X: VectorView<F> + ?Sized, Y: VectorViewMut<F> + ?Sized>(
+pub(crate) fn dense_product<
+    F: Scalar + ParallelData,
+    X: VectorView<F> + ?Sized,
+    Y: VectorViewMut<F> + ?Sized,
+>(
     source: &(impl MatrixShape + ?Sized),
     rows: Range<usize>,
     columns: Range<usize>,
-    at: impl Fn(usize, usize) -> F,
+    at: impl Fn(usize, usize) -> F + ParallelData,
     centers: Option<&[F]>,
     scales: Option<&[F]>,
     transpose: bool,
@@ -73,35 +77,91 @@ pub(crate) fn dense_product<F: Scalar, X: VectorView<F> + ?Sized, Y: VectorViewM
         crate::traits::scale_output(beta, out);
         return;
     }
+    let at = |i, j| at(rows.start + i, columns.start + j);
+    #[cfg(feature = "parallel")]
+    if let (Some(x), Some(out)) = (x.contiguous_values(), out.contiguous_values_mut()) {
+        if let Some(workers) =
+            crate::execution::vector_workers(input.saturating_mul(output), output)
+        {
+            crate::selected_products::output_ranges(out, workers, |start, out| {
+                let output = out.len();
+                let end = start + output;
+                if transpose {
+                    dense_product_range(
+                        (input, output),
+                        |i, j| at(i, start + j),
+                        centers.map(|v| &v[start..end]),
+                        scales.map(|v| &v[start..end]),
+                        true,
+                        alpha,
+                        x,
+                        beta,
+                        out,
+                    );
+                } else {
+                    dense_product_range(
+                        (output, input),
+                        |i, j| at(start + i, j),
+                        centers,
+                        scales,
+                        false,
+                        alpha,
+                        x,
+                        beta,
+                        out,
+                    );
+                }
+            });
+            return;
+        }
+    }
+    dense_product_range(
+        (rows.len(), columns.len()),
+        at,
+        centers,
+        scales,
+        transpose,
+        alpha,
+        x,
+        beta,
+        out,
+    );
+}
+
+#[cfg(any(
+    feature = "faer_all",
+    feature = "nalgebra_all",
+    feature = "ndarray_all"
+))]
+fn dense_product_range<F: Scalar, X: VectorView<F> + ?Sized, Y: VectorViewMut<F> + ?Sized>(
+    shape: (usize, usize),
+    at: impl Fn(usize, usize) -> F,
+    centers: Option<&[F]>,
+    scales: Option<&[F]>,
+    transpose: bool,
+    alpha: F,
+    x: &X,
+    beta: F,
+    out: &mut Y,
+) {
     if let Some(centers) = centers {
-        let shape = (rows.len(), columns.len());
-        let selected = |i, j| at(rows.start + i, columns.start + j);
-        // The rectangular capability does not carry strides, so retain scalar traversal.
+        // Rectangular access does not expose strides.
         if transpose {
-            crate::dense_products::transpose(
-                shape, selected, true, centers, scales, alpha, x, beta, out,
-            );
+            crate::dense_products::transpose(shape, at, true, centers, scales, alpha, x, beta, out);
         } else {
-            crate::dense_products::matvec(
-                shape, selected, false, centers, scales, alpha, x, beta, out,
-            );
+            crate::dense_products::matvec(shape, at, false, centers, scales, alpha, x, beta, out);
         }
         return;
     }
-    for outer in 0..output {
-        let product = (0..input)
+    for outer in 0..out.len() {
+        let product = (0..x.len())
             .map(|inner| {
                 let (i, j) = if transpose {
                     (inner, outer)
                 } else {
                     (outer, inner)
                 };
-                crate::materialize::normalized(
-                    at(rows.start + i, columns.start + j),
-                    j,
-                    centers,
-                    scales,
-                ) * x.get(inner)
+                crate::materialize::normalized(at(i, j), j, None, scales) * x.get(inner)
             })
             .sum();
         write(out, outer, product, alpha, beta);
@@ -135,46 +195,18 @@ pub(crate) fn dense_materialize<F: Scalar, O: MatrixWrite<F> + ?Sized>(
     }
 }
 
-/// Combine duplicates with O(inner dimension) workspace and clear only touched cells.
 #[cfg(any(feature = "faer_all", feature = "nalgebra_all", feature = "sprs_all"))]
-struct Accumulator<F> {
-    values: Vec<F>,
-    seen: Vec<bool>,
-    touched: Vec<usize>,
-}
-#[cfg(any(feature = "faer_all", feature = "nalgebra_all", feature = "sprs_all"))]
-impl<F: Scalar> Accumulator<F> {
-    fn new(len: usize) -> Self {
-        Self {
-            values: vec![F::zero(); len],
-            seen: vec![false; len],
-            touched: Vec::new(),
-        }
-    }
-    fn add(&mut self, i: usize, value: F) {
-        if self.seen[i] {
-            self.values[i] = self.values[i] + value;
-        } else {
-            self.values[i] = value;
-            self.seen[i] = true;
-            self.touched.push(i);
-        }
-    }
-    fn clear(&mut self) {
-        for &i in &self.touched {
-            self.seen[i] = false;
-        }
-        self.touched.clear();
-    }
-}
-
-#[cfg(any(feature = "faer_all", feature = "nalgebra_all", feature = "sprs_all"))]
-pub(crate) fn sparse_product<F: Scalar, X: VectorView<F> + ?Sized, Y: VectorViewMut<F> + ?Sized>(
+pub(crate) fn sparse_product<
+    F: Scalar + ParallelData,
+    X: VectorView<F> + ?Sized,
+    Y: VectorViewMut<F> + ?Sized,
+    E: ExactSizeIterator<Item = (usize, F)>,
+>(
     source: &(impl MatrixShape + ?Sized),
     rows: Range<usize>,
     columns: Range<usize>,
     csc: bool,
-    mut visit: impl FnMut(usize, &mut dyn FnMut(usize, F)),
+    entries: impl Fn(usize) -> E + ParallelData,
     centers: Option<&[F]>,
     scales: Option<&[F]>,
     transpose: bool,
@@ -206,51 +238,94 @@ pub(crate) fn sparse_product<F: Scalar, X: VectorView<F> + ?Sized, Y: VectorView
     } else {
         (&rows, &columns)
     };
-    let mut cell = Accumulator::new(inner_range.len());
-    let mut products = vec![F::zero(); output];
-    for (outer, global) in outer_range.clone().enumerate() {
-        visit(global, &mut |inner, value| {
-            if inner_range.contains(&inner) {
-                cell.add(inner - inner_range.start, value);
-            }
-        });
-        for &inner in &cell.touched {
-            let (i, j) = if csc { (inner, outer) } else { (outer, inner) };
-            if transpose {
-                products[j] = products[j] + cell.values[inner] * x.get(i);
-            } else {
-                let coefficient = scales.map_or_else(|| x.get(j), |s| x.get(j) / s[j]);
-                products[i] = products[i] + cell.values[inner] * coefficient;
-            }
-        }
-        cell.clear();
-    }
-    if transpose {
-        let sum = centers.map(|_| x.sum());
-        for (j, mut value) in products.into_iter().enumerate() {
-            if let Some(centers) = centers {
-                value = value - centers[j] * sum.unwrap();
+    let transpose_correction = if transpose {
+        centers.map(|c| (c, x.sum()))
+    } else {
+        None
+    };
+    let scaled_input = |j| scales.map_or_else(|| x.get(j), |s| x.get(j) / s[j]);
+    let correction = if transpose {
+        None
+    } else {
+        centers.map(|c| {
+            (0..columns.len())
+                .map(|j| c[j] * scaled_input(j))
+                .sum::<F>()
+        })
+    };
+    let normalize_product = |j, mut value| {
+        if transpose {
+            if let Some((centers, sum)) = transpose_correction {
+                value = value - centers[j] * sum;
             }
             if let Some(scales) = scales {
                 value = value / scales[j];
             }
-            write(out, j, value, alpha, beta);
+        } else if let Some(correction) = correction {
+            value = value - correction;
         }
-    } else {
-        let correction = centers.map(|c| {
-            (0..columns.len())
-                .map(|j| {
-                    let coefficient = scales.map_or_else(|| x.get(j), |s| x.get(j) / s[j]);
-                    c[j] * coefficient
-                })
-                .sum::<F>()
-        });
-        for (i, mut value) in products.into_iter().enumerate() {
-            if let Some(correction) = correction {
-                value = value - correction;
+        value
+    };
+    let local_index = |index: usize| {
+        inner_range
+            .contains(&index)
+            .then(|| index - inner_range.start)
+    };
+    #[cfg(feature = "parallel")]
+    if csc == transpose
+        && crate::execution::vector_work_is_large(input.saturating_mul(output), output)
+    {
+        if let (Some(x), Some(out)) = (x.contiguous_values(), out.contiguous_values_mut()) {
+            let selected_entries = |j| entries(outer_range.start + j);
+            if let Some(workers) =
+                crate::selected_products::sparse_workers(output, |j| selected_entries(j).len())
+            {
+                crate::selected_products::sparse_dots(
+                    out,
+                    input,
+                    workers,
+                    selected_entries,
+                    local_index,
+                    |j| {
+                        if transpose {
+                            x[j]
+                        } else {
+                            scales.map_or(x[j], |s| x[j] / s[j])
+                        }
+                    },
+                    |j, value, out| {
+                        write(
+                            std::slice::from_mut(out),
+                            0,
+                            normalize_product(j, value),
+                            alpha,
+                            beta,
+                        )
+                    },
+                );
+                return;
             }
-            write(out, i, value, alpha, beta);
         }
+    }
+    let mut cell = crate::indexed_rows_kernels::Accumulator::new(inner_range.len());
+    let mut products = vec![F::zero(); output];
+    for (outer, global) in outer_range.clone().enumerate() {
+        for (index, value) in entries(global) {
+            if let Some(local) = local_index(index) {
+                cell.add(local, value);
+            }
+        }
+        cell.drain(|inner, value| {
+            let (i, j) = if csc { (inner, outer) } else { (outer, inner) };
+            if transpose {
+                products[j] = products[j] + value * x.get(i);
+            } else {
+                products[i] = products[i] + value * scaled_input(j);
+            }
+        });
+    }
+    for (j, value) in products.into_iter().enumerate() {
+        write(out, j, normalize_product(j, value), alpha, beta);
     }
 }
 

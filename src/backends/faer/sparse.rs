@@ -255,7 +255,7 @@ macro_rules! impl_materialization {
             }
         }
 
-        impl<F: Scalar> crate::SubmatrixKernel<F> for $matrix {
+        impl<F: Scalar + crate::execution::ParallelData> crate::SubmatrixKernel<F> for $matrix {
             fn submatrix_matvec_into<
                 X: crate::VectorView<F> + ?Sized,
                 Y: crate::VectorViewMut<F> + ?Sized,
@@ -270,16 +270,15 @@ macro_rules! impl_materialization {
                 beta: F,
                 out: &mut Y,
             ) -> Result<(), Self::Error> {
+                let data = self.rb();
                 crate::submatrix_kernels::sparse_product(
                     self,
                     rows,
                     columns,
                     true,
-                    |outer, f| {
-                        let (indices, values) = crate::SparseColumns::sparse_column(self, outer);
-                        for (&i, &v) in indices.iter().zip(values) {
-                            f(i, v);
-                        }
+                    |outer| {
+                        let (indices, values) = crate::SparseColumns::sparse_column(&data, outer);
+                        indices.iter().copied().zip(values.iter().copied())
                     },
                     centers,
                     scales,
@@ -305,16 +304,15 @@ macro_rules! impl_materialization {
                 beta: F,
                 out: &mut Y,
             ) -> Result<(), Self::Error> {
+                let data = self.rb();
                 crate::submatrix_kernels::sparse_product(
                     self,
                     rows,
                     columns,
                     true,
-                    |outer, f| {
-                        let (indices, values) = crate::SparseColumns::sparse_column(self, outer);
-                        for (&i, &v) in indices.iter().zip(values) {
-                            f(i, v);
-                        }
+                    |outer| {
+                        let (indices, values) = crate::SparseColumns::sparse_column(&data, outer);
+                        indices.iter().copied().zip(values.iter().copied())
                     },
                     centers,
                     scales,

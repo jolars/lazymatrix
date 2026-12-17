@@ -570,7 +570,9 @@ where
     }
 }
 
-impl<F: Scalar + 'static, S: Data<Elem = F>> crate::SubmatrixKernel<F> for ArrayBase<S, Ix2> {
+impl<F: Scalar + crate::execution::ParallelData + 'static, S: Data<Elem = F>>
+    crate::SubmatrixKernel<F> for ArrayBase<S, Ix2>
+{
     fn submatrix_matvec_into<
         X: crate::VectorView<F> + ?Sized,
         Y: crate::VectorViewMut<F> + ?Sized,
@@ -585,11 +587,12 @@ impl<F: Scalar + 'static, S: Data<Elem = F>> crate::SubmatrixKernel<F> for Array
         beta: F,
         out: &mut Y,
     ) -> Result<(), Self::Error> {
+        let data = self.view();
         crate::submatrix_kernels::dense_product(
             self,
             rows,
             columns,
-            |i, j| self[(i, j)],
+            |i, j| data[(i, j)],
             centers,
             scales,
             false,
@@ -614,11 +617,12 @@ impl<F: Scalar + 'static, S: Data<Elem = F>> crate::SubmatrixKernel<F> for Array
         beta: F,
         out: &mut Y,
     ) -> Result<(), Self::Error> {
+        let data = self.view();
         crate::submatrix_kernels::dense_product(
             self,
             rows,
             columns,
-            |i, j| self[(i, j)],
+            |i, j| data[(i, j)],
             centers,
             scales,
             true,
@@ -663,5 +667,30 @@ impl<F: Scalar + 'static, S: Data<Elem = F>> crate::IndexedRowSource<F> for Arra
             }
         }
         Ok(())
+    }
+
+    #[cfg(feature = "parallel")]
+    fn try_parallel_indexed_product<N: Scalar>(
+        &self,
+        rows: &[usize],
+        transpose: bool,
+        x: &[F],
+        out: &mut [F],
+        centers: Option<&[N]>,
+        scales: Option<&[N]>,
+    ) -> bool
+    where
+        F: Send + Sync,
+    {
+        let data = self.view();
+        crate::indexed_rows_kernels::parallel_dense(
+            rows,
+            transpose,
+            x,
+            out,
+            centers,
+            scales,
+            |i, j| data[(i, j)],
+        )
     }
 }

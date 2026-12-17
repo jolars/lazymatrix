@@ -116,3 +116,68 @@ To run the CSR cases with the recorded CPU affinity:
 ```sh
 taskset --cpu-list 4-11 cargo bench --locked --features parallel,ndarray_v0_17,sprs_v0_11,nalgebra_v0_35,faer_v0_24 --bench parallel_vectors -- csr_forward
 ```
+
+## Borrowed views
+
+The [borrowed-view cases](parallel_vectors/borrowed.rs) use an 8,192 × 384
+row-major ndarray design and its sprs CSC and CSR forms with about 8.6% stored
+entries. Column selections take 4 or 192 columns in indexed order. Indexed row
+views take 64 or 4,096 odd-numbered rows. Rectangles cover 64 × 32 or 4,096 × 256
+cells at nonzero offsets. CSC and CSR indexed-row products use raw values, and
+the other cases use fitted centering and scaling.
+
+Each case reuses contiguous inputs and outputs, and the harness checks equality
+with serial execution before timing. The one-worker configuration explicitly
+uses `Execution::serial()`. Both builds used Rust 1.98.1 and logical CPUs 4–11
+on an AMD Ryzen 9 7900. The baseline uses LazyMatrix `b4288b3` and the same
+benchmark source. Timings are medians in microseconds over 20 Criterion samples
+with a 200 ms warmup and a 500 ms target measurement time.
+
+The CSC indexed-row product still visits the stored entries in every column
+when selecting 64 rows. That scan supplies enough work for multiple workers.
+The smaller dense products and the smaller CSR and CSC rectangles stay below
+parallel dispatch thresholds.
+
+| Product | Small baseline | Small, 4 workers | Small, 8 workers | Large baseline | Large, 4 workers | Large, 8 workers |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Column selection, dense transpose | 31.63 | 32.14 | 34.04 | 1,533.56 | 413.70 | 244.99 |
+| Column selection, CSC transpose | 4.77 | 5.46 | 4.88 | 130.01 | 38.41 | 28.38 |
+| Indexed rows, dense forward | 35.24 | 35.70 | 35.91 | 4,830.15 | 453.34 | 256.79 |
+| Indexed rows, CSC transpose | 735.22 | 232.93 | 241.30 | 2,417.73 | 633.98 | 634.12 |
+| Indexed rows, CSR forward | 6.90 | 7.03 | 7.08 | 441.16 | 85.86 | 55.54 |
+| Submatrix, dense forward | 2.56 | 2.66 | 2.64 | 1,130.80 | 304.96 | 291.11 |
+| Submatrix, dense transpose | 2.26 | 2.24 | 2.24 | 1,957.23 | 561.00 | 323.96 |
+| Submatrix, CSC transpose | 9.63 | 8.03 | 9.79 | 450.52 | 82.20 | 47.15 |
+| Submatrix, CSR forward | 1.55 | 1.73 | 1.76 | 410.98 | 127.04 | 52.07 |
+
+Baseline times use the eight-worker pool. For eight-worker column-selection
+transpose, the interquartile ranges on the large fixture were 241.2–250.3 µs
+for dense and 27.9–29.0 µs for CSC. The dense indexed-row forward kernel
+gains from both parallel execution and traversing the row-major design by row.
+The small CSR rectangle took about 0.2 µs longer than the baseline.
+
+### Reproduce the borrowed-view comparison
+
+Run from the LazyMatrix checkout.
+
+```sh
+devenv shell -- taskset -c 4-11 cargo bench --locked \
+  --features parallel,ndarray_v0_17,sprs_v0_11 --bench parallel_vectors \
+  -- borrowed_products/ --warm-up-time 0.2 --measurement-time 0.5 --sample-size 20 --noplot
+```
+
+To compare with the baseline, build the same harness against the archived
+revision in a separate Cargo target directory.
+
+```sh
+scratch=$(mktemp -d "$PWD/target/borrowed-products.XXXXXX")
+mkdir "$scratch/src"
+git archive b4288b3cb794b91d6b2a53c46e5d535ec1985d6a | tar -xf - -C "$scratch/src"
+mkdir -p "$scratch/src/benches/parallel_vectors"
+cp benches/parallel_vectors.rs "$scratch/src/benches/"
+cp benches/parallel_vectors/borrowed.rs "$scratch/src/benches/parallel_vectors/"
+CRITERION_HOME="$scratch/criterion" devenv shell -- taskset -c 4-11 cargo bench --locked \
+  --manifest-path "$scratch/src/Cargo.toml" --target-dir "$scratch/build" \
+  --features parallel,ndarray_v0_17,sprs_v0_11 --bench parallel_vectors \
+  -- borrowed_products/ --warm-up-time 0.2 --measurement-time 0.5 --sample-size 20 --noplot
+```

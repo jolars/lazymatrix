@@ -100,7 +100,7 @@ pub trait SubmatrixKernel<F: Scalar>: MatrixShape + MatrixErrorType {
 }
 
 macro_rules! forward {
-    ($reference:ty, $this:ident, $inner:expr) => {
+    ($reference:ty, $this:ident, $inner:expr, $execution:expr) => {
         impl<M: SubmatrixKernel<F> + ?Sized, F: Scalar> SubmatrixKernel<F> for $reference {
             fn submatrix_matvec_into<X: VectorView<F> + ?Sized, Y: VectorViewMut<F> + ?Sized>(
                 &$this,
@@ -113,7 +113,9 @@ macro_rules! forward {
                 beta: F,
                 out: &mut Y,
             ) -> Result<(), Self::Error> {
-                $inner.submatrix_matvec_into(rows, columns, centers, scales, alpha, x, beta, out)
+                crate::execution::with_serial_scope($execution, || {
+                    $inner.submatrix_matvec_into(rows, columns, centers, scales, alpha, x, beta, out)
+                })
             }
             fn submatrix_transpose_into<X: VectorView<F> + ?Sized, Y: VectorViewMut<F> + ?Sized>(
                 &$this,
@@ -126,8 +128,9 @@ macro_rules! forward {
                 beta: F,
                 out: &mut Y,
             ) -> Result<(), Self::Error> {
-                $inner
-                    .submatrix_transpose_into(rows, columns, centers, scales, alpha, x, beta, out)
+                crate::execution::with_serial_scope($execution, || {
+                    $inner.submatrix_transpose_into(rows, columns, centers, scales, alpha, x, beta, out)
+                })
             }
             fn materialize_submatrix_into<O: MatrixWrite<F> + ?Sized>(
                 &$this,
@@ -174,6 +177,6 @@ macro_rules! forward {
         }
     };
 }
-forward!(&M, self, **self);
-forward!(&mut M, self, **self);
-forward!(crate::WithExecution<M>, self, self.inner);
+forward!(&M, self, **self, &crate::Execution::default());
+forward!(&mut M, self, **self, &crate::Execution::default());
+forward!(crate::WithExecution<M>, self, self.inner, self.execution());

@@ -12,6 +12,9 @@ use lazymatrix::{
 };
 use rayon::{ThreadPool, ThreadPoolBuilder};
 
+#[path = "parallel_vectors/borrowed.rs"]
+mod borrowed;
+
 #[path = "../tests/common/backend_aliases.rs"]
 mod backend_aliases;
 use backend_aliases::{ndarray, sprs};
@@ -25,6 +28,7 @@ fn bench(c: &mut Criterion) {
         .collect();
     dense(c, &pools);
     sparse(c, &pools);
+    borrowed::bench(c, &pools);
     #[cfg(feature = "nalgebra_all")]
     nalgebra_products(c, &pools);
     #[cfg(feature = "faer_all")]

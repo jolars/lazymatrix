@@ -499,7 +499,7 @@ where
 
 impl<F, I, IP, IS, DS, Iptr> crate::SubmatrixKernel<F> for CsMatBase<F, I, IP, IS, DS, Iptr>
 where
-    F: Scalar,
+    F: Scalar + crate::execution::ParallelData,
     I: SpIndex,
     Iptr: SpIndex,
     IP: Deref<Target = [Iptr]>,
@@ -520,16 +520,18 @@ where
         beta: F,
         out: &mut Y,
     ) -> Result<(), Self::Error> {
+        let data = self.view();
         crate::submatrix_kernels::sparse_product(
             self,
             rows,
             columns,
             self.is_csc(),
-            |outer, f| {
-                let vector = self.outer_view(outer).unwrap();
-                for (i, &v) in vector.iter() {
-                    f(i, v);
-                }
+            |outer| {
+                let (indices, values) = data.outer_view(outer).unwrap().into_raw_storage();
+                indices
+                    .iter()
+                    .map(|i| i.index())
+                    .zip(values.iter().copied())
             },
             centers,
             scales,
@@ -555,16 +557,18 @@ where
         beta: F,
         out: &mut Y,
     ) -> Result<(), Self::Error> {
+        let data = self.view();
         crate::submatrix_kernels::sparse_product(
             self,
             rows,
             columns,
             self.is_csc(),
-            |outer, f| {
-                let vector = self.outer_view(outer).unwrap();
-                for (i, &v) in vector.iter() {
-                    f(i, v);
-                }
+            |outer| {
+                let (indices, values) = data.outer_view(outer).unwrap().into_raw_storage();
+                indices
+                    .iter()
+                    .map(|i| i.index())
+                    .zip(values.iter().copied())
             },
             centers,
             scales,
@@ -630,6 +634,37 @@ where
         );
         Ok(())
     }
+
+    #[cfg(feature = "parallel")]
+    fn try_parallel_indexed_product<N: Scalar>(
+        &self,
+        rows: &[usize],
+        transpose: bool,
+        x: &[F],
+        out: &mut [F],
+        centers: Option<&[N]>,
+        scales: Option<&[N]>,
+    ) -> bool
+    where
+        F: Send + Sync,
+    {
+        debug_assert!(centers.is_none() && scales.is_none());
+        let data = self.view();
+        crate::indexed_rows_kernels::parallel_sparse(
+            rows,
+            transpose,
+            data.is_csc(),
+            x,
+            out,
+            |outer| {
+                let (indices, values) = data.outer_view(outer).unwrap().into_raw_storage();
+                indices
+                    .iter()
+                    .map(|i| i.index())
+                    .zip(values.iter().copied())
+            },
+        )
+    }
 }
 
 macro_rules! indexed_source {
@@ -641,6 +676,23 @@ macro_rules! indexed_source {
                 visit: impl FnMut(usize, usize, F),
             ) -> Result<(), Self::Error> {
                 self.as_inner().for_each_indexed_entry(rows, visit)
+            }
+
+            #[cfg(feature = "parallel")]
+            fn try_parallel_indexed_product<N: Scalar>(
+                &self,
+                rows: &[usize],
+                transpose: bool,
+                x: &[F],
+                out: &mut [F],
+                centers: Option<&[N]>,
+                scales: Option<&[N]>,
+            ) -> bool
+            where
+                F: Send + Sync,
+            {
+                self.as_inner()
+                    .try_parallel_indexed_product(rows, transpose, x, out, centers, scales)
             }
         }
     };

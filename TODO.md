@@ -205,11 +205,12 @@ assuming full API or numerical parity.
   implicit zeros. Measure complete IRLS fits as well as the reductions. See
   the [weighted-column benchmarks](benches/weighted_columns/README.md).
 
-- [ ] Extend parallel products to borrowed views. Start with `ColumnSelection`
+- [x] Extend parallel products to borrowed views. Start with `ColumnSelection`
   transpose for screening, then cover independent output ranges in
   `IndexedRows` and `Submatrix`. Base dispatch on the selected work and
   preserve index order, repetitions, fitted parameters, and the bounds of
-  the underlying reads. Benchmark both small and large working sets.
+  the underlying reads. Benchmark both small and large working sets. See the
+  [borrowed-view benchmarks](benches/parallel_vectors.md#borrowed-views).
 
 - [ ] Extend dense vector parallelism to remaining directions and layouts.
   Benchmark column-major faer and nalgebra forward products, centered

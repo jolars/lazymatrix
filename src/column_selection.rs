@@ -3,10 +3,10 @@
 mod weighted;
 
 use crate::{
-    ColumnNormalizationParams, Columns, LazyMatrix, MatTransposeVec, MatTransposeVecInto,
-    MatTransposeVecScaledInto, MatVec, MatVecInto, MatVecScaledInto, MatrixErrorType, MatrixShape,
-    NormalizedColumn, RawColumn, RawColumns, Scalar, VectorOwned, VectorView, VectorViewMut,
-    traits::scale_output,
+    ColumnNormalizationParams, Columns, LazyColumn, LazyMatrix, MatTransposeVec,
+    MatTransposeVecInto, MatTransposeVecScaledInto, MatVec, MatVecInto, MatVecScaledInto,
+    MatrixErrorType, MatrixShape, NormalizedColumn, RawColumn, RawColumns, Scalar, VectorOwned,
+    VectorView, VectorViewMut, traits::scale_output,
 };
 
 /// A borrowed selection of columns from a logical operator.
@@ -29,7 +29,9 @@ use crate::{
 /// transpose products share a sum of the input. This arithmetic can round
 /// differently from dense accumulation.
 ///
-/// Ordinary products into reusable outputs allocate nothing for dense or
+/// With `parallel`, large transpose products can split selected columns across
+/// workers when the input and output are contiguous.
+/// Serial products into reusable outputs allocate nothing for dense or
 /// canonical CSC columns with finite arithmetic. Direct evaluation handles
 /// nonfinite terms and noncanonical CSC columns. It visits implicit rows and
 /// may use one O(nrows) working column to coalesce raw duplicates. In the
@@ -211,7 +213,7 @@ impl<M: RawColumns<F>, F: Scalar, S: AsRef<[F]>> FittedSelection<'_, M, F, S> {
         finite
     }
 
-    fn transpose<X: VectorView<F> + ?Sized, Y: VectorViewMut<F> + ?Sized>(
+    fn transpose_serial<X: VectorView<F> + ?Sized, Y: VectorViewMut<F> + ?Sized>(
         &self,
         alpha: F,
         x: &X,
@@ -220,34 +222,12 @@ impl<M: RawColumns<F>, F: Scalar, S: AsRef<[F]>> FittedSelection<'_, M, F, S> {
     ) {
         let mut input_sum = None;
         for (local, &source) in self.columns.iter().enumerate() {
-            let column = self.inner.column(source);
-            let normalize = |value| (value - column.center()) / column.scale();
-            let dot = if let (Some(values), Some(input)) =
-                (column.raw().dense_values(), x.contiguous_values())
-            {
-                crate::reductions::sum_map2(values, input, |value, input| normalize(value) * input)
-            } else if column.raw().is_dense() {
-                let mut dot = F::zero();
-                column.raw().for_each_stored(|i, value| {
-                    dot = dot + normalize(value) * x.get(i);
-                });
-                dot
-            } else {
-                let background = normalize(F::zero());
-                input_sum
-                    .get_or_insert_with(|| self.sparse_input_sum(x))
-                    .filter(|_| background.is_finite())
-                    .and_then(|sum| {
-                        let mut dot = F::zero();
-                        let ordered = visit_ordered(column.raw(), |i, value| {
-                            let input = x.get(i);
-                            dot = dot + (normalize(value) * input - background * input);
-                        });
-                        let result = dot + background * sum;
-                        (ordered && result.is_finite()).then_some(result)
-                    })
-                    .unwrap_or_else(|| self.direct_column(source).dot(x))
-            };
+            let dot = transpose_dot(
+                self.inner.column(source),
+                x,
+                || *input_sum.get_or_insert_with(|| self.sparse_input_sum(x)),
+                || self.direct_column(source).dot(x),
+            );
             write_product(out, local, dot, alpha, beta);
         }
     }
@@ -283,6 +263,43 @@ impl<M: RawColumns<F>, F: Scalar, S: AsRef<[F]>> FittedSelection<'_, M, F, S> {
             (0..x.len()).all(|i| safe(x.get(i)))
         };
         all_safe.then(|| x.sum())
+    }
+}
+
+fn transpose_dot<F, C, X>(
+    column: LazyColumn<C, F>,
+    x: &X,
+    input_sum: impl FnOnce() -> Option<F>,
+    direct_dot: impl FnOnce() -> F,
+) -> F
+where
+    F: Scalar,
+    C: RawColumn<F>,
+    X: VectorView<F> + ?Sized,
+{
+    let normalize = |value| (value - column.center()) / column.scale();
+    if let (Some(values), Some(input)) = (column.raw().dense_values(), x.contiguous_values()) {
+        crate::reductions::sum_map2(values, input, |value, input| normalize(value) * input)
+    } else if column.raw().is_dense() {
+        let mut dot = F::zero();
+        column.raw().for_each_stored(|i, value| {
+            dot = dot + normalize(value) * x.get(i);
+        });
+        dot
+    } else {
+        let background = normalize(F::zero());
+        input_sum()
+            .filter(|_| background.is_finite())
+            .and_then(|sum| {
+                let mut dot = F::zero();
+                let ordered = visit_ordered(column.raw(), |i, value| {
+                    let input = x.get(i);
+                    dot = dot + (normalize(value) * input - background * input);
+                });
+                let result = dot + background * sum;
+                (ordered && result.is_finite()).then_some(result)
+            })
+            .unwrap_or_else(direct_dot)
     }
 }
 
@@ -332,20 +349,6 @@ impl<M: RawColumns<F> + MatrixErrorType, F: Scalar, S: AsRef<[F]>> FittedSelecti
         Ok(())
     }
 
-    /// Multiply the transpose by a vector indexed by rows, overwriting the local columns.
-    ///
-    /// # Panics
-    ///
-    /// Panics unless the input has length `nrows` and the output has length `ncols`.
-    pub fn mat_transpose_vec_into<X: VectorView<F> + ?Sized, Y: VectorViewMut<F> + ?Sized>(
-        &self,
-        x: &X,
-        out: &mut Y,
-    ) -> Result<(), M::Error> {
-        self.transpose_scaled(F::one(), x, F::zero(), out);
-        Ok(())
-    }
-
     fn forward_scaled<X: VectorView<F> + ?Sized, Y: VectorViewMut<F> + ?Sized>(
         &self,
         alpha: F,
@@ -382,6 +385,27 @@ impl<M: RawColumns<F> + MatrixErrorType, F: Scalar, S: AsRef<[F]>> FittedSelecti
             }
         }
     }
+}
+
+impl<M, F, S> FittedSelection<'_, M, F, S>
+where
+    M: RawColumns<F> + MatrixErrorType,
+    F: Scalar + crate::execution::ParallelData,
+    S: AsRef<[F]>,
+{
+    /// Multiply the transpose by a vector indexed by rows, overwriting the local columns.
+    ///
+    /// # Panics
+    ///
+    /// Panics unless the input has length `nrows` and the output has length `ncols`.
+    pub fn mat_transpose_vec_into<X: VectorView<F> + ?Sized, Y: VectorViewMut<F> + ?Sized>(
+        &self,
+        x: &X,
+        out: &mut Y,
+    ) -> Result<(), M::Error> {
+        self.transpose_scaled(F::one(), x, F::zero(), out);
+        Ok(())
+    }
 
     fn transpose_scaled<X: VectorView<F> + ?Sized, Y: VectorViewMut<F> + ?Sized>(
         &self,
@@ -407,17 +431,98 @@ impl<M: RawColumns<F> + MatrixErrorType, F: Scalar, S: AsRef<[F]>> FittedSelecti
                 write_product(out, i, F::zero(), alpha, beta);
             }
         } else {
-            self.transpose(alpha, x, beta, out);
+            #[cfg(feature = "parallel")]
+            if self.try_parallel_transpose(alpha, x, beta, out) {
+                return;
+            }
+            self.transpose_serial(alpha, x, beta, out);
         }
+    }
+    #[cfg(feature = "parallel")]
+    fn try_parallel_transpose<X: VectorView<F> + ?Sized, Y: VectorViewMut<F> + ?Sized>(
+        &self,
+        alpha: F,
+        x: &X,
+        beta: F,
+        out: &mut Y,
+    ) -> bool {
+        use crate::execution::{for_each_weighted_output, vector_work_is_large, vector_workers};
+
+        let (rows, cols) = (self.nrows(), self.ncols());
+        if !vector_work_is_large(rows.saturating_mul(cols), cols) {
+            return false;
+        }
+        let (Some(data), Some(input), Some(output)) = (
+            self.inner.data().shared_columns(),
+            x.contiguous_values(),
+            out.contiguous_values_mut(),
+        ) else {
+            return false;
+        };
+        let columns = self.columns;
+        let params = self.inner.normalization().view();
+        let sparse = columns.iter().any(|&j| !data.raw_column(j).is_dense());
+        let column_cost = |j| {
+            let column = data.raw_column(j);
+            if column.is_dense() {
+                rows
+            } else {
+                // CSC dots perform indexed loads and check stored row order.
+                column.stored_len().saturating_mul(8).saturating_add(1)
+            }
+        };
+        let work = if sparse {
+            columns
+                .iter()
+                .map(|&j| column_cost(j))
+                .fold(0, usize::saturating_add)
+        } else {
+            cols.saturating_mul(rows)
+        };
+        let Some(workers) = vector_workers(work, cols) else {
+            return false;
+        };
+        let mut prefix = Vec::new();
+        if sparse {
+            prefix.reserve(cols + 1);
+            prefix.push(0usize);
+            for &j in columns {
+                prefix.push(prefix.last().unwrap().saturating_add(column_cost(j)));
+            }
+        }
+        let cost = |j: usize| {
+            if sparse {
+                prefix[j]
+            } else {
+                j.saturating_mul(rows)
+            }
+        };
+        let input_sum = sparse.then(|| self.sparse_input_sum(x)).flatten();
+        for_each_weighted_output(output, 0, workers, &cost, &|j, out| {
+            let source = columns[j];
+            let column = LazyColumn::new(
+                data.raw_column(source),
+                params.centers().map_or_else(F::zero, |c| c[source]),
+                params.scales().map_or_else(F::one, |s| s[source]),
+            );
+            let product = transpose_dot(
+                column,
+                input,
+                || input_sum,
+                || NormalizedColumn::new(data.raw_column(source), &params, source).dot(input),
+            );
+            write_product(std::slice::from_mut(out), 0, product, alpha, beta);
+        });
+        true
     }
 }
 
 macro_rules! products {
-    ($alloc:ident, $alloc_method:ident, $into:ident, $into_method:ident, $scaled:ident, $scaled_method:ident, $kernel:ident, $input:ident, $output:ident) => {
+    ($alloc:ident, $alloc_method:ident, $into:ident, $into_method:ident, $scaled:ident, $scaled_method:ident, $kernel:ident, $input:ident, $output:ident $(, $bound:path)?) => {
         impl<M, F, S, V> $alloc<V> for FittedSelection<'_, M, F, S>
         where
             M: RawColumns<F> + MatrixErrorType,
-            F: Scalar,
+            F: Scalar $(+ $bound)?,
             S: AsRef<[F]>,
             V: VectorOwned<F, Owned = V> + VectorViewMut<F>,
         {
@@ -436,7 +541,7 @@ macro_rules! products {
         impl<M, F, S, X, Y> $into<X, Y> for FittedSelection<'_, M, F, S>
         where
             M: RawColumns<F> + MatrixErrorType,
-            F: Scalar,
+            F: Scalar $(+ $bound)?,
             S: AsRef<[F]>,
             X: VectorView<F>,
             Y: VectorViewMut<F>,
@@ -449,7 +554,7 @@ macro_rules! products {
         impl<M, F, S, X, Y> $scaled<X, Y, F> for FittedSelection<'_, M, F, S>
         where
             M: RawColumns<F> + MatrixErrorType,
-            F: Scalar,
+            F: Scalar $(+ $bound)?,
             S: AsRef<[F]>,
             X: VectorView<F>,
             Y: VectorViewMut<F>,
@@ -488,5 +593,6 @@ products!(
     mat_transpose_vec_scaled_into,
     transpose_scaled,
     nrows,
-    ncols
+    ncols,
+    crate::execution::ParallelData
 );

@@ -242,7 +242,7 @@ impl<F: Scalar> crate::MaterializeDense<F> for CscMatrix<F> {
     }
 }
 
-impl<F: Scalar> crate::SubmatrixKernel<F> for CscMatrix<F> {
+impl<F: Scalar + crate::execution::ParallelData> crate::SubmatrixKernel<F> for CscMatrix<F> {
     fn submatrix_matvec_into<
         X: crate::VectorView<F> + ?Sized,
         Y: crate::VectorViewMut<F> + ?Sized,
@@ -262,11 +262,9 @@ impl<F: Scalar> crate::SubmatrixKernel<F> for CscMatrix<F> {
             rows,
             columns,
             true,
-            |outer, f| {
+            |outer| {
                 let (indices, values) = crate::SparseColumns::sparse_column(self, outer);
-                for (&i, &v) in indices.iter().zip(values) {
-                    f(i, v);
-                }
+                indices.iter().copied().zip(values.iter().copied())
             },
             centers,
             scales,
@@ -297,11 +295,9 @@ impl<F: Scalar> crate::SubmatrixKernel<F> for CscMatrix<F> {
             rows,
             columns,
             true,
-            |outer, f| {
+            |outer| {
                 let (indices, values) = crate::SparseColumns::sparse_column(self, outer);
-                for (&i, &v) in indices.iter().zip(values) {
-                    f(i, v);
-                }
+                indices.iter().copied().zip(values.iter().copied())
             },
             centers,
             scales,

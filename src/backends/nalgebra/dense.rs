@@ -651,8 +651,12 @@ where
     }
 }
 
-impl<F: Scalar + nalgebra::Scalar, R: Dim, C: Dim, S: RawStorage<F, R, C>> crate::SubmatrixKernel<F>
-    for Matrix<F, R, C, S>
+impl<
+    F: Scalar + crate::execution::ParallelData + nalgebra::Scalar,
+    R: Dim,
+    C: Dim,
+    S: RawStorage<F, R, C>,
+> crate::SubmatrixKernel<F> for Matrix<F, R, C, S>
 {
     fn submatrix_matvec_into<
         X: crate::VectorView<F> + ?Sized,
@@ -668,11 +672,12 @@ impl<F: Scalar + nalgebra::Scalar, R: Dim, C: Dim, S: RawStorage<F, R, C>> crate
         beta: F,
         out: &mut Y,
     ) -> Result<(), Self::Error> {
+        let data = self.view((0, 0), (self.nrows(), self.ncols()));
         crate::submatrix_kernels::dense_product(
             self,
             rows,
             columns,
-            |i, j| self[(i, j)],
+            |i, j| data[(i, j)],
             centers,
             scales,
             false,
@@ -697,11 +702,12 @@ impl<F: Scalar + nalgebra::Scalar, R: Dim, C: Dim, S: RawStorage<F, R, C>> crate
         beta: F,
         out: &mut Y,
     ) -> Result<(), Self::Error> {
+        let data = self.view((0, 0), (self.nrows(), self.ncols()));
         crate::submatrix_kernels::dense_product(
             self,
             rows,
             columns,
-            |i, j| self[(i, j)],
+            |i, j| data[(i, j)],
             centers,
             scales,
             true,
@@ -748,5 +754,30 @@ impl<F: Scalar + nalgebra::Scalar, R: Dim, C: Dim, S: RawStorage<F, R, C>>
             }
         }
         Ok(())
+    }
+
+    #[cfg(feature = "parallel")]
+    fn try_parallel_indexed_product<N: Scalar>(
+        &self,
+        rows: &[usize],
+        transpose: bool,
+        x: &[F],
+        out: &mut [F],
+        centers: Option<&[N]>,
+        scales: Option<&[N]>,
+    ) -> bool
+    where
+        F: Send + Sync,
+    {
+        let data = self.view((0, 0), (self.nrows(), self.ncols()));
+        crate::indexed_rows_kernels::parallel_dense(
+            rows,
+            transpose,
+            x,
+            out,
+            centers,
+            scales,
+            |i, j| data[(i, j)],
+        )
     }
 }

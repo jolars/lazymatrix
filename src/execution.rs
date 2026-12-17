@@ -119,6 +119,25 @@ impl<F: Scalar, M: IndexedRowSource<F> + ?Sized> IndexedRowSource<F> for WithExe
     ) -> Result<(), Self::Error> {
         self.inner.for_each_indexed_entry(rows, visit)
     }
+
+    #[cfg(feature = "parallel")]
+    fn try_parallel_indexed_product<N: Scalar>(
+        &self,
+        rows: &[usize],
+        transpose: bool,
+        x: &[F],
+        out: &mut [F],
+        centers: Option<&[N]>,
+        scales: Option<&[N]>,
+    ) -> bool
+    where
+        F: Send + Sync,
+    {
+        !self.execution.is_serial()
+            && self
+                .inner
+                .try_parallel_indexed_product(rows, transpose, x, out, centers, scales)
+    }
 }
 
 impl<M: MaterializeDense<F> + ?Sized, F: Scalar> MaterializeDense<F> for WithExecution<M> {
@@ -190,17 +209,14 @@ pub(crate) fn serial_requested() -> bool {
     FORCE_SERIAL.get()
 }
 
-#[cfg(all(
-    feature = "parallel",
-    any(
-        feature = "faer_all",
-        feature = "nalgebra_all",
-        feature = "ndarray_all",
-        feature = "sprs_all"
-    )
-))]
+#[cfg(feature = "parallel")]
+pub(crate) fn vector_work_is_large(work: usize, outputs: usize) -> bool {
+    outputs > 1 && work >= 256 * 1024 && !serial_requested()
+}
+
+#[cfg(feature = "parallel")]
 pub(crate) fn vector_workers(work: usize, outputs: usize) -> Option<usize> {
-    if outputs < 2 || work < 256 * 1024 || serial_requested() {
+    if !vector_work_is_large(work, outputs) {
         return None;
     }
     let workers = rayon::current_num_threads()
@@ -209,10 +225,7 @@ pub(crate) fn vector_workers(work: usize, outputs: usize) -> Option<usize> {
     (workers > 1).then_some(workers)
 }
 
-#[cfg(all(
-    feature = "parallel",
-    any(feature = "faer_all", feature = "nalgebra_all", feature = "sprs_all")
-))]
+#[cfg(feature = "parallel")]
 pub(crate) fn for_each_weighted_output<F: Send>(
     output: &mut [F],
     start: usize,

@@ -5,7 +5,7 @@ use std::marker::PhantomData;
 use crate::{
     IndexedRowSource, MatTransposeVec, MatTransposeVecInto, MatTransposeVecScaledInto, MatVec,
     MatVecInto, MatVecScaledInto, MatrixErrorType, MatrixShape, RawColumn, RawColumns, Scalar,
-    SparseRows, VectorOwned, VectorView, VectorViewMut,
+    SparseRows, VectorOwned, VectorView, VectorViewMut, execution::ParallelData,
 };
 
 mod stats;
@@ -31,6 +31,8 @@ mod stats;
 /// scratch beyond traversal. Fused products with nonzero beta and centered dense fused products use
 /// O(output length) scratch. Nested raw selections allocate O(k) index mapping
 /// per scan.
+/// With `parallel`, large products with contiguous input and output can split
+/// dense outputs, CSR forward outputs, or CSC transpose outputs across workers.
 /// Statistics use O(ncols) state in addition to traversal scratch. SD uses two
 /// scans; quantiles use exact, data-dependent repeated scans, sharing scans for
 /// median and quantile range in [`crate::ColumnStats::normalization_stats`].
@@ -175,9 +177,27 @@ impl<M: IndexedRowSource<F>, F: Scalar> IndexedRowSource<F> for IndexedRows<'_, 
         let mapped: Vec<_> = rows.iter().map(|&i| self.rows[i]).collect();
         self.source.for_each_indexed_entry(&mapped, visit)
     }
+
+    #[cfg(feature = "parallel")]
+    fn try_parallel_indexed_product<N: Scalar>(
+        &self,
+        rows: &[usize],
+        transpose: bool,
+        x: &[F],
+        out: &mut [F],
+        centers: Option<&[N]>,
+        scales: Option<&[N]>,
+    ) -> bool
+    where
+        F: Send + Sync,
+    {
+        let mapped: Vec<_> = rows.iter().map(|&i| self.rows[i]).collect();
+        self.source
+            .try_parallel_indexed_product(&mapped, transpose, x, out, centers, scales)
+    }
 }
 
-impl<M: IndexedRowSource<F>, F: Scalar> IndexedRows<'_, M, F> {
+impl<M: IndexedRowSource<F>, F: Scalar + ParallelData> IndexedRows<'_, M, F> {
     fn product<N: Scalar, X: VectorView<F>, Y: VectorViewMut<F>>(
         &self,
         transpose: bool,
@@ -194,6 +214,22 @@ impl<M: IndexedRowSource<F>, F: Scalar> IndexedRows<'_, M, F> {
         assert_eq!(x.len(), input, "indexed rows input dimension mismatch");
         assert_eq!(out.len(), output, "indexed rows output dimension mismatch");
         crate::gram::validate_normalization(self.ncols(), centers, scales);
+        #[cfg(feature = "parallel")]
+        if input > 0
+            && output > 1
+            && !crate::execution::serial_requested()
+            && (!M::IS_DENSE
+                || crate::execution::vector_work_is_large(input.saturating_mul(output), output))
+        {
+            if let (Some(x), Some(out)) = (x.contiguous_values(), out.contiguous_values_mut()) {
+                if self
+                    .source
+                    .try_parallel_indexed_product(self.rows, transpose, x, out, centers, scales)
+                {
+                    return Ok(());
+                }
+            }
+        }
         for i in 0..output {
             out.set(i, F::zero());
         }
@@ -214,7 +250,7 @@ macro_rules! products {
     ($alloc:ident, $alloc_fn:ident, $norm_alloc:ident, $into:ident, $into_fn:ident,
      $norm_into:ident, $scaled:ident, $scaled_fn:ident, $try_norm:ident,
      $transpose:expr, $output:ident, [$($bounds:tt)*], [$($input_bounds:tt)*], [$($output_bounds:tt)*]) => {
-        impl<M: IndexedRowSource<F>, F: Scalar, V> $alloc<V> for IndexedRows<'_, M, F>
+        impl<M: IndexedRowSource<F>, F: Scalar + ParallelData, V> $alloc<V> for IndexedRows<'_, M, F>
         where V: VectorOwned<F, Owned = V> + VectorViewMut<F> {
             fn $alloc_fn(&self, x: &V) -> Result<V, Self::Error> {
                 let mut out = V::owned_from_fn(self.$output(), |_| F::zero());
@@ -229,7 +265,7 @@ macro_rules! products {
                 Ok(out)
             }
         }
-        impl<M: IndexedRowSource<F>, F: Scalar, X: VectorView<F>, Y: VectorViewMut<F>>
+        impl<M: IndexedRowSource<F>, F: Scalar + ParallelData, X: VectorView<F>, Y: VectorViewMut<F>>
             $into<X, Y> for IndexedRows<'_, M, F> {
             fn $into_fn(&self, x: &X, out: &mut Y) -> Result<(), Self::Error> {
                 self.product::<F, _, _>($transpose, x, out, None, None)
@@ -245,7 +281,7 @@ macro_rules! products {
                 }
             }
         }
-        impl<M: IndexedRowSource<F>, F: Scalar, X: VectorView<F>, Y: VectorViewMut<F>>
+        impl<M: IndexedRowSource<F>, F: Scalar + ParallelData, X: VectorView<F>, Y: VectorViewMut<F>>
             $scaled<X, Y, F> for IndexedRows<'_, M, F> {
             fn $scaled_fn(&self, alpha: F, x: &X, beta: F, out: &mut Y) -> Result<(), Self::Error> {
                 let input = if $transpose { self.nrows() } else { self.ncols() };

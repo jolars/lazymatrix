@@ -305,6 +305,10 @@
 //! and dense transpose products with contiguous columns in faer and nalgebra.
 //! Faer, nalgebra, and sprs can parallelize CSR forward and CSC transpose
 //! products with contiguous input and output vectors, including column-normalized matrices.
+//! Contiguous-vector products on borrowed views can also use Rayon.
+//! [`ColumnSelection`] supports transpose products on dense and CSC designs.
+//! [`IndexedRows`] and in-memory [`Submatrix`] kernels can split dense outputs,
+//! CSR forward outputs, and CSC transpose outputs.
 //! Uncentered ndarray products use the BLAS provider when BLAS is enabled.
 //! Faer, nalgebra, and ndarray can parallelize large centered dense batched
 //! products, packing bounded panels of the right-hand side. Faer can also use
@@ -737,6 +741,16 @@ mod reductions;
 mod row;
 mod row_normalization;
 mod row_scaled;
+#[cfg(all(
+    feature = "parallel",
+    any(
+        feature = "faer_all",
+        feature = "nalgebra_all",
+        feature = "ndarray_all",
+        feature = "sprs_all"
+    )
+))]
+mod selected_products;
 mod submatrix;
 #[cfg(any(
     feature = "faer_all",
