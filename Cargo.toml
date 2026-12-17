@@ -322,3 +322,8 @@ required-features = ["parallel", "ndarray_all", "sprs_all"]
 name = "zarr_read_overlap"
 harness = false
 required-features = ["zarrs_all"]
+
+[[bench]]
+name = "bilinear_forms"
+harness = false
+required-features = ["ndarray_v0_17", "sprs_v0_11", "parallel"]

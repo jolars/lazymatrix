@@ -290,12 +290,12 @@ assuming full API or numerical parity.
   - Column sums and squared norms are already available through `LogicalColumn`;
     do not duplicate them as matrix-wide allocation-returning methods merely for
     symmetry.
-  - Benchmark a fused bilinear form `u^T A v` against both orders of the
-    existing product and dot with reusable buffers. Use row or column dots
-    according to storage layout, with one partial scalar per worker. Compare
-    matched partitions to isolate the effect of removing the intermediate
-    vector. Include small, tall, and wide inputs and skewed sparse storage.
-    See [Armadillo's scalar evaluation](https://arma.sourceforge.net/docs.html#as_scalar).
+  - [x] Benchmark a fused bilinear form `u^T A v` against both orders of the
+    existing product and dot with reusable buffers. The matched benchmarks
+    separate the effect of removing the intermediate from the gains from
+    choosing a product order or partitioning work. Keep using composed
+    products until a consumer benefits from the sparse cases or needs the
+    smaller workspace. See the [bilinear form benchmarks](benches/bilinear_forms/README.md).
   - Evaluate a scalar weighted projection norm `sum_i w_i (A v)_i^2` for
     consumers that need only directional curvature. Compare a fused row
     reduction with a reusable forward product and weighted dot. Start with
