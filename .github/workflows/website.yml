@@ -76,7 +76,6 @@ jobs:
         run: |
           rustup toolchain install nightly-2026-09-28 --profile minimal --no-self-update
           echo "DIPLODOCUS_RUST_TOOLCHAIN=$(rustup run nightly-2026-09-28 rustc --print sysroot)" >> "$GITHUB_ENV"
-      - uses: jolars/setup-diplodocus@v1
       - uses: pnpm/action-setup@v6
         with:
           package_json_file: docs/package.json

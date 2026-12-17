@@ -12,6 +12,11 @@
       "groupName": "Documentation npm dependencies"
     },
     {
+      "matchManagers": ["npm"],
+      "matchFileNames": ["docs/package.json"],
+      "platformAutomerge": false
+    },
+    {
       "description": "Keep ndarray-npy compatible with the Rust 1.87 all-targets checks.",
       "matchManagers": ["cargo"],
       "matchPackageNames": ["ndarray-npy"],

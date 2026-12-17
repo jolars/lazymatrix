@@ -28,10 +28,9 @@ Development and production builds extract references with Diplodocus.
 The website tasks prepare the editable Python extension, PyTorch for the adapter's
 API examples, and Sphinx for extraction. The environment supplies the separate
 Rust documentation nightly through `DIPLODOCUS_RUST_TOOLCHAIN`. Set
-`DIPLODOCUS_BIN` to select a CLI binary or use the CLI on `PATH`. Devenv uses the
-upstream development branch, and CI uses the default release from
-`setup-diplodocus`. The adapter requires fragment format version 2 and
-validates the generated output.
+`DIPLODOCUS_BIN` to select a different CLI. Local builds and CI install
+Diplodocus from the website's pnpm lockfile. The adapter requires fragment
+format version 2 and validates the generated output.
 
 Run `task website:reference` after editing API documentation. Generated reference
 pages, navigation, assets, and snapshots are ignored by Git. A source export
