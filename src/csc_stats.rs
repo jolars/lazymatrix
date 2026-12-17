@@ -1,23 +1,35 @@
 //! Column statistics for faer and nalgebra CSC matrices.
 
-use crate::backends::support::{coalesced_column_values, collect_columns};
+use crate::backends::support::coalesced_column_values;
 #[cfg(feature = "parallel")]
 use crate::{ColumnStats, MatrixShape};
 use crate::{Scalar, SparseColumns};
 
-pub(crate) fn reduce<F: Scalar, T>(
-    matrix: &impl SparseColumns<F>,
+pub(crate) fn reduce<
+    F: Scalar + crate::execution::ParallelData,
+    T: crate::execution::ParallelData,
+>(
+    matrix: &(impl SparseColumns<F> + crate::execution::ParallelData),
     coalesce: bool,
-    fold: impl Fn(usize, &[F]) -> T,
+    fold: impl Fn(usize, &[F]) -> T + crate::execution::ParallelData,
 ) -> Vec<T> {
-    collect_columns(matrix.ncols(), |j| {
+    let reduce = |j| {
         let (rows, values) = matrix.sparse_column(j);
         if coalesce {
             fold(j, &coalesced_column_values(rows, values))
         } else {
             fold(j, values)
         }
-    })
+    };
+    #[cfg(feature = "parallel")]
+    return crate::normalization::parallel::collect_sparse::<F, T>(
+        (matrix.nrows(), matrix.ncols()),
+        |j| matrix.sparse_column(j).0.len(),
+        coalesce,
+        reduce,
+    );
+    #[cfg(not(feature = "parallel"))]
+    (0..matrix.ncols()).map(reduce).collect()
 }
 
 macro_rules! methods {
@@ -152,9 +164,27 @@ where
     M: crate::ColumnStats<F, Error = std::convert::Infallible> + SparseColumns<F> + Sync,
     F: Scalar + Send + Sync,
 {
-    crate::normalization::parallel::fit_ranges(matrix, spec, execution, stored_values, |columns| {
-        ColumnRange::<_, COALESCE> { matrix, columns }.normalization_stats(spec)
-    })
+    use crate::normalization::parallel::{SparseWork, fit_columns, fit_minimum, uses_quantiles};
+
+    spec.scale.validate_quantile_range();
+    if execution.is_serial()
+        || crate::execution::serial_requested()
+        || stored_values < fit_minimum(spec)
+        || matrix.ncols() < 2
+    {
+        return crate::execution::with_serial_scope(&crate::Execution::serial(), || {
+            matrix.normalization_stats(spec)
+        });
+    }
+    let sparse = SparseWork::new(matrix.ncols(), |j| matrix.sparse_column(j).0.len());
+    fit_columns(
+        matrix,
+        spec,
+        execution,
+        sparse.fit_work::<F>(spec, COALESCE || uses_quantiles(spec)),
+        |end| sparse.cost(end),
+        |columns| ColumnRange::<_, COALESCE> { matrix, columns }.normalization_stats(spec),
+    )
 }
 
 #[cfg(feature = "parallel")]
@@ -192,8 +222,8 @@ impl<M: SparseColumns<F>, F: Scalar, const COALESCE: bool> SparseColumns<F>
 }
 
 #[cfg(feature = "parallel")]
-impl<M: SparseColumns<F>, F: Scalar, const COALESCE: bool> crate::ColumnStats<F>
-    for ColumnRange<'_, M, COALESCE>
+impl<M: SparseColumns<F> + Sync, F: Scalar + Send + Sync, const COALESCE: bool>
+    crate::ColumnStats<F> for ColumnRange<'_, M, COALESCE>
 {
     methods!(COALESCE);
 }

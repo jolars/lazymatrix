@@ -19,7 +19,8 @@ use crate::{Centering, ColumnNormalization, ColumnNormalizationStats, QuantileRa
 /// reading or decoding the data fails.
 ///
 /// With `parallel`, the dense, CSC and sprs adapters require `Send + Sync`
-/// scalars. Custom backends can override [`Self::normalization_stats_with_execution`]
+/// scalars. Large dense and CSC reductions can run on independent columns.
+/// Custom backends can override [`Self::normalization_stats_with_execution`]
 /// to schedule work while respecting the caller's execution policy.
 pub trait ColumnStats<F: Scalar>: MatrixErrorType {
     /// Compute the centers and raw scales requested by `spec`.
@@ -60,7 +61,7 @@ pub trait ColumnStats<F: Scalar>: MatrixErrorType {
     /// retain their order; equal infinite endpoints retain that infinity, and
     /// interpolation between opposite infinities produces `NaN`.
     ///
-    /// Dense and CSC backends sort one working column at a time. CSR and Zarr
+    /// Dense and CSC backends sort one working column per worker. CSR and Zarr
     /// backends use exact repeated scans with O(ncols) state; their scan counts
     /// depend on the values. [`crate::IndexedRows`] uses repeated scans for all
     /// storage orientations. Sparse duplicates are summed before selection, and
@@ -175,17 +176,17 @@ where
 }
 
 macro_rules! forward_reductions {
-    ($this:ident, $inner:expr) => {
-        forward_reductions!(@methods $this, $inner;
+    ($this:ident, $inner:expr, $execution:expr) => {
+        forward_reductions!(@methods $this, $inner, $execution;
             col_medians(), col_quantile_ranges(range: QuantileRange),
             col_means(), col_sds(df: usize), col_mins(), col_ranges(),
             col_maxabs(), col_l1(), col_l2(), col_l2_centered(centers: &[F]),
             col_l1_centered(centers: &[F]), col_maxabs_centered(centers: &[F])
         );
     };
-    (@methods $this:ident, $inner:expr; $($method:ident($($arg:ident: $ty:ty),*)),*) => {
+    (@methods $this:ident, $inner:expr, $execution:expr; $($method:ident($($arg:ident: $ty:ty),*)),*) => {
         $(fn $method(&$this, $($arg: $ty),*) -> Result<Vec<F>, Self::Error> {
-            $inner.$method($($arg),*)
+            crate::execution::with_serial_scope($execution, || $inner.$method($($arg),*))
         })*
     };
 }
@@ -193,7 +194,7 @@ macro_rules! forward_reductions {
 macro_rules! forward_stats {
     ($reference:ty) => {
         impl<M: ColumnStats<F> + ?Sized, F: Scalar> ColumnStats<F> for $reference {
-            forward_reductions!(self, **self);
+            forward_reductions!(self, **self, &crate::Execution::default());
 
             fn normalization_stats(
                 &self,
@@ -216,7 +217,7 @@ forward_stats!(&M);
 forward_stats!(&mut M);
 
 impl<M: ColumnStats<F> + ?Sized, F: Scalar> ColumnStats<F> for crate::WithExecution<M> {
-    forward_reductions!(self, self.inner);
+    forward_reductions!(self, self.inner, self.execution());
 
     fn normalization_stats(
         &self,

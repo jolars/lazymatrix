@@ -94,12 +94,34 @@ macro_rules! buffered_stats_methods {
         }
 
         fn col_medians(&self) -> Result<Vec<F>, Self::Error> {
+            #[cfg(feature = "parallel")]
+            return self
+                .normalization_stats_with_execution(
+                    crate::ColumnNormalization::new(crate::Centering::Median, crate::Scaling::None),
+                    &crate::Execution::default(),
+                )
+                .map(|(medians, _)| medians.unwrap());
+            #[cfg(not(feature = "parallel"))]
             Ok($compute(self, crate::quantiles::Request::median())
                 .0
                 .unwrap())
         }
 
         fn col_quantile_ranges(&self, range: crate::QuantileRange) -> Result<Vec<F>, Self::Error> {
+            #[cfg(feature = "parallel")]
+            return self
+                .normalization_stats_with_execution(
+                    crate::ColumnNormalization::new(
+                        crate::Centering::None,
+                        crate::Scaling::QuantileRange {
+                            range,
+                            unit_variance: false,
+                        },
+                    ),
+                    &crate::Execution::default(),
+                )
+                .map(|(_, ranges)| ranges.unwrap());
+            #[cfg(not(feature = "parallel"))]
             Ok($compute(self, crate::quantiles::Request::range(range))
                 .1
                 .unwrap())

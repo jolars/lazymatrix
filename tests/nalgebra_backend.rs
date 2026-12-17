@@ -50,6 +50,8 @@ macro_rules! backend_suite {
                 let large = common::random_matrix(322, 4096, 64, 1.);
                 common::check_large_column_fit(&build_dense(&large));
                 common::check_large_column_fit(&build(&large));
+                common::check_large_row_fit(&build_dense(&large));
+                common::check_large_row_fit(&build_csr(&large));
             }
 
             #[cfg(feature = "parallel")]

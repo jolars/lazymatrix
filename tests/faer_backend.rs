@@ -629,6 +629,7 @@ macro_rules! backend_suite {
                     col_idx,
                 );
                 let mut matrix = SparseRowMat::new(symbolic, stored);
+                common::check_large_row_fit(&matrix.as_ref());
                 common::check_parallel_forward::<_, Col<f64>>(&matrix.as_ref());
                 common::check_parallel_forward::<_, Col<f64>>(&matrix.rb_mut());
             }
@@ -792,6 +793,8 @@ macro_rules! backend_suite {
                 let large = common::random_matrix(322, 4096, 64, 1.);
                 common::check_large_column_fit(&build_dense(&large));
                 common::check_large_column_fit(&build(&large));
+                common::check_large_row_fit(&build_dense(&large));
+                common::check_large_row_fit(&build_csr(&large));
             }
 
             #[test]

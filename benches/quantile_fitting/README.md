@@ -26,6 +26,9 @@ column chunk. These measurements describe fitting on warm in-memory data, not
 cold I/O or larger-than-RAM throughput. Fitted operators retain their existing
 product kernels.
 
+See [parallel normalization fitting](../parallel_fitting.md) for measurements
+using Rayon, including exact quantiles and CSR row fitting.
+
 ## Recorded run
 
 `results.csv` records the default command above on October 28, 2026, with Rust

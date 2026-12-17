@@ -2,7 +2,8 @@ use std::ops::Deref;
 
 use sprs::{CsMatBase, CsMatViewI, SpIndex};
 
-use crate::backends::support::{collect_columns, max_or_nan, min_or_nan, range_or_nan};
+use crate::backends::support::{max_or_nan, min_or_nan, range_or_nan};
+use crate::execution::ParallelData;
 use crate::{ColumnStats, Scalar};
 
 fn quantiles<F: Scalar, I: SpIndex, Iptr: SpIndex>(
@@ -32,23 +33,32 @@ fn quantiles<F: Scalar, I: SpIndex, Iptr: SpIndex>(
 // slices without allocating a converted sparse matrix.
 fn reduce_columns<F, I, Iptr, T>(
     matrix: CsMatViewI<'_, F, I, Iptr>,
-    init: impl Fn(usize) -> T,
-    fold: impl Fn(usize, T, F) -> T,
-    finish: impl Fn(usize, T, usize) -> F,
+    init: impl Fn(usize) -> T + ParallelData,
+    fold: impl Fn(usize, T, F) -> T + ParallelData,
+    finish: impl Fn(usize, T, usize) -> F + ParallelData,
 ) -> Vec<F>
 where
-    F: Scalar,
+    F: Scalar + ParallelData,
     I: SpIndex,
     Iptr: SpIndex,
     T: Copy,
 {
     if matrix.is_csc() {
-        collect_columns(matrix.cols(), |j| {
+        let reduce = |j| {
             let range = matrix.indptr().outer_inds_sz(j);
             let values = &matrix.data()[range];
             let state = values.iter().fold(init(j), |state, &v| fold(j, state, v));
             finish(j, state, matrix.rows() - values.len())
-        })
+        };
+        #[cfg(feature = "parallel")]
+        return crate::normalization::parallel::collect_sparse::<F, F>(
+            (matrix.rows(), matrix.cols()),
+            |j| matrix.indptr().outer_inds_sz(j).len(),
+            false,
+            reduce,
+        );
+        #[cfg(not(feature = "parallel"))]
+        (0..matrix.cols()).map(reduce).collect()
     } else {
         let mut states: Vec<_> = (0..matrix.cols()).map(&init).collect();
         let mut counts = vec![0; matrix.cols()];
@@ -81,15 +91,30 @@ where
         spec: crate::ColumnNormalization,
         execution: &crate::Execution,
     ) -> Result<crate::ColumnNormalizationStats<F>, Self::Error> {
-        if self.is_csr() {
-            return self.normalization_stats(spec);
+        use crate::normalization::parallel::{
+            SparseWork, fit_columns, fit_minimum, uses_quantiles,
+        };
+
+        spec.scale.validate_quantile_range();
+        if self.is_csr()
+            || execution.is_serial()
+            || crate::execution::serial_requested()
+            || self.nnz() < fit_minimum(spec)
+            || self.cols() < 2
+        {
+            return crate::execution::with_serial_scope(&crate::Execution::serial(), || {
+                self.normalization_stats(spec)
+            });
         }
         let matrix = self.view();
-        crate::normalization::parallel::fit_ranges(
+        let pointers = matrix.indptr();
+        let sparse = SparseWork::new(matrix.cols(), |j| pointers.outer_inds_sz(j).len());
+        fit_columns(
             &matrix,
             spec,
             execution,
-            self.nnz(),
+            sparse.fit_work::<F>(spec, uses_quantiles(spec)),
+            |end| sparse.cost(end),
             |columns| matrix.slice_outer_rbr(columns).normalization_stats(spec),
         )
     }
@@ -102,12 +127,36 @@ where
     }
 
     fn col_medians(&self) -> Result<Vec<F>, Self::Error> {
+        #[cfg(feature = "parallel")]
+        if self.is_csc() {
+            return self
+                .normalization_stats_with_execution(
+                    crate::ColumnNormalization::new(crate::Centering::Median, crate::Scaling::None),
+                    &crate::Execution::default(),
+                )
+                .map(|(medians, _)| medians.unwrap());
+        }
         Ok(quantiles(self.view(), crate::quantiles::Request::median())
             .0
             .unwrap())
     }
 
     fn col_quantile_ranges(&self, range: crate::QuantileRange) -> Result<Vec<F>, Self::Error> {
+        #[cfg(feature = "parallel")]
+        if self.is_csc() {
+            return self
+                .normalization_stats_with_execution(
+                    crate::ColumnNormalization::new(
+                        crate::Centering::None,
+                        crate::Scaling::QuantileRange {
+                            range,
+                            unit_variance: false,
+                        },
+                    ),
+                    &crate::Execution::default(),
+                )
+                .map(|(_, ranges)| ranges.unwrap());
+        }
         Ok(
             quantiles(self.view(), crate::quantiles::Request::range(range))
                 .1
@@ -116,12 +165,23 @@ where
     }
 
     fn col_means(&self) -> Result<Vec<F>, Self::Error> {
+        let nrows = self.rows();
         if self.is_csc() {
-            return Ok(collect_columns(self.cols(), |j| {
-                let range = self.indptr().outer_inds_sz(j);
-                let values = &self.data()[range];
-                crate::column_stats::entry_mean(values.iter().copied(), self.rows())
-            }));
+            let matrix = self.view();
+            let pointers = matrix.indptr();
+            let reduce = |j| {
+                let values = &matrix.data()[pointers.outer_inds_sz(j)];
+                crate::column_stats::entry_mean(values.iter().copied(), nrows)
+            };
+            #[cfg(feature = "parallel")]
+            return Ok(crate::normalization::parallel::collect_sparse::<F, F>(
+                (nrows, matrix.cols()),
+                |j| pointers.outer_inds_sz(j).len(),
+                false,
+                reduce,
+            ));
+            #[cfg(not(feature = "parallel"))]
+            return Ok((0..matrix.cols()).map(reduce).collect());
         }
         Ok(reduce_columns(
             self.view(),
@@ -130,7 +190,7 @@ where
                 mean.add(value);
                 mean
             },
-            |_, mean, missing| mean.finish(self.rows(), missing),
+            |_, mean, missing| mean.finish(nrows, missing),
         ))
     }
 

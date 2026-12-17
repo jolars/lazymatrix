@@ -104,8 +104,10 @@ fn parallel_column_fit() {
     let csc = build(&tm);
     common::check_parallel_column_fit(&SprsCsc::try_new(csc.slice_outer(2..10)).unwrap());
     common::check_parallel_column_fit(&csc.to_csr());
-    let large = build(&common::random_matrix(322, 4096, 66, 1.));
+    let large = build(&common::random_matrix(322, 4098, 66, 1.));
     common::check_large_column_fit(&SprsCsc::try_new(large.slice_outer(1..65)).unwrap());
+    let rows = large.to_csr();
+    common::check_large_row_fit(&SprsCsr::try_new(rows.slice_outer(1..4097)).unwrap());
 }
 
 #[cfg(feature = "parallel")]

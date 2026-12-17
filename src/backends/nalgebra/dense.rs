@@ -5,7 +5,7 @@ use super::nalgebra;
 use nalgebra::base::storage::{RawStorage, RawStorageMut};
 use nalgebra::{DVector, Dim, Matrix, MatrixView, U1};
 
-use crate::backends::support::{collect_columns, max_or_nan, min_or_nan, range_or_nan};
+use crate::backends::support::{collect_dense_columns, max_or_nan, min_or_nan, range_or_nan};
 use crate::traits::{
     ColumnStats, MatTransposeVec, MatTransposeVecInto, MatTransposeVecScaledInto, MatVec,
     MatVecInto, MatVecScaledInto, MatrixShape, RawColumn, RawColumns, Scalar, VectorView,
@@ -14,12 +14,12 @@ use crate::traits::{
 
 impl<F, R, C, S> crate::RowStats<F> for Matrix<F, R, C, S>
 where
-    F: Scalar + nalgebra::Scalar,
+    F: Scalar + crate::execution::ParallelData + nalgebra::Scalar,
     R: Dim,
     C: Dim,
     S: RawStorage<F, R, C>,
 {
-    crate::row_normalization::dense_stats!();
+    crate::row_normalization::dense_stats!(self, self.columns(0, self.ncols()));
 }
 
 impl<F, R, C, S> crate::RowNormalizationKernel<F> for Matrix<F, R, C, S>
@@ -541,34 +541,30 @@ where
         execution: &crate::Execution,
     ) -> Result<crate::ColumnNormalizationStats<F>, Self::Error> {
         let matrix = self.columns(0, self.ncols());
-        crate::normalization::parallel::fit_ranges(
-            &matrix,
-            spec,
-            execution,
-            self.len(),
-            |columns| {
-                matrix
-                    .columns(columns.start, columns.len())
-                    .normalization_stats(spec)
-            },
-        )
+        crate::normalization::parallel::fit_dense_columns(&matrix, spec, execution, |columns| {
+            matrix
+                .columns(columns.start, columns.len())
+                .normalization_stats(spec)
+        })
     }
 
     crate::quantiles::buffered_stats_methods!(crate::quantiles::dense_columns);
 
     fn col_means(&self) -> Result<Vec<F>, Self::Error> {
-        Ok(collect_columns(self.ncols(), |j| {
-            crate::column_stats::entry_mean((0..self.nrows()).map(|i| self[(i, j)]), self.nrows())
+        let data = self.columns(0, self.ncols());
+        Ok(collect_dense_columns(self.nrows(), self.ncols(), |j| {
+            crate::column_stats::entry_mean((0..data.nrows()).map(|i| data[(i, j)]), data.nrows())
         }))
     }
 
     fn col_sds(&self, df: usize) -> Result<Vec<F>, Self::Error> {
         let centers = self.col_means()?;
         let n = crate::normalization::sd_divisor::<F>(self.nrows(), df);
-        Ok(collect_columns(self.ncols(), |j| {
-            ((0..self.nrows())
+        let data = self.columns(0, self.ncols());
+        Ok(collect_dense_columns(self.nrows(), self.ncols(), |j| {
+            ((0..data.nrows())
                 .map(|i| {
-                    let deviation = self[(i, j)] - centers[j];
+                    let deviation = data[(i, j)] - centers[j];
                     deviation * deviation
                 })
                 .sum::<F>()
@@ -578,33 +574,38 @@ where
     }
 
     fn col_mins(&self) -> Result<Vec<F>, Self::Error> {
-        Ok(collect_columns(self.ncols(), |j| {
-            min_or_nan((0..self.nrows()).map(|i| self[(i, j)]))
+        let data = self.columns(0, self.ncols());
+        Ok(collect_dense_columns(self.nrows(), self.ncols(), |j| {
+            min_or_nan((0..data.nrows()).map(|i| data[(i, j)]))
         }))
     }
 
     fn col_ranges(&self) -> Result<Vec<F>, Self::Error> {
-        Ok(collect_columns(self.ncols(), |j| {
-            range_or_nan((0..self.nrows()).map(|i| self[(i, j)]))
+        let data = self.columns(0, self.ncols());
+        Ok(collect_dense_columns(self.nrows(), self.ncols(), |j| {
+            range_or_nan((0..data.nrows()).map(|i| data[(i, j)]))
         }))
     }
 
     fn col_maxabs(&self) -> Result<Vec<F>, Self::Error> {
-        Ok(collect_columns(self.ncols(), |j| {
-            max_or_nan((0..self.nrows()).map(|i| self[(i, j)].abs()))
+        let data = self.columns(0, self.ncols());
+        Ok(collect_dense_columns(self.nrows(), self.ncols(), |j| {
+            max_or_nan((0..data.nrows()).map(|i| data[(i, j)].abs()))
         }))
     }
 
     fn col_l1(&self) -> Result<Vec<F>, Self::Error> {
-        Ok(collect_columns(self.ncols(), |j| {
-            (0..self.nrows()).map(|i| self[(i, j)].abs()).sum()
+        let data = self.columns(0, self.ncols());
+        Ok(collect_dense_columns(self.nrows(), self.ncols(), |j| {
+            (0..data.nrows()).map(|i| data[(i, j)].abs()).sum()
         }))
     }
 
     fn col_l2(&self) -> Result<Vec<F>, Self::Error> {
-        Ok(collect_columns(self.ncols(), |j| {
-            (0..self.nrows())
-                .map(|i| self[(i, j)] * self[(i, j)])
+        let data = self.columns(0, self.ncols());
+        Ok(collect_dense_columns(self.nrows(), self.ncols(), |j| {
+            (0..data.nrows())
+                .map(|i| data[(i, j)] * data[(i, j)])
                 .sum::<F>()
                 .sqrt()
         }))
@@ -616,10 +617,11 @@ where
             self.ncols(),
             "col_l2_centered: length mismatch"
         );
-        Ok(collect_columns(self.ncols(), |j| {
-            (0..self.nrows())
+        let data = self.columns(0, self.ncols());
+        Ok(collect_dense_columns(self.nrows(), self.ncols(), |j| {
+            (0..data.nrows())
                 .map(|i| {
-                    let value = self[(i, j)] - centers[j];
+                    let value = data[(i, j)] - centers[j];
                     value * value
                 })
                 .sum::<F>()
@@ -633,9 +635,10 @@ where
             self.ncols(),
             "col_l1_centered: length mismatch"
         );
-        Ok(collect_columns(self.ncols(), |j| {
-            (0..self.nrows())
-                .map(|i| (self[(i, j)] - centers[j]).abs())
+        let data = self.columns(0, self.ncols());
+        Ok(collect_dense_columns(self.nrows(), self.ncols(), |j| {
+            (0..data.nrows())
+                .map(|i| (data[(i, j)] - centers[j]).abs())
                 .sum()
         }))
     }
@@ -646,8 +649,9 @@ where
             self.ncols(),
             "col_maxabs_centered: length mismatch"
         );
-        Ok(collect_columns(self.ncols(), |j| {
-            max_or_nan((0..self.nrows()).map(|i| (self[(i, j)] - centers[j]).abs()))
+        let data = self.columns(0, self.ncols());
+        Ok(collect_dense_columns(self.nrows(), self.ncols(), |j| {
+            max_or_nan((0..data.nrows()).map(|i| (data[(i, j)] - centers[j]).abs()))
         }))
     }
 }

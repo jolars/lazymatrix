@@ -24,7 +24,9 @@ use nalgebra_sparse::ops::{Op, serial::spmm_csr_dense};
 
 use nalgebra_sparse::CsrMatrix;
 
-crate::row_normalization::sparse!(CsrMatrix<F>);
+crate::row_normalization::sparse!(CsrMatrix<F>, self, self, data, data.nnz(), |i| {
+    crate::SparseRows::sparse_row(data, i)
+});
 
 use crate::{MatrixShape, Scalar, SparseRows};
 

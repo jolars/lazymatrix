@@ -238,11 +238,12 @@ assuming full API or numerical parity.
   centering before accumulation and bound tile workspace. See the
   [parallel Gram benchmarks](benches/weighted_gram.md#parallel-indexed-rectangular-and-native-gram-products).
 
-- [ ] Extend parallel normalization fitting to dense and CSR row ranges. Allow
+- [x] Extend parallel normalization fitting to dense and CSR row ranges. Allow
   exact median and quantile-range fitting on independent dense and CSC
   columns with a cap on scratch buffers. Balance CSC fitting ranges by
   stored entries, and measure direct column statistics and fitted-center
-  override paths that bypass the combined fitting hook.
+  override paths that bypass the combined fitting hook. See the
+  [parallel fitting benchmarks](benches/parallel_fitting.md).
 
 - [ ] Assess parallel column statistics on CSR and indexed rows. Compare row
   partitions with mergeable summaries while respecting the CSR O(ncols)

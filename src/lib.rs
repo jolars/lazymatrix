@@ -397,9 +397,13 @@
 //! Dense and CSC fitting sort one working column at a time. CSR and Zarr fitting
 //! use O(ncols) selection state and a data-dependent number of scans. These
 //! streaming costs also apply to [`IndexedRows`] for every storage orientation.
-//! With `parallel`, ordinary column fitting can split large dense and CSC
-//! scans across workers. Quantile recipes and matrices configured with
-//! [`Execution::serial`] always fit serially.
+//! With `parallel`, large dense and CSC column fits can run on independent
+//! column ranges, including exact medians and quantile ranges. Direct column
+//! statistics and norm scales fitted with supplied centers can use the same
+//! execution policy. Dense and CSR row fitting can also use independent row
+//! ranges. CSC column fits and CSR row fits balance work by stored entries.
+//! Parallel fitting bounds the combined working buffers across workers.
+//! Use [`Execution::serial`] to fit on the calling thread.
 //! Custom quantile-range recipes can set `unit_variance: true` to divide the
 //! scale by the corresponding standard normal quantile range. This targets unit
 //! variance for normally distributed data and requires bounds strictly inside

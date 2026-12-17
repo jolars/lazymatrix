@@ -6,6 +6,9 @@ use crate::{RowNormalization, RowNormalizationStats};
 /// Implementations sum duplicate cells before nonlinear statistics and include
 /// implicit zeros. Present vectors have length `nrows`; inactive components are
 /// `None`. Raw zero scales remain zero here. Fitting replaces them with one.
+/// With `parallel`, built-in dense and CSR backends can fit independent row
+/// ranges with bounded workspace. [`crate::Execution::serial`] keeps fitting
+/// on the calling thread.
 pub trait RowStats<F: Scalar>: MatrixShape + MatrixErrorType {
     /// Compute the centers and raw scales requested by `spec`.
     ///
@@ -80,13 +83,13 @@ pub trait RowNormalizationKernel<F: Scalar>: MatrixShape + MatrixErrorType {
 }
 
 macro_rules! forward {
-    ($reference:ty, $this:ident, $inner:expr) => {
+    ($reference:ty, $this:ident, $inner:expr, $execution:expr) => {
         impl<M: RowStats<F> + ?Sized, F: Scalar> RowStats<F> for $reference {
             fn row_normalization_stats(
                 &$this,
                 spec: RowNormalization,
             ) -> Result<RowNormalizationStats<F>, Self::Error> {
-                $inner.row_normalization_stats(spec)
+                crate::execution::with_serial_scope($execution, || $inner.row_normalization_stats(spec))
             }
         }
 
@@ -121,6 +124,6 @@ macro_rules! forward {
         }
     };
 }
-forward!(&M, self, **self);
-forward!(&mut M, self, **self);
-forward!(crate::WithExecution<M>, self, self.inner);
+forward!(&M, self, **self, &crate::Execution::default());
+forward!(&mut M, self, **self, &crate::Execution::default());
+forward!(crate::WithExecution<M>, self, self.inner, self.execution());

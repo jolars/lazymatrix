@@ -19,14 +19,28 @@ use crate::traits::{
 
 impl<F, I, IP, IS, DS, Iptr> crate::RowStats<F> for CsMatBase<F, I, IP, IS, DS, Iptr>
 where
-    F: Scalar,
+    F: Scalar + crate::execution::ParallelData,
     I: SpIndex,
     Iptr: SpIndex,
     IP: Deref<Target = [Iptr]>,
     IS: Deref<Target = [I]>,
     DS: Deref<Target = [F]>,
 {
-    crate::row_normalization::sparse_stats!();
+    fn row_normalization_stats(
+        &self,
+        spec: crate::RowNormalization,
+    ) -> Result<crate::RowNormalizationStats<F>, Self::Error> {
+        if self.is_csr() {
+            let matrix = self.view();
+            return Ok(crate::normalization::row::csr::fit(
+                (matrix.rows(), matrix.cols()),
+                spec,
+                matrix.nnz(),
+                |i| matrix.outer_view(i).unwrap().into_raw_storage(),
+            ));
+        }
+        crate::normalization::row::traversal_stats(self, spec)
+    }
 }
 
 impl<F, I, IP, IS, DS, Iptr> crate::RowNormalizationKernel<F> for CsMatBase<F, I, IP, IS, DS, Iptr>

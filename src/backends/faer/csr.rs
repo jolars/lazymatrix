@@ -658,9 +658,23 @@ impl<F: Scalar + crate::execution::ParallelData> crate::SubmatrixKernel<F>
 
 crate::indexed_rows_kernels::sparse_source!(SparseRowMat<usize, F>, false, crate::SparseRows::sparse_row);
 
-crate::row_normalization::sparse!(SparseRowMat<usize, F>);
-crate::row_normalization::sparse!(SparseRowMatRef<'_, usize, F>);
-crate::row_normalization::sparse!(SparseRowMatMut<'_, usize, F>);
+crate::row_normalization::sparse!(SparseRowMat<usize, F>, self, self.rb(), data, data.symbolic().compute_nnz(), |i| crate::SparseRows::sparse_row(&data, i));
+crate::row_normalization::sparse!(
+    SparseRowMatRef<'_, usize, F>,
+    self,
+    self.rb(),
+    data,
+    data.symbolic().compute_nnz(),
+    |i| { crate::SparseRows::sparse_row(&data, i) }
+);
+crate::row_normalization::sparse!(
+    SparseRowMatMut<'_, usize, F>,
+    self,
+    self.rb(),
+    data,
+    data.symbolic().compute_nnz(),
+    |i| { crate::SparseRows::sparse_row(&data, i) }
+);
 
 crate::indexed_rows_kernels::sparse_source!(
     SparseRowMatRef<'_, usize, F>,

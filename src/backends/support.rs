@@ -3,11 +3,57 @@ use crate::traits::Scalar;
 #[cfg(any(
     feature = "faer_all",
     feature = "nalgebra_all",
-    feature = "ndarray_all",
-    feature = "sprs_all"
+    feature = "ndarray_all"
 ))]
 pub(crate) fn collect_columns<T>(ncols: usize, map: impl Fn(usize) -> T) -> Vec<T> {
     (0..ncols).map(map).collect()
+}
+
+#[cfg(any(
+    feature = "faer_all",
+    feature = "nalgebra_all",
+    feature = "ndarray_all"
+))]
+pub(crate) fn collect_dense_columns<T: crate::execution::ParallelData>(
+    rows: usize,
+    cols: usize,
+    map: impl Fn(usize) -> T + crate::execution::ParallelData,
+) -> Vec<T> {
+    #[cfg(feature = "parallel")]
+    if let Some(values) = try_collect_dense_columns(rows, cols, &map) {
+        return values;
+    }
+    let _ = rows;
+    collect_columns(cols, map)
+}
+
+#[cfg(all(
+    feature = "parallel",
+    any(
+        feature = "faer_all",
+        feature = "nalgebra_all",
+        feature = "ndarray_all"
+    )
+))]
+pub(crate) fn try_collect_dense_columns<T: Send>(
+    rows: usize,
+    cols: usize,
+    map: impl Fn(usize) -> T + Sync,
+) -> Option<Vec<T>> {
+    use crate::normalization::parallel::{MIN_ENTRIES, Work, map_ranges};
+
+    let work = Work {
+        entries: rows.saturating_mul(cols),
+        minimum: MIN_ENTRIES,
+        scratch_per_worker: 0,
+    };
+    map_ranges(
+        cols,
+        work,
+        |end| rows.saturating_mul(end),
+        |range| range.map(&map).collect::<Vec<_>>(),
+    )
+    .map(|parts| parts.into_iter().flatten().collect())
 }
 
 impl<F> Scalar for F where

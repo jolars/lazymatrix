@@ -4842,16 +4842,72 @@ fn assert_quantile_values(actual: &[f64], expected: &[f64], epsilon: f64) {
 /// Exercise the automatic path above the scan threshold with uneven ranges.
 #[cfg(feature = "parallel")]
 pub fn check_large_column_fit<M: ColumnStats<f64> + MatrixShape + Sync>(matrix: &M) {
-    let recipe = ColumnNormalization::standardize();
-    let serial = matrix.with_execution(lazymatrix::Execution::serial());
-    let expected = recipe.fit(&serial).unwrap();
+    use lazymatrix::{ColumnNormalizationOverrides, Execution};
+
+    let serial = matrix.with_execution(Execution::serial());
     let pool = rayon::ThreadPoolBuilder::new()
         .num_threads(3)
         .build()
         .unwrap();
-    let fitted = pool.install(|| recipe.fit(matrix).unwrap());
-    assert_eq!(fitted.centers(), expected.centers());
-    assert_eq!(fitted.scales(), expected.scales());
+    pool.install(|| {
+        for recipe in [
+            ColumnNormalization::standardize(),
+            ColumnNormalization::robust(),
+            ColumnNormalization::new(Centering::Median, Scaling::L2),
+        ] {
+            let expected = recipe.fit(&serial).unwrap();
+            let fitted = recipe.fit(matrix).unwrap();
+            assert_parameter_bits(fitted.centers(), expected.centers());
+            assert_parameter_bits(fitted.scales(), expected.scales());
+        }
+        let range = QuantileRange::new(0.125, 0.875);
+        for (fitted, expected) in [
+            (matrix.col_means().unwrap(), serial.col_means().unwrap()),
+            (matrix.col_medians().unwrap(), serial.col_medians().unwrap()),
+            (
+                matrix.col_quantile_ranges(range).unwrap(),
+                serial.col_quantile_ranges(range).unwrap(),
+            ),
+        ] {
+            assert_parameter_bits(Some(&fitted), Some(&expected));
+        }
+
+        let centers: Vec<_> = (0..matrix.ncols()).map(|j| (j % 7) as f64 / 8.0).collect();
+        let overrides = ColumnNormalizationOverrides {
+            centers: Some(&centers),
+            scales: None,
+        };
+        for scale in [Scaling::L1, Scaling::L2, Scaling::MaxAbs] {
+            let recipe = ColumnNormalization::new(Centering::Median, scale);
+            let expected = recipe.fit_with_overrides(&serial, overrides).unwrap();
+            let fitted = recipe.fit_with_overrides(matrix, overrides).unwrap();
+            assert_parameter_bits(fitted.centers(), expected.centers());
+            assert_parameter_bits(fitted.scales(), expected.scales());
+        }
+    });
+}
+
+#[cfg(feature = "parallel")]
+pub fn check_large_row_fit<M: lazymatrix::RowStats<f64> + Sync>(matrix: &M) {
+    use lazymatrix::{Execution, RowNormalization};
+
+    let serial = matrix.with_execution(Execution::serial());
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(3)
+        .build()
+        .unwrap();
+    pool.install(|| {
+        for recipe in [
+            RowNormalization::standardize(),
+            RowNormalization::robust(),
+            RowNormalization::new(Centering::Median, Scaling::L2),
+        ] {
+            let expected = recipe.fit(&serial).unwrap();
+            let got = recipe.fit(matrix).unwrap();
+            assert_parameter_bits(got.centers(), expected.centers());
+            assert_parameter_bits(got.scales(), expected.scales());
+        }
+    });
 }
 
 #[cfg(feature = "parallel")]

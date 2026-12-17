@@ -71,12 +71,15 @@ pub(crate) fn dense_product<M, F, X, Y>(
     feature = "ndarray_all"
 ))]
 macro_rules! dense_stats {
-    () => {
+    ($this:ident, $view:expr) => {
         fn row_normalization_stats(
-            &self,
+            &$this,
             spec: crate::RowNormalization,
         ) -> Result<crate::RowNormalizationStats<F>, Self::Error> {
-            Ok(self.dense_row_normalization_stats(spec))
+            #[cfg(feature = "parallel")]
+            return Ok(crate::normalization::row::fit_dense_ranges(&$view, spec));
+            #[cfg(not(feature = "parallel"))]
+            Ok($this.dense_row_normalization_stats(spec))
         }
     };
 }
@@ -131,8 +134,8 @@ pub(crate) use dense_products;
 #[cfg(feature = "faer_all")]
 macro_rules! dense {
     ($matrix:ty) => {
-        impl<F: crate::Scalar> crate::RowStats<F> for $matrix {
-            crate::row_normalization::dense_stats!();
+        impl<F: crate::Scalar + crate::execution::ParallelData> crate::RowStats<F> for $matrix {
+            crate::row_normalization::dense_stats!(self, self.as_ref());
         }
         impl<F: crate::Scalar> crate::RowNormalizationKernel<F> for $matrix {
             crate::row_normalization::dense_products!();
@@ -141,20 +144,6 @@ macro_rules! dense {
 }
 #[cfg(feature = "faer_all")]
 pub(crate) use dense;
-
-#[cfg(any(feature = "faer_all", feature = "nalgebra_all", feature = "sprs_all"))]
-macro_rules! sparse_stats {
-    () => {
-        fn row_normalization_stats(
-            &self,
-            spec: crate::RowNormalization,
-        ) -> Result<crate::RowNormalizationStats<F>, Self::Error> {
-            crate::normalization::row::traversal_stats(self, spec)
-        }
-    };
-}
-#[cfg(any(feature = "faer_all", feature = "nalgebra_all", feature = "sprs_all"))]
-pub(crate) use sparse_stats;
 
 #[cfg(any(feature = "faer_all", feature = "nalgebra_all", feature = "sprs_all"))]
 macro_rules! sparse_products {
@@ -191,9 +180,33 @@ pub(crate) use sparse_products;
 
 #[cfg(any(feature = "faer_all", feature = "nalgebra_all"))]
 macro_rules! sparse {
+    ($matrix:ty, $this:ident, $view:expr, $data:ident, $entries:expr, $stored:expr) => {
+        impl<F: crate::Scalar + crate::execution::ParallelData> crate::RowStats<F> for $matrix {
+            fn row_normalization_stats(
+                &$this,
+                spec: crate::RowNormalization,
+            ) -> Result<crate::RowNormalizationStats<F>, Self::Error> {
+                let $data = $view;
+                Ok(crate::normalization::row::csr::fit(
+                    (crate::MatrixShape::nrows($this), crate::MatrixShape::ncols($this)),
+                    spec,
+                    $entries,
+                    $stored,
+                ))
+            }
+        }
+        impl<F: crate::Scalar> crate::RowNormalizationKernel<F> for $matrix {
+            crate::row_normalization::sparse_products!();
+        }
+    };
     ($matrix:ty) => {
         impl<F: crate::Scalar> crate::RowStats<F> for $matrix {
-            crate::row_normalization::sparse_stats!();
+            fn row_normalization_stats(
+                &self,
+                spec: crate::RowNormalization,
+            ) -> Result<crate::RowNormalizationStats<F>, Self::Error> {
+                crate::normalization::row::traversal_stats(self, spec)
+            }
         }
         impl<F: crate::Scalar> crate::RowNormalizationKernel<F> for $matrix {
             crate::row_normalization::sparse_products!();
