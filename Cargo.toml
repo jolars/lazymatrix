@@ -134,6 +134,10 @@ name = "coordinate_descent"
 required-features = ["faer_all"]
 
 [[example]]
+name = "hessian_screening"
+required-features = ["faer_all"]
+
+[[example]]
 name = "slope_primitives"
 required-features = ["faer_all"]
 
