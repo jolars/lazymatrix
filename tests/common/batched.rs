@@ -26,7 +26,7 @@ impl<F: lazymatrix::Scalar> MatrixRead<F> for MaterializeOutput<F> {
 }
 
 #[cfg(feature = "parallel")]
-pub fn check_parallel_centered_batches<M>(matrix: &M)
+pub fn check_parallel_batches<M>(matrix: &M, center: Option<f64>, nonfinite_rhs: bool)
 where
     M: MatMatInto<f64> + MatTransposeMatInto<f64> + Sync,
 {
@@ -79,11 +79,11 @@ where
         .unwrap()
         .install(|| {
             let (n, p) = (matrix.nrows(), matrix.ncols());
-            let centers = vec![1e12; p];
+            let centers = center.map(|value| vec![value; p]);
             let scales = (0..p)
                 .map(|j| if j % 3 == 0 { -2.0 } else { 4.0 })
                 .collect();
-            let parallel = LazyMatrix::from_column_parts(matrix, Some(centers), Some(scales));
+            let parallel = LazyMatrix::from_column_parts(matrix, centers, Some(scales));
             let serial = (&parallel).with_execution(Execution::serial());
             for transpose in [false, true] {
                 let (depth, rows) = if transpose { (n, p) } else { (p, n) };
@@ -92,8 +92,9 @@ where
                 for (i, value) in rhs.matrix.values.iter_mut().enumerate() {
                     *value = (i % 7) as f64 - 2.0;
                 }
-                // Compare exceptional entries in one response and finite results in others.
-                rhs.matrix.set(depth - 1, k - 1, f64::INFINITY);
+                if nonfinite_rhs {
+                    rhs.matrix.set(depth - 1, k - 1, f64::INFINITY);
+                }
                 let mut actual = LocalMatrix::zeros(rows, k);
                 actual.matrix.values.fill(f64::NAN);
                 let mut expected = MaterializeOutput::zeros(rows, k);
@@ -106,7 +107,8 @@ where
                     parallel.matmat_into(&rhs, &mut actual).unwrap();
                     serial.matmat_into(&rhs.matrix, &mut expected).unwrap();
                 }
-                assert_close(&actual.matrix.values, &expected.values, 0.0);
+                let epsilon = if center.is_some() { 0.0 } else { 1e-10 };
+                assert_close(&actual.matrix.values, &expected.values, epsilon);
             }
         });
 }

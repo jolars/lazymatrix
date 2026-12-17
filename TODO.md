@@ -225,10 +225,11 @@ assuming full API or numerical parity.
   the output length and worker count grow. See the
   [sparse scatter benchmarks](benches/parallel_vectors.md#sparse-scatter-products).
 
-- [ ] Benchmark parallel batches beyond the centered dense kernels. Compare
+- [x] Benchmark parallel batches beyond the centered dense kernels. Compare
   outer tiling with native threading for uncentered dense batches. For
   sparse batches, compare independent response panels with partitioning
   along the storage axis so large batches can share reads of sparse entries.
+  See the [batched product benchmarks](benches/parallel_batched_products.md).
 
 - [ ] Extend weighted Gram parallelism where consumers spend time in indexed or
   rectangular assembly. Evaluate the serial panel kernels used by

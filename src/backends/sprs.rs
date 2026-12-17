@@ -150,10 +150,10 @@ pipeline_source!(SprsCsc);
 pipeline_source!(SprsCsr);
 
 macro_rules! batched_products {
-    ($trait:ident, $product:ident, $transpose:expr) => {
+    ($trait:ident, $product:ident, $configured:ident, $transpose:expr) => {
         impl<F, I, IP, IS, DS, Iptr> crate::$trait<F> for CsMatBase<F, I, IP, IS, DS, Iptr>
         where
-            F: Scalar,
+            F: Scalar + crate::execution::ParallelData,
             I: SpIndex,
             Iptr: SpIndex,
             IP: Deref<Target = [Iptr]>,
@@ -165,11 +165,39 @@ macro_rules! batched_products {
                 R: crate::MatrixRead<F> + ?Sized,
                 O: crate::MatrixRead<F> + crate::MatrixWrite<F> + ?Sized,
             {
+                self.$configured(rhs, out, &crate::Execution::default())
+            }
+            fn $configured<R, O>(
+                &self,
+                rhs: &R,
+                out: &mut O,
+                _execution: &crate::Execution,
+            ) -> Result<(), Self::Error>
+            where
+                R: crate::MatrixRead<F> + ?Sized,
+                O: crate::MatrixRead<F> + crate::MatrixWrite<F> + ?Sized,
+            {
                 crate::matmat::validate(self, rhs, out, $transpose);
-                crate::matmat::zero(out);
                 if rhs.ncols() == 0 || out.nrows() == 0 {
                     return Ok(());
                 }
+                #[cfg(feature = "parallel")]
+                {
+                    let pointers = self.indptr();
+                    let first = pointers.index(0).index();
+                    let storage = crate::sparse_batches::Compressed {
+                        outer: self.outer_dims(),
+                        offset: |j| pointers.index(j).index() - first,
+                        indices: self.indices(),
+                        values: self.data(),
+                        index: SpIndex::index,
+                    };
+                    let scatter = self.is_csc() != $transpose;
+                    if storage.try_product(rhs, out, scatter, _execution) {
+                        return Ok(());
+                    }
+                }
+                crate::matmat::zero(out);
                 for (outer, entries) in self.outer_iterator().enumerate() {
                     for (inner, &value) in entries.iter() {
                         let (row, col) = if self.is_csr() {
@@ -193,11 +221,16 @@ macro_rules! batched_products {
         }
     };
 }
-batched_products!(MatMatInto, matmat_into, false);
-batched_products!(MatTransposeMatInto, mat_transpose_mat_into, true);
+batched_products!(MatMatInto, matmat_into, matmat_with_execution, false);
+batched_products!(
+    MatTransposeMatInto,
+    mat_transpose_mat_into,
+    mat_transpose_mat_with_execution,
+    true
+);
 
 macro_rules! checked_batched_products {
-    ($wrapper:ident, $trait:ident, $product:ident, $normalized:ident) => {
+    ($wrapper:ident, $trait:ident, $product:ident, $configured:ident, $normalized:ident) => {
         impl<M: crate::$trait<F>, F: Scalar> crate::$trait<F> for $wrapper<M> {
             fn $product<R, O>(&self, rhs: &R, out: &mut O) -> Result<(), Self::Error>
             where
@@ -205,6 +238,18 @@ macro_rules! checked_batched_products {
                 O: crate::MatrixRead<F> + crate::MatrixWrite<F> + ?Sized,
             {
                 self.as_inner().$product(rhs, out)
+            }
+            fn $configured<R, O>(
+                &self,
+                rhs: &R,
+                out: &mut O,
+                execution: &crate::Execution,
+            ) -> Result<(), Self::Error>
+            where
+                R: crate::MatrixRead<F> + ?Sized,
+                O: crate::MatrixRead<F> + crate::MatrixWrite<F> + ?Sized,
+            {
+                self.as_inner().$configured(rhs, out, execution)
             }
             fn $normalized<R, O>(
                 &self,
@@ -222,18 +267,32 @@ macro_rules! checked_batched_products {
         }
     };
 }
-checked_batched_products!(SprsCsc, MatMatInto, matmat_into, matmat_normalized_into);
-checked_batched_products!(SprsCsr, MatMatInto, matmat_into, matmat_normalized_into);
+checked_batched_products!(
+    SprsCsc,
+    MatMatInto,
+    matmat_into,
+    matmat_with_execution,
+    matmat_normalized_into
+);
+checked_batched_products!(
+    SprsCsr,
+    MatMatInto,
+    matmat_into,
+    matmat_with_execution,
+    matmat_normalized_into
+);
 checked_batched_products!(
     SprsCsc,
     MatTransposeMatInto,
     mat_transpose_mat_into,
+    mat_transpose_mat_with_execution,
     mat_transpose_mat_normalized_into
 );
 checked_batched_products!(
     SprsCsr,
     MatTransposeMatInto,
     mat_transpose_mat_into,
+    mat_transpose_mat_with_execution,
     mat_transpose_mat_normalized_into
 );
 

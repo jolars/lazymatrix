@@ -9,7 +9,7 @@ impl<F: Scalar, S: Data<Elem = F>> MatrixRead<F> for ArrayBase<S, Ix2> {
 }
 
 macro_rules! products {
-    ($trait:ident, $product:ident, $normalized:ident, $configured:ident, $helper:ident, $transpose:expr) => {
+    ($trait:ident, $product:ident, $configured_raw:ident, $normalized:ident, $configured:ident, $helper:ident, $transpose:expr) => {
         impl<F: Scalar + crate::execution::ParallelData + 'static, S: Data<Elem = F>> $trait<F>
             for ArrayBase<S, Ix2>
         {
@@ -18,11 +18,30 @@ macro_rules! products {
                 R: MatrixRead<F> + ?Sized,
                 O: MatrixRead<F> + MatrixWrite<F> + ?Sized,
             {
+                self.$configured_raw(rhs, out, &crate::Execution::default())
+            }
+            fn $configured_raw<X, O>(
+                &self,
+                rhs: &X,
+                out: &mut O,
+                execution: &crate::Execution,
+            ) -> Result<(), Self::Error>
+            where
+                X: MatrixRead<F> + ?Sized,
+                O: MatrixRead<F> + MatrixWrite<F> + ?Sized,
+            {
+                let execution = if super::BLAS {
+                    &crate::Execution::serial()
+                } else {
+                    execution
+                };
                 crate::matmat::dense::native(
                     self,
                     rhs,
                     out,
                     $transpose,
+                    execution,
+                    || self.view(),
                     |left: &Array2<F>,
                      right: &Array2<F>,
                      output: &mut Array2<F>,
@@ -85,6 +104,7 @@ macro_rules! products {
 products!(
     MatMatInto,
     matmat_into,
+    matmat_with_execution,
     matmat_normalized_into,
     matmat_normalized_with_execution,
     normalized,
@@ -93,6 +113,7 @@ products!(
 products!(
     MatTransposeMatInto,
     mat_transpose_mat_into,
+    mat_transpose_mat_with_execution,
     mat_transpose_mat_normalized_into,
     mat_transpose_mat_normalized_with_execution,
     transpose_normalized,

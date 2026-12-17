@@ -132,5 +132,8 @@ response count.
 
 ```sh
 taskset --cpu-list 4-11 cargo bench --locked --bench parallel_batched_products \
-  --features parallel,faer_v0_24,nalgebra_v0_35,ndarray_v0_17
+  --features parallel,faer_v0_24,nalgebra_v0_35,ndarray_v0_17 -- centered_batch
 ```
+
+See the [parallel batch benchmarks](../parallel_batched_products.md) for
+uncentered dense and sparse products.

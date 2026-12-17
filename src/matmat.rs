@@ -292,19 +292,72 @@ pub(crate) mod dense {
         true
     }
 
+    #[cfg(feature = "parallel")]
+    const NATIVE_TILE: usize = 128;
+    #[cfg(feature = "parallel")]
+    const NATIVE_RESPONSES: usize = 16;
+
+    #[cfg(feature = "parallel")]
+    struct NativeTile<B> {
+        left: B,
+        output: B,
+    }
+
+    #[cfg(feature = "parallel")]
+    impl<B> NativeTile<B> {
+        fn pack<F: Scalar>(
+            &mut self,
+            matrix: &(impl MatrixRead<F> + ?Sized),
+            (start, inner): (usize, usize),
+            (rows, depth): (usize, usize),
+            transpose: bool,
+        ) where
+            B: MatrixWrite<F>,
+        {
+            for i in 0..rows {
+                for j in 0..depth {
+                    let value = if transpose {
+                        matrix.get(inner + j, start + i)
+                    } else {
+                        matrix.get(start + i, inner + j)
+                    };
+                    self.left.set(i, j, value);
+                }
+            }
+        }
+
+        fn write<F: Scalar>(
+            &self,
+            out: &mut (impl MatrixWrite<F> + ?Sized),
+            (start, response): (usize, usize),
+            (rows, responses): (usize, usize),
+        ) where
+            B: MatrixRead<F>,
+        {
+            for i in 0..rows {
+                for k in 0..responses {
+                    out.set(start + i, response + k, self.output.get(i, k));
+                }
+            }
+        }
+    }
+
     /// Bound native scratch independently of the design and response counts.
-    pub(crate) fn native<F, M, R, O, B>(
+    pub(crate) fn native<F, M, R, O, B, V>(
         matrix: &M,
         rhs: &R,
         out: &mut O,
         transpose: bool,
-        mut multiply: impl FnMut(&B, &B, &mut B, (usize, usize, usize), bool),
+        execution: &crate::Execution,
+        view: impl FnOnce() -> V,
+        multiply: impl Fn(&B, &B, &mut B, (usize, usize, usize), bool) + crate::execution::ParallelData,
     ) where
-        F: Scalar,
+        F: Scalar + crate::execution::ParallelData,
         M: MatrixRead<F> + ?Sized,
         R: MatrixRead<F> + ?Sized,
         O: MatrixRead<F> + MatrixWrite<F> + ?Sized,
-        B: crate::MatrixOwned<F> + MatrixRead<F>,
+        B: crate::MatrixOwned<F> + MatrixRead<F> + crate::execution::ParallelData,
+        V: MatrixRead<F> + crate::execution::ParallelData,
     {
         validate(matrix, rhs, out, transpose);
         if rhs.ncols() == 0 || out.nrows() == 0 {
@@ -314,6 +367,25 @@ pub(crate) mod dense {
             zero(out);
             return;
         }
+        #[cfg(feature = "parallel")]
+        {
+            let shape = (out.nrows(), rhs.nrows(), rhs.ncols());
+            let work = shape.0.saturating_mul(shape.1).saturating_mul(shape.2);
+            if work >= 12_000_000 && !execution.is_serial() && !crate::execution::serial_requested()
+            {
+                let workers = (work / 3_000_000)
+                    .min(rayon::current_num_threads())
+                    .min(8)
+                    .min(shape.0.div_ceil(NATIVE_TILE));
+                if workers > 1 {
+                    native_parallel(&view(), rhs, out, transpose, workers, &multiply);
+                    return;
+                }
+            }
+        }
+        #[cfg(not(feature = "parallel"))]
+        let _ = (execution, view);
+
         let mut maximum = F::zero();
         let mut finite_matrix = true;
         for j in 0..matrix.ncols() {
@@ -323,18 +395,7 @@ pub(crate) mod dense {
                 finite_matrix &= value.is_finite();
             }
         }
-        let mut coefficient = F::zero();
-        let finite_rhs = (0..rhs.nrows()).all(|i| {
-            (0..rhs.ncols()).all(|k| {
-                let value = rhs.get(i, k);
-                coefficient = coefficient.max(value.abs());
-                value.is_finite()
-            })
-        });
-        if !finite_rhs
-            || !finite_matrix
-            || !(maximum * coefficient * F::from_usize(rhs.nrows()).unwrap()).is_finite()
-        {
+        if !native_arithmetic_is_finite(maximum, finite_matrix, rhs) {
             product(matrix, rhs, None, None, out, transpose);
             return;
         }
@@ -383,6 +444,114 @@ pub(crate) mod dense {
             }
         }
     }
+    fn native_arithmetic_is_finite<F: Scalar>(
+        maximum: F,
+        finite_matrix: bool,
+        rhs: &(impl MatrixRead<F> + ?Sized),
+    ) -> bool {
+        let mut coefficient = F::zero();
+        let finite_rhs = (0..rhs.nrows()).all(|i| {
+            (0..rhs.ncols()).all(|k| {
+                let value = rhs.get(i, k);
+                coefficient = coefficient.max(value.abs());
+                value.is_finite()
+            })
+        });
+        finite_rhs
+            && finite_matrix
+            && (maximum * coefficient * F::from_usize(rhs.nrows()).unwrap()).is_finite()
+    }
+
+    #[cfg(feature = "parallel")]
+    fn native_parallel<F, M, R, O, B>(
+        matrix: &M,
+        rhs: &R,
+        out: &mut O,
+        transpose: bool,
+        workers: usize,
+        multiply: &(impl Fn(&B, &B, &mut B, (usize, usize, usize), bool) + Sync),
+    ) where
+        F: Scalar + Send + Sync,
+        M: MatrixRead<F> + Sync,
+        R: MatrixRead<F> + ?Sized,
+        O: MatrixWrite<F> + ?Sized,
+        B: crate::MatrixOwned<F> + MatrixRead<F> + Send + Sync,
+    {
+        use rayon::prelude::*;
+
+        let shape = (out.nrows(), rhs.nrows(), rhs.ncols());
+        let column_maximum = |j| {
+            let mut maximum = F::zero();
+            let mut finite = true;
+            for i in 0..matrix.nrows() {
+                let value = matrix.get(i, j);
+                maximum = maximum.max(value.abs());
+                finite &= value.is_finite();
+            }
+            (maximum, finite)
+        };
+        let (maximum, finite_matrix) = (0..matrix.ncols())
+            .into_par_iter()
+            .with_min_len(matrix.ncols().div_ceil(workers))
+            .map(column_maximum)
+            .reduce(
+                || (F::zero(), true),
+                |(a, a_finite), (b, b_finite)| (a.max(b), a_finite && b_finite),
+            );
+        if !native_arithmetic_is_finite(maximum, finite_matrix, rhs) {
+            product(matrix, rhs, None, None, out, transpose);
+            return;
+        }
+
+        let (total_rows, total_depth, total_responses) = shape;
+        let tile_rows = total_rows.min(NATIVE_TILE);
+        let tile_depth = total_depth.min(NATIVE_TILE);
+        let tile_responses = total_responses.min(NATIVE_RESPONSES);
+        let mut right = B::zeros(tile_depth, tile_responses);
+        let mut tiles: Vec<_> = (0..workers)
+            .map(|_| NativeTile {
+                left: B::zeros(tile_rows, tile_depth),
+                output: B::zeros(tile_rows, tile_responses),
+            })
+            .collect();
+        for begin in (0..total_rows).step_by(workers * NATIVE_TILE) {
+            let count = workers.min((total_rows - begin).div_ceil(NATIVE_TILE));
+            let tiles = &mut tiles[..count];
+            for response in (0..total_responses).step_by(NATIVE_RESPONSES) {
+                let responses = NATIVE_RESPONSES.min(total_responses - response);
+                for inner in (0..total_depth).step_by(NATIVE_TILE) {
+                    let depth = NATIVE_TILE.min(total_depth - inner);
+                    for j in 0..depth {
+                        for k in 0..responses {
+                            right.set(j, k, rhs.get(inner + j, response + k));
+                        }
+                    }
+                    let update = |(offset, tile): (usize, &mut NativeTile<B>)| {
+                        let start = begin + offset * NATIVE_TILE;
+                        let rows = NATIVE_TILE.min(total_rows - start);
+                        tile.pack(matrix, (start, inner), (rows, depth), transpose);
+                        multiply(
+                            &tile.left,
+                            &right,
+                            &mut tile.output,
+                            (rows, depth, responses),
+                            inner == 0,
+                        );
+                    };
+                    if count > 1 {
+                        tiles.par_iter_mut().enumerate().for_each(update);
+                    } else {
+                        tiles.iter_mut().enumerate().for_each(update);
+                    }
+                }
+                for (offset, tile) in tiles.iter().enumerate() {
+                    let start = begin + offset * NATIVE_TILE;
+                    let rows = NATIVE_TILE.min(total_rows - start);
+                    tile.write(out, (start, response), (rows, responses));
+                }
+            }
+        }
+    }
 }
 
 #[cfg(any(feature = "faer_all", feature = "nalgebra_all"))]
@@ -393,7 +562,7 @@ pub(crate) fn sparse_panels<F, R, O, B>(
 ) where
     F: Scalar,
     R: MatrixRead<F> + ?Sized,
-    O: MatrixRead<F> + MatrixWrite<F> + ?Sized,
+    O: MatrixWrite<F> + ?Sized,
     B: crate::MatrixOwned<F> + MatrixRead<F>,
 {
     if rhs.ncols() == 0 || out.nrows() == 0 {

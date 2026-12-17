@@ -30,6 +30,22 @@ fn row_scaled_csc_products() {
 
 #[cfg(feature = "parallel")]
 #[test]
+fn parallel_sparse_batches_match_serial() {
+    let fixture = common::random_matrix(325, 2049, 513, 0.04);
+    let mut triplets = sprs::TriMatI::<f64, u32>::new((fixture.nrows, fixture.ncols));
+    for (row, column, value) in fixture.triplets {
+        triplets.add_triplet(row, column, value);
+    }
+    let csc = triplets.to_csc::<u32>();
+    let csr = triplets.to_csr::<u32>();
+    let csc = SprsCsc::try_new(csc.slice_outer(1..512)).unwrap();
+    let csr = SprsCsr::try_new(csr.slice_outer(1..2048)).unwrap();
+    common::batched::check_parallel_batches(&csc, None, true);
+    common::batched::check_parallel_batches(&csr, None, true);
+}
+
+#[cfg(feature = "parallel")]
+#[test]
 fn parallel_scatter_matches_serial_for_sliced_storage() {
     let (n, p, offsets, indices, values) = common::parallel_scatter_data();
     let matrix = ::sprs::CsMatI::new_csc((n, p), offsets, indices, values);

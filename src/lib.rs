@@ -316,10 +316,15 @@
 //! [`IndexedRows`] and in-memory [`Submatrix`] kernels can split dense outputs,
 //! CSR forward outputs, and CSC transpose outputs.
 //! Uncentered ndarray products use the BLAS provider when BLAS is enabled.
-//! Faer, nalgebra, and ndarray can parallelize large centered dense batched
-//! products, packing bounded panels of the right-hand side. Faer can also use
-//! Rayon for dense batches without lazy centering, depending on the kernel and
-//! workload. Faer sparse batched products run serially.
+//! Faer, nalgebra, and ndarray can parallelize large dense batched products,
+//! including centered and scale-only lazy products. For uncentered batches,
+//! Rayon workers pack output tiles and use single-threaded backend kernels.
+//! The matching ndarray BLAS feature delegates threading to the BLAS provider.
+//! Large compressed sparse batches on faer, nalgebra, and sprs can also use
+//! Rayon. CSR forward and CSC transpose workers share packed coefficients and
+//! own distinct output rows. CSC forward and CSR transpose workers process
+//! independent response panels. The parallel sparse workspace uses up to 8 MiB
+//! for packed coefficients and output buffers.
 //! Large fused weighted column sums and squared norms can run in parallel on
 //! dense faer, nalgebra, and ndarray and on CSC faer, nalgebra, and sprs, even
 //! when operating on an indexed column selection. Workers share the weights
@@ -757,6 +762,11 @@ mod row_scaled;
     )
 ))]
 mod selected_products;
+#[cfg(all(
+    feature = "parallel",
+    any(feature = "faer_all", feature = "nalgebra_all", feature = "sprs_all")
+))]
+mod sparse_batches;
 #[cfg(all(
     feature = "parallel",
     any(feature = "sprs_all", feature = "faer_all", feature = "nalgebra_all")

@@ -6,14 +6,6 @@ use faer::sparse::{
 };
 use faer::{Accum, Mat, MatMut, MatRef, Par};
 
-fn dense_parallelism(_execution: &crate::Execution) -> Par {
-    #[cfg(feature = "parallel")]
-    if !_execution.is_serial() {
-        return Par::rayon(0);
-    }
-    Par::Seq
-}
-
 macro_rules! dense {
     ($matrix:ty) => {
         impl<F: Scalar> MatrixRead<F> for $matrix {
@@ -67,7 +59,9 @@ macro_rules! dense_product {
                 R: MatrixRead<F> + ?Sized,
                 O: MatrixRead<F> + MatrixWrite<F> + ?Sized,
             {
-                native(self, rhs, out, $transpose, execution);
+                native(self, rhs, out, $transpose, execution, || {
+                    self.as_ref().as_dyn_stride()
+                });
                 Ok(())
             }
             fn $normalized<R, O>(
@@ -117,24 +111,27 @@ dense!(Mat<F>);
 dense!(MatRef<'_, F>);
 dense!(MatMut<'_, F>);
 
-fn native<F, M, R, O>(
+fn native<F, M, R, O, V>(
     matrix: &M,
     rhs: &R,
     out: &mut O,
     transpose: bool,
     execution: &crate::Execution,
+    view: impl FnOnce() -> V,
 ) where
-    F: Scalar + faer_traits::ComplexField,
+    F: Scalar + crate::execution::ParallelData + faer_traits::ComplexField,
     M: MatrixRead<F> + ?Sized,
+    V: MatrixRead<F> + crate::execution::ParallelData,
     R: MatrixRead<F> + ?Sized,
     O: MatrixRead<F> + MatrixWrite<F> + ?Sized,
 {
-    let parallelism = dense_parallelism(execution);
     crate::matmat::dense::native(
         matrix,
         rhs,
         out,
         transpose,
+        execution,
+        view,
         |left: &Mat<F>, right: &Mat<F>, output: &mut Mat<F>, (rows, depth, responses), first| {
             faer::linalg::matmul::matmul(
                 output.as_mut().submatrix_mut(0, 0, rows, responses),
@@ -142,117 +139,114 @@ fn native<F, M, R, O>(
                 left.as_ref().submatrix(0, 0, rows, depth),
                 right.as_ref().submatrix(0, 0, depth, responses),
                 F::one(),
-                parallelism,
+                Par::Seq,
             );
         },
     );
 }
 
-// The supported faer releases run sparse-dense products serially.
-macro_rules! csc {
-    ($matrix:ty) => {
-        impl<F: Scalar + faer_traits::ComplexField> MatMatInto<F> for $matrix {
-            fn matmat_into<R, O>(&self, rhs: &R, out: &mut O) -> Result<(), Self::Error>
-            where
-                R: MatrixRead<F> + ?Sized,
-                O: MatrixRead<F> + MatrixWrite<F> + ?Sized,
-            {
-                crate::matmat::validate(self, rhs, out, false);
-                crate::matmat::sparse_panels(
-                    rhs,
-                    out,
-                    |input: &Mat<F>, output: &mut Mat<F>, width| {
-                        faer::sparse::linalg::matmul::sparse_dense_matmul(
-                            output.as_mut().subcols_mut(0, width),
-                            Accum::Replace,
-                            self.rb(),
-                            input.as_ref().subcols(0, width),
-                            F::one(),
-                            Par::Seq,
-                        );
-                    },
-                );
-                Ok(())
-            }
-        }
-        impl<F: Scalar + faer_traits::ComplexField> MatTransposeMatInto<F> for $matrix {
-            fn mat_transpose_mat_into<R, O>(&self, rhs: &R, out: &mut O) -> Result<(), Self::Error>
-            where
-                R: MatrixRead<F> + ?Sized,
-                O: MatrixRead<F> + MatrixWrite<F> + ?Sized,
-            {
-                crate::matmat::validate(self, rhs, out, true);
-                crate::matmat::sparse_panels(
-                    rhs,
-                    out,
-                    |input: &Mat<F>, output: &mut Mat<F>, width| {
-                        super::transpose::multiply_transpose_mat(
-                            self.rb(),
-                            input.as_ref().subcols(0, width),
-                            output.as_mut().subcols_mut(0, width),
-                            Par::Seq,
-                        );
-                    },
-                );
-                Ok(())
-            }
-        }
-    };
+#[cfg(feature = "parallel")]
+fn try_sparse_batches<F, R, O>(
+    matrix: SparseColMatRef<'_, usize, F>,
+    rhs: &R,
+    out: &mut O,
+    scatter: bool,
+    execution: &crate::Execution,
+) -> bool
+where
+    F: Scalar + Send + Sync,
+    R: MatrixRead<F> + ?Sized,
+    O: MatrixWrite<F> + ?Sized,
+{
+    let symbolic = matrix.symbolic();
+    if symbolic.col_nnz().is_some() {
+        return false;
+    }
+    crate::sparse_batches::Compressed {
+        outer: matrix.ncols(),
+        offset: |j| symbolic.col_ptr()[j],
+        indices: matrix.row_idx(),
+        values: matrix.val(),
+        index: std::convert::identity,
+    }
+    .try_product(rhs, out, scatter, execution)
 }
-csc!(SparseColMat<usize, F>);
-csc!(SparseColMatRef<'_, usize, F>);
-csc!(SparseColMatMut<'_, usize, F>);
 
-macro_rules! csr {
-    ($matrix:ty) => {
-        impl<F: Scalar + faer_traits::ComplexField> MatMatInto<F> for $matrix {
-            fn matmat_into<R, O>(&self, rhs: &R, out: &mut O) -> Result<(), Self::Error>
-            where
-                R: MatrixRead<F> + ?Sized,
-                O: MatrixRead<F> + MatrixWrite<F> + ?Sized,
-            {
-                crate::matmat::validate(self, rhs, out, false);
-                crate::matmat::sparse_panels(
-                    rhs,
-                    out,
-                    |input: &Mat<F>, output: &mut Mat<F>, width| {
-                        super::transpose::multiply_csr_mat(
-                            self.rb(),
-                            input.as_ref().subcols(0, width),
-                            output.as_mut().subcols_mut(0, width),
-                            Par::Seq,
-                        );
-                    },
-                );
-                Ok(())
-            }
+// A CSR matrix borrows its transpose as CSC. Flipping the operation then
+// preserves the relationship between the native storage axis and the output.
+fn sparse_native<F, R, O>(
+    matrix: SparseColMatRef<'_, usize, F>,
+    rhs: &R,
+    out: &mut O,
+    transpose: bool,
+    _execution: &crate::Execution,
+) where
+    F: Scalar + crate::execution::ParallelData + faer_traits::ComplexField,
+    R: MatrixRead<F> + ?Sized,
+    O: MatrixWrite<F> + ?Sized,
+{
+    crate::matmat::validate(&matrix, rhs, out, transpose);
+    #[cfg(feature = "parallel")]
+    if try_sparse_batches(matrix, rhs, out, !transpose, _execution) {
+        return;
+    }
+    crate::matmat::sparse_panels(rhs, out, |input: &Mat<F>, output: &mut Mat<F>, width| {
+        let input = input.as_ref().subcols(0, width);
+        let output = output.as_mut().subcols_mut(0, width);
+        if transpose {
+            super::transpose::multiply_transpose_mat(matrix, input, output, Par::Seq);
+        } else {
+            faer::sparse::linalg::matmul::sparse_dense_matmul(
+                output,
+                Accum::Replace,
+                matrix,
+                input,
+                F::one(),
+                Par::Seq,
+            );
         }
-        impl<F: Scalar + faer_traits::ComplexField> MatTransposeMatInto<F> for $matrix {
-            fn mat_transpose_mat_into<R, O>(&self, rhs: &R, out: &mut O) -> Result<(), Self::Error>
+    });
+}
+
+macro_rules! sparse_product {
+    ($matrix:ty, $trait:ident, $product:ident, $configured:ident, $transpose:expr $(, $view:ident)?) => {
+        impl<F: Scalar + crate::execution::ParallelData + faer_traits::ComplexField> $trait<F>
+            for $matrix
+        {
+            fn $product<R, O>(&self, rhs: &R, out: &mut O) -> Result<(), Self::Error>
             where
                 R: MatrixRead<F> + ?Sized,
                 O: MatrixRead<F> + MatrixWrite<F> + ?Sized,
             {
-                crate::matmat::validate(self, rhs, out, true);
-                crate::matmat::sparse_panels(
-                    rhs,
-                    out,
-                    |input: &Mat<F>, output: &mut Mat<F>, width| {
-                        faer::sparse::linalg::matmul::sparse_dense_matmul(
-                            output.as_mut().subcols_mut(0, width),
-                            Accum::Replace,
-                            self.rb().transpose(),
-                            input.as_ref().subcols(0, width),
-                            F::one(),
-                            Par::Seq,
-                        );
-                    },
-                );
+                self.$configured(rhs, out, &crate::Execution::default())
+            }
+
+            fn $configured<R, O>(
+                &self,
+                rhs: &R,
+                out: &mut O,
+                execution: &crate::Execution,
+            ) -> Result<(), Self::Error>
+            where
+                R: MatrixRead<F> + ?Sized,
+                O: MatrixRead<F> + MatrixWrite<F> + ?Sized,
+            {
+                sparse_native(self.rb()$(.$view())?, rhs, out, $transpose, execution);
                 Ok(())
             }
         }
     };
 }
-csr!(SparseRowMat<usize, F>);
-csr!(SparseRowMatRef<'_, usize, F>);
-csr!(SparseRowMatMut<'_, usize, F>);
+
+macro_rules! sparse {
+    ($matrix:ty, $transpose:expr $(, $view:ident)?) => {
+        sparse_product!($matrix, MatMatInto, matmat_into, matmat_with_execution, $transpose $(, $view)?);
+        sparse_product!($matrix, MatTransposeMatInto, mat_transpose_mat_into, mat_transpose_mat_with_execution, !$transpose $(, $view)?);
+    };
+}
+sparse!(SparseColMat<usize, F>, false);
+sparse!(SparseColMatRef<'_, usize, F>, false);
+sparse!(SparseColMatMut<'_, usize, F>, false);
+sparse!(SparseRowMat<usize, F>, true, transpose);
+sparse!(SparseRowMatRef<'_, usize, F>, true, transpose);
+sparse!(SparseRowMatMut<'_, usize, F>, true, transpose);

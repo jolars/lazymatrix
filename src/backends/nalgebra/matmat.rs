@@ -20,7 +20,7 @@ where
 }
 
 macro_rules! dense {
-    ($trait:ident, $product:ident, $normalized:ident, $configured:ident, $helper:ident, $transpose:expr) => {
+    ($trait:ident, $product:ident, $configured_raw:ident, $normalized:ident, $configured:ident, $helper:ident, $transpose:expr) => {
         impl<F, R, C, S> $trait<F> for Matrix<F, R, C, S>
         where
             F: Scalar
@@ -37,11 +37,25 @@ macro_rules! dense {
                 X: MatrixRead<F> + ?Sized,
                 O: MatrixRead<F> + MatrixWrite<F> + ?Sized,
             {
+                self.$configured_raw(rhs, out, &crate::Execution::default())
+            }
+            fn $configured_raw<X, O>(
+                &self,
+                rhs: &X,
+                out: &mut O,
+                execution: &crate::Execution,
+            ) -> Result<(), Self::Error>
+            where
+                X: MatrixRead<F> + ?Sized,
+                O: MatrixRead<F> + MatrixWrite<F> + ?Sized,
+            {
                 crate::matmat::dense::native(
                     self,
                     rhs,
                     out,
                     $transpose,
+                    execution,
+                    || self.columns(0, self.ncols()),
                     |left: &DMatrix<F>,
                      right: &DMatrix<F>,
                      output: &mut DMatrix<F>,
@@ -103,6 +117,7 @@ macro_rules! dense {
 dense!(
     MatMatInto,
     matmat_into,
+    matmat_with_execution,
     matmat_normalized_into,
     matmat_normalized_with_execution,
     normalized,
@@ -111,6 +126,7 @@ dense!(
 dense!(
     MatTransposeMatInto,
     mat_transpose_mat_into,
+    mat_transpose_mat_with_execution,
     mat_transpose_mat_normalized_into,
     mat_transpose_mat_normalized_with_execution,
     transpose_normalized,
@@ -118,16 +134,47 @@ dense!(
 );
 
 macro_rules! sparse {
-    ($matrix:ident, $kernel:ident, $trait:ident, $product:ident, $op:ident, $transpose:expr) => {
-        impl<F: Scalar + nalgebra::Scalar + ClosedAddAssign + ClosedMulAssign> $trait<F>
-            for $matrix<F>
+    ($matrix:ident, $kernel:ident, $trait:ident, $product:ident, $configured:ident, $storage:ident, $scatter:expr, $op:ident, $transpose:expr) => {
+        impl<
+            F: Scalar
+                + crate::execution::ParallelData
+                + nalgebra::Scalar
+                + ClosedAddAssign
+                + ClosedMulAssign,
+        > $trait<F> for $matrix<F>
         {
             fn $product<R, O>(&self, rhs: &R, out: &mut O) -> Result<(), Self::Error>
             where
                 R: MatrixRead<F> + ?Sized,
                 O: MatrixRead<F> + MatrixWrite<F> + ?Sized,
             {
+                self.$configured(rhs, out, &crate::Execution::default())
+            }
+            fn $configured<R, O>(
+                &self,
+                rhs: &R,
+                out: &mut O,
+                _execution: &crate::Execution,
+            ) -> Result<(), Self::Error>
+            where
+                R: MatrixRead<F> + ?Sized,
+                O: MatrixRead<F> + MatrixWrite<F> + ?Sized,
+            {
                 crate::matmat::validate(self, rhs, out, $transpose);
+                #[cfg(feature = "parallel")]
+                {
+                    let (offsets, indices, values) = self.$storage();
+                    let storage = crate::sparse_batches::Compressed {
+                        outer: offsets.len() - 1,
+                        offset: |j| offsets[j],
+                        indices,
+                        values,
+                        index: std::convert::identity,
+                    };
+                    if storage.try_product(rhs, out, $scatter, _execution) {
+                        return Ok(());
+                    }
+                }
                 crate::matmat::sparse_panels(
                     rhs,
                     out,
@@ -152,6 +199,9 @@ sparse!(
     spmm_csc_dense,
     MatMatInto,
     matmat_into,
+    matmat_with_execution,
+    csc_data,
+    true,
     NoOp,
     false
 );
@@ -160,6 +210,9 @@ sparse!(
     spmm_csc_dense,
     MatTransposeMatInto,
     mat_transpose_mat_into,
+    mat_transpose_mat_with_execution,
+    csc_data,
+    false,
     Transpose,
     true
 );
@@ -168,6 +221,9 @@ sparse!(
     spmm_csr_dense,
     MatMatInto,
     matmat_into,
+    matmat_with_execution,
+    csr_data,
+    false,
     NoOp,
     false
 );
@@ -176,6 +232,9 @@ sparse!(
     spmm_csr_dense,
     MatTransposeMatInto,
     mat_transpose_mat_into,
+    mat_transpose_mat_with_execution,
+    csr_data,
+    true,
     Transpose,
     true
 );

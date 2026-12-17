@@ -298,7 +298,23 @@ macro_rules! backend_suite {
             fn parallel_centered_batches_match_serial() {
                 let matrix = Mat::from_fn(1035, 139, |i, j| 1e12 + ((i + j) % 17) as f64 / 8.0);
                 let view = matrix.as_ref().submatrix(1, 1, 1033, 137);
-                common::batched::check_parallel_centered_batches(&view);
+                common::batched::check_parallel_batches(&view, Some(1e12), true);
+            }
+
+            #[cfg(feature = "parallel")]
+            #[test]
+            fn parallel_uncentered_batches_match_serial() {
+                let matrix = Mat::from_fn(771, 523, |i, j| ((i + j) % 17) as f64 / 8.0);
+                let view = matrix.as_ref().submatrix(1, 1, 769, 521);
+                common::batched::check_parallel_batches(&view, None, false);
+            }
+
+            #[cfg(feature = "parallel")]
+            #[test]
+            fn parallel_sparse_batches_match_serial() {
+                let fixture = common::random_matrix(325, 2049, 513, 0.04);
+                common::batched::check_parallel_batches(&build(&fixture), None, true);
+                common::batched::check_parallel_batches(&build_csr(&fixture), None, true);
             }
 
             #[test]

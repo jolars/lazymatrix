@@ -164,7 +164,15 @@ macro_rules! backend_suite {
             fn parallel_centered_batches_match_serial() {
                 let matrix = Array2::from_shape_fn((1035, 139), |(i, j)| 1e12 + ((i + j) % 17) as f64 / 8.0);
                 let view = matrix.slice(s![1..1034, 1..138;-1]);
-                common::batched::check_parallel_centered_batches(&view);
+                common::batched::check_parallel_batches(&view, Some(1e12), true);
+            }
+
+            #[cfg(feature = "parallel")]
+            #[test]
+            fn parallel_uncentered_batches_match_serial() {
+                let matrix = Array2::from_shape_fn((771, 523), |(i, j)| ((i + j) % 17) as f64 / 8.0);
+                let view = matrix.slice(s![1..770, 1..522;-1]);
+                common::batched::check_parallel_batches(&view, None, false);
             }
 
             #[test]
