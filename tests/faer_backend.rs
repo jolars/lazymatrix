@@ -630,6 +630,11 @@ macro_rules! backend_suite {
                 );
                 let mut matrix = SparseRowMat::new(symbolic, stored);
                 common::check_large_row_fit(&matrix.as_ref());
+                common::check_parallel_row_storage_stats(&matrix);
+                let selected: Vec<_> = (0..n).filter(|i| i % 4 != 1).collect();
+                common::check_parallel_row_storage_stats(&lazymatrix::IndexedRows::new(
+                    &matrix, &selected,
+                ));
                 common::check_parallel_forward::<_, Col<f64>>(&matrix.as_ref());
                 common::check_parallel_forward::<_, Col<f64>>(&matrix.rb_mut());
             }
@@ -650,6 +655,10 @@ macro_rules! backend_suite {
                 let symbolic =
                     SymbolicSparseColMat::new_unsorted_checked(n, p, offsets, None, indices);
                 let csc = SparseColMat::new(symbolic, values);
+                let selected: Vec<_> = (0..n).filter(|i| i % 4 != 1).collect();
+                common::check_parallel_row_storage_stats(&lazymatrix::IndexedRows::new(
+                    &csc, &selected,
+                ));
                 common::check_parallel_scatter::<_, _, Col<f64>>(&csc, &csc.as_ref().transpose());
             }
 

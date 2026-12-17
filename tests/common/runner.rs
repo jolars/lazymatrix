@@ -203,6 +203,64 @@ pub fn parallel_csr_data() -> (usize, usize, Vec<usize>, Vec<usize>, Vec<f64>) {
 }
 
 #[cfg(feature = "parallel")]
+pub fn check_parallel_row_storage_stats<M: ColumnStats<f64> + MatrixShape + Sync>(matrix: &M) {
+    use lazymatrix::{ColumnNormalizationOverrides, Execution};
+
+    let serial = matrix.with_execution(Execution::serial());
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(4)
+        .build()
+        .unwrap()
+        .install(|| {
+            let check = |actual: Vec<f64>, expected: Vec<f64>| {
+                assert_eq!(actual.len(), expected.len());
+                for (a, b) in actual.into_iter().zip(expected) {
+                    if b.is_nan() {
+                        assert!(a.is_nan());
+                    } else if b.is_infinite() {
+                        assert_eq!(a, b);
+                    } else {
+                        approx::assert_relative_eq!(a, b, max_relative = 1e-10, epsilon = 1e-10);
+                    }
+                }
+            };
+            check(matrix.col_means().unwrap(), serial.col_means().unwrap());
+            check(matrix.col_sds(1).unwrap(), serial.col_sds(1).unwrap());
+            check(matrix.col_mins().unwrap(), serial.col_mins().unwrap());
+            check(matrix.col_ranges().unwrap(), serial.col_ranges().unwrap());
+            check(matrix.col_l2().unwrap(), serial.col_l2().unwrap());
+            check(matrix.col_maxabs().unwrap(), serial.col_maxabs().unwrap());
+
+            let recipe = ColumnNormalization::standardize();
+            let got = recipe.fit(matrix).unwrap();
+            let expected = recipe.fit(&serial).unwrap();
+            check(
+                got.centers().unwrap().to_vec(),
+                expected.centers().unwrap().to_vec(),
+            );
+            check(
+                got.scales().unwrap().to_vec(),
+                expected.scales().unwrap().to_vec(),
+            );
+
+            let centers: Vec<_> = (0..matrix.ncols()).map(|j| (j % 7) as f64 / 8.0).collect();
+            let overrides = ColumnNormalizationOverrides {
+                centers: Some(&centers),
+                scales: None,
+            };
+            for scale in [Scaling::L1, Scaling::L2, Scaling::MaxAbs] {
+                let recipe = ColumnNormalization::new(Centering::None, scale);
+                let got = recipe.fit_with_overrides(matrix, overrides).unwrap();
+                let expected = recipe.fit_with_overrides(&serial, overrides).unwrap();
+                check(
+                    got.scales().unwrap().to_vec(),
+                    expected.scales().unwrap().to_vec(),
+                );
+            }
+        });
+}
+
+#[cfg(feature = "parallel")]
 pub fn parallel_scatter_data() -> (usize, usize, Vec<usize>, Vec<usize>, Vec<f64>) {
     let (n, p) = (2049, 512);
     let mut offsets = vec![0];

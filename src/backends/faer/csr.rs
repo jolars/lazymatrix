@@ -352,9 +352,17 @@ pub(super) fn try_parallel_forward<F: Scalar + Send + Sync>(
 impl_products!(SparseRowMat<usize, F>);
 impl_products!(SparseRowMatRef<'_, usize, F>);
 impl_products!(SparseRowMatMut<'_, usize, F>);
-crate::csr_stats::impl_column_stats!(SparseRowMat<usize, F>);
-crate::csr_stats::impl_column_stats!(SparseRowMatRef<'_, usize, F>);
-crate::csr_stats::impl_column_stats!(SparseRowMatMut<'_, usize, F>);
+macro_rules! impl_stats {
+    ($matrix:ty) => {
+        crate::csr_stats::impl_column_stats!($matrix, self, self.symbolic().compute_nnz(), i, {
+            let symbolic = self.symbolic();
+            symbolic.row_nnz().is_none().then(|| symbolic.row_ptr()[i])
+        });
+    };
+}
+impl_stats!(SparseRowMat<usize, F>);
+impl_stats!(SparseRowMatRef<'_, usize, F>);
+impl_stats!(SparseRowMatMut<'_, usize, F>);
 
 impl<F: Scalar + crate::execution::ParallelData> crate::SubmatrixKernel<F>
     for SparseRowMat<usize, F>

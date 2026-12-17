@@ -60,6 +60,11 @@ macro_rules! backend_suite {
                 let (n, p, offsets, indices, values) = common::parallel_csr_data();
                 let matrix = CsrMatrix::try_from_csr_data(n, p, offsets, indices, values).unwrap();
                 common::check_parallel_forward::<_, DVector<f64>>(&matrix);
+                common::check_parallel_row_storage_stats(&matrix);
+                let selected: Vec<_> = (0..n).filter(|i| i % 4 != 1).collect();
+                common::check_parallel_row_storage_stats(&lazymatrix::IndexedRows::new(
+                    &matrix, &selected,
+                ));
             }
 
             #[cfg(feature = "parallel")]

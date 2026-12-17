@@ -824,6 +824,16 @@ impl<F: Scalar + nalgebra::Scalar, R: Dim, C: Dim, S: RawStorage<F, R, C>>
     }
 
     #[cfg(feature = "parallel")]
+    fn shared_indexed_source<'a>(
+        &'a self,
+    ) -> Option<impl crate::IndexedRowSource<F, Error = std::convert::Infallible> + Sync + 'a>
+    where
+        F: Send + Sync + 'a,
+    {
+        Some(self.columns(0, self.ncols()))
+    }
+
+    #[cfg(feature = "parallel")]
     fn try_parallel_indexed_product<N: Scalar>(
         &self,
         rows: &[usize],

@@ -107,7 +107,7 @@ pub trait RawColumns<F: Scalar>: MatrixShape {
 }
 
 #[cfg(feature = "parallel")]
-struct UnavailableColumns<F>(std::marker::PhantomData<F>);
+pub(super) struct UnavailableColumns<F>(std::marker::PhantomData<F>);
 
 #[cfg(feature = "parallel")]
 impl<F> MatrixShape for UnavailableColumns<F> {

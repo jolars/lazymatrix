@@ -253,7 +253,13 @@ pub(super) fn try_parallel_product<F: Scalar + nalgebra::Scalar + Send + Sync>(
     true
 }
 
-crate::csr_stats::impl_column_stats!(CsrMatrix<F>);
+crate::csr_stats::impl_column_stats!(
+    CsrMatrix<F>,
+    self,
+    self.nnz(),
+    i,
+    Some(self.row_offsets()[i])
+);
 
 impl<F: Scalar + crate::execution::ParallelData> crate::SubmatrixKernel<F> for CsrMatrix<F> {
     crate::submatrix_weighted::in_memory_gram!(self, self);

@@ -28,6 +28,39 @@ pub trait IndexedRowSource<F: Scalar>: MatrixShape + MatrixErrorType {
         visit: impl FnMut(usize, usize, F),
     ) -> Result<(), Self::Error>;
 
+    /// Borrow an in-memory row source for independent worker ranges.
+    ///
+    /// The view must retain source row coordinates and support reading selected
+    /// rows without scanning unrelated rows. Fallible or column-oriented
+    /// sources can use the default.
+    #[doc(hidden)]
+    #[cfg(feature = "parallel")]
+    fn shared_indexed_source<'a>(
+        &'a self,
+    ) -> Option<impl IndexedRowSource<F, Error = std::convert::Infallible> + Sync + 'a>
+    where
+        F: Send + Sync + 'a,
+    {
+        None::<UnavailableIndexedSource<F>>
+    }
+
+    /// Borrow an in-memory column-oriented source for independent column scans.
+    #[doc(hidden)]
+    #[cfg(feature = "parallel")]
+    fn shared_indexed_columns<'a>(&'a self) -> Option<impl super::RawColumns<F> + Sync + 'a>
+    where
+        F: Send + Sync + 'a,
+    {
+        None::<super::columns::UnavailableColumns<F>>
+    }
+
+    /// Estimate the number of entries visited when scanning a single row.
+    #[doc(hidden)]
+    #[cfg(feature = "parallel")]
+    fn indexed_row_work(&self, _row: usize) -> usize {
+        self.ncols()
+    }
+
     /// Try an in-memory parallel product over the selected rows.
     /// Return false without writing when the serial traversal should run.
     #[doc(hidden)]
@@ -48,6 +81,36 @@ pub trait IndexedRowSource<F: Scalar>: MatrixShape + MatrixErrorType {
     }
 }
 
+#[cfg(feature = "parallel")]
+struct UnavailableIndexedSource<F>(std::marker::PhantomData<F>);
+
+#[cfg(feature = "parallel")]
+impl<F> MatrixShape for UnavailableIndexedSource<F> {
+    fn nrows(&self) -> usize {
+        0
+    }
+
+    fn ncols(&self) -> usize {
+        0
+    }
+}
+
+#[cfg(feature = "parallel")]
+impl<F> MatrixErrorType for UnavailableIndexedSource<F> {
+    type Error = std::convert::Infallible;
+}
+
+#[cfg(feature = "parallel")]
+impl<F: Scalar> IndexedRowSource<F> for UnavailableIndexedSource<F> {
+    fn for_each_indexed_entry(
+        &self,
+        _: &[usize],
+        _: impl FnMut(usize, usize, F),
+    ) -> Result<(), Self::Error> {
+        unreachable!("no shared indexed source is available")
+    }
+}
+
 impl<F: Scalar, M: IndexedRowSource<F> + ?Sized> IndexedRowSource<F> for &M {
     const IS_DENSE: bool = M::IS_DENSE;
 
@@ -57,6 +120,29 @@ impl<F: Scalar, M: IndexedRowSource<F> + ?Sized> IndexedRowSource<F> for &M {
         visit: impl FnMut(usize, usize, F),
     ) -> Result<(), Self::Error> {
         (**self).for_each_indexed_entry(rows, visit)
+    }
+
+    #[cfg(feature = "parallel")]
+    fn shared_indexed_source<'a>(
+        &'a self,
+    ) -> Option<impl IndexedRowSource<F, Error = std::convert::Infallible> + Sync + 'a>
+    where
+        F: Send + Sync + 'a,
+    {
+        (**self).shared_indexed_source()
+    }
+
+    #[cfg(feature = "parallel")]
+    fn shared_indexed_columns<'a>(&'a self) -> Option<impl crate::RawColumns<F> + Sync + 'a>
+    where
+        F: Send + Sync + 'a,
+    {
+        (**self).shared_indexed_columns()
+    }
+
+    #[cfg(feature = "parallel")]
+    fn indexed_row_work(&self, row: usize) -> usize {
+        (**self).indexed_row_work(row)
     }
 
     #[cfg(feature = "parallel")]
@@ -85,6 +171,29 @@ impl<F: Scalar, M: IndexedRowSource<F> + ?Sized> IndexedRowSource<F> for &mut M 
         visit: impl FnMut(usize, usize, F),
     ) -> Result<(), Self::Error> {
         (**self).for_each_indexed_entry(rows, visit)
+    }
+
+    #[cfg(feature = "parallel")]
+    fn shared_indexed_source<'a>(
+        &'a self,
+    ) -> Option<impl IndexedRowSource<F, Error = std::convert::Infallible> + Sync + 'a>
+    where
+        F: Send + Sync + 'a,
+    {
+        (**self).shared_indexed_source()
+    }
+
+    #[cfg(feature = "parallel")]
+    fn shared_indexed_columns<'a>(&'a self) -> Option<impl crate::RawColumns<F> + Sync + 'a>
+    where
+        F: Send + Sync + 'a,
+    {
+        (**self).shared_indexed_columns()
+    }
+
+    #[cfg(feature = "parallel")]
+    fn indexed_row_work(&self, row: usize) -> usize {
+        (**self).indexed_row_work(row)
     }
 
     #[cfg(feature = "parallel")]

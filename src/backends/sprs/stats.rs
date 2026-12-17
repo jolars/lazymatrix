@@ -4,7 +4,7 @@ use sprs::{CsMatBase, CsMatViewI, SpIndex};
 
 use crate::backends::support::{max_or_nan, min_or_nan, range_or_nan};
 use crate::execution::ParallelData;
-use crate::{ColumnStats, Scalar};
+use crate::{ColumnStats, Scalar, Scaling};
 
 fn quantiles<F: Scalar, I: SpIndex, Iptr: SpIndex>(
     matrix: CsMatViewI<'_, F, I, Iptr>,
@@ -31,17 +31,42 @@ fn quantiles<F: Scalar, I: SpIndex, Iptr: SpIndex>(
 
 // CSR accumulates all columns in one scan; CSC reduces independent borrowed
 // slices without allocating a converted sparse matrix.
+#[cfg(feature = "parallel")]
+impl<F: Scalar, I: SpIndex, Iptr: SpIndex> crate::csr_stats::Source<F>
+    for CsMatViewI<'_, F, I, Iptr>
+{
+    type Index = I;
+    const CANONICAL: bool = true;
+
+    fn row(&self, i: usize) -> (&[I], &[F]) {
+        self.outer_view(i).unwrap().into_raw_storage()
+    }
+
+    fn index(i: I) -> usize {
+        i.index()
+    }
+
+    fn stored_entries(&self) -> usize {
+        self.nnz()
+    }
+
+    fn occupied_offset(&self, i: usize) -> Option<usize> {
+        Some(self.indptr().index(i).index())
+    }
+}
+
 fn reduce_columns<F, I, Iptr, T>(
     matrix: CsMatViewI<'_, F, I, Iptr>,
     init: impl Fn(usize) -> T + ParallelData,
     fold: impl Fn(usize, T, F) -> T + ParallelData,
+    _merge: Option<fn(T, T) -> T>,
     finish: impl Fn(usize, T, usize) -> F + ParallelData,
 ) -> Vec<F>
 where
     F: Scalar + ParallelData,
     I: SpIndex,
     Iptr: SpIndex,
-    T: Copy,
+    T: Copy + ParallelData,
 {
     if matrix.is_csc() {
         let reduce = |j| {
@@ -60,6 +85,19 @@ where
         #[cfg(not(feature = "parallel"))]
         (0..matrix.cols()).map(reduce).collect()
     } else {
+        #[cfg(feature = "parallel")]
+        if let Some(merge) = _merge {
+            if let Some((states, counts)) =
+                crate::csr_stats::try_parallel(&matrix, &init, &fold, merge)
+            {
+                return states
+                    .into_iter()
+                    .zip(counts)
+                    .enumerate()
+                    .map(|(j, (state, count))| finish(j, state, matrix.rows() - count))
+                    .collect();
+            }
+        }
         let mut states: Vec<_> = (0..matrix.cols()).map(&init).collect();
         let mut counts = vec![0; matrix.cols()];
         for row in matrix.outer_iterator() {
@@ -96,8 +134,12 @@ where
         };
 
         spec.scale.validate_quantile_range();
-        if self.is_csr()
-            || execution.is_serial()
+        if self.is_csr() {
+            return crate::execution::with_serial_scope(execution, || {
+                self.normalization_stats(spec)
+            });
+        }
+        if execution.is_serial()
             || crate::execution::serial_requested()
             || self.nnz() < fit_minimum(spec)
             || self.cols() < 2
@@ -123,6 +165,13 @@ where
         &self,
         spec: crate::ColumnNormalization,
     ) -> Result<crate::ColumnNormalizationStats<F>, Self::Error> {
+        if let (true, crate::Centering::Mean, Scaling::Sd { df }) =
+            (self.is_csr(), spec.center, spec.scale)
+        {
+            let means = self.col_means()?;
+            let scales = sds_with_means(self.view(), df, &means);
+            return Ok((Some(means), Some(scales)));
+        }
         crate::quantiles::fit(self, spec, |request| Ok(quantiles(self.view(), request)))
     }
 
@@ -183,6 +232,11 @@ where
             #[cfg(not(feature = "parallel"))]
             return Ok((0..matrix.cols()).map(reduce).collect());
         }
+        #[cfg(feature = "parallel")]
+        if let Some(means) = crate::csr_stats::try_means(&self.view()) {
+            return Ok(means);
+        }
+        let nrows = self.rows();
         Ok(reduce_columns(
             self.view(),
             |_| crate::column_stats::ColumnMean::new(),
@@ -190,29 +244,13 @@ where
                 mean.add(value);
                 mean
             },
+            None,
             |_, mean, missing| mean.finish(nrows, missing),
         ))
     }
 
     fn col_sds(&self, df: usize) -> Result<Vec<F>, Self::Error> {
-        let means = self.col_means()?;
-        let n = crate::normalization::sd_divisor::<F>(self.rows(), df);
-        Ok(reduce_columns(
-            self.view(),
-            |_| F::zero(),
-            |j, sum, v| {
-                let delta = v - means[j];
-                sum + delta * delta
-            },
-            |j, sum, missing| {
-                let implicit = if missing == 0 {
-                    F::zero()
-                } else {
-                    F::from_usize(missing).unwrap() * means[j] * means[j]
-                };
-                ((sum + implicit) / n).sqrt()
-            },
-        ))
+        Ok(sds_with_means(self.view(), df, &self.col_means()?))
     }
 
     fn col_mins(&self) -> Result<Vec<F>, Self::Error> {
@@ -220,6 +258,7 @@ where
             self.view(),
             |_| None,
             |_, minimum: Option<F>, v| Some(min_or_nan(minimum.into_iter().chain([v]))),
+            Some(crate::csr_stats::merge_min),
             |_, minimum, missing| {
                 min_or_nan(
                     minimum
@@ -243,6 +282,7 @@ where
                     Some((lo, hi)) => (lo.min(v), hi.max(v)),
                 })
             },
+            Some(crate::csr_stats::merge_extrema),
             |_, extrema, missing| {
                 range_or_nan(
                     extrema
@@ -259,6 +299,7 @@ where
             self.view(),
             |_| F::zero(),
             |_, maximum, v| max_or_nan([maximum, v.abs()].into_iter()),
+            Some(|a, b| max_or_nan([a, b].into_iter())),
             |_, maximum, _| maximum,
         ))
     }
@@ -268,6 +309,7 @@ where
             self.view(),
             |_| F::zero(),
             |_, sum, v| sum + v.abs(),
+            Some(|a, b| a + b),
             |_, sum, _| sum,
         ))
     }
@@ -277,6 +319,7 @@ where
             self.view(),
             |_| F::zero(),
             |_, sum, v| sum + v * v,
+            Some(|a, b| a + b),
             |_, sum, _| sum.sqrt(),
         ))
     }
@@ -291,6 +334,7 @@ where
             self.view(),
             |_| F::zero(),
             |j, sum, v| sum + (v - centers[j]).abs(),
+            Some(|a, b| a + b),
             |j, sum, missing| {
                 if missing == 0 {
                     sum
@@ -314,6 +358,7 @@ where
                 let delta = v - centers[j];
                 sum + delta * delta
             },
+            Some(|a, b| a + b),
             |j, sum, missing| {
                 let implicit = if missing == 0 {
                     F::zero()
@@ -335,6 +380,7 @@ where
             self.view(),
             |_| F::zero(),
             |j, maximum, v| max_or_nan([maximum, (v - centers[j]).abs()].into_iter()),
+            Some(|a, b| max_or_nan([a, b].into_iter())),
             |j, maximum, missing| {
                 max_or_nan(
                     std::iter::once(maximum).chain((missing > 0).then_some(centers[j].abs())),
@@ -342,4 +388,29 @@ where
             },
         ))
     }
+}
+
+fn sds_with_means<F: Scalar + ParallelData, I: SpIndex, Iptr: SpIndex>(
+    matrix: CsMatViewI<'_, F, I, Iptr>,
+    df: usize,
+    means: &[F],
+) -> Vec<F> {
+    let n = crate::normalization::sd_divisor::<F>(matrix.rows(), df);
+    reduce_columns(
+        matrix,
+        |_| F::zero(),
+        |j, sum, v| {
+            let delta = v - means[j];
+            sum + delta * delta
+        },
+        Some(|a, b| a + b),
+        |j, sum, missing| {
+            let implicit = if missing == 0 {
+                F::zero()
+            } else {
+                F::from_usize(missing).unwrap() * means[j] * means[j]
+            };
+            ((sum + implicit) / n).sqrt()
+        },
+    )
 }

@@ -73,6 +73,31 @@ mod streaming {
             }
         }
 
+        #[cfg(all(
+            feature = "parallel",
+            any(feature = "faer_all", feature = "nalgebra_all", feature = "sprs_all")
+        ))]
+        pub(crate) fn total(self) -> F {
+            self.sum
+        }
+
+        #[cfg(all(
+            feature = "parallel",
+            any(feature = "faer_all", feature = "nalgebra_all", feature = "sprs_all")
+        ))]
+        pub(crate) fn merge(self, other: Self) -> Self {
+            let constant = match (self.constant, other.constant) {
+                (Constant::Empty, other) => other,
+                (this, Constant::Empty) => this,
+                (Constant::Value(a), Constant::Value(b)) if a == b => Constant::Value(a),
+                _ => Constant::Varies,
+            };
+            Self {
+                sum: self.sum + other.sum,
+                constant,
+            }
+        }
+
         pub(crate) fn finish(self, nrows: usize, missing: usize) -> F {
             match self.constant {
                 Constant::Value(value) if missing == 0 && value.is_finite() => F::zero() + value,

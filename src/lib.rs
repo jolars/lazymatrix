@@ -727,7 +727,7 @@ mod column_selection;
 mod column_stats;
 #[cfg(any(feature = "faer_all", feature = "nalgebra_all"))]
 mod csc_stats;
-#[cfg(any(feature = "faer_all", feature = "nalgebra_all"))]
+#[cfg(any(feature = "faer_all", feature = "nalgebra_all", feature = "sprs_all"))]
 mod csr_stats;
 #[cfg(any(
     feature = "faer_all",

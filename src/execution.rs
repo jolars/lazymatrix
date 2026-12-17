@@ -121,6 +121,37 @@ impl<F: Scalar, M: IndexedRowSource<F> + ?Sized> IndexedRowSource<F> for WithExe
     }
 
     #[cfg(feature = "parallel")]
+    fn shared_indexed_source<'a>(
+        &'a self,
+    ) -> Option<impl IndexedRowSource<F, Error = std::convert::Infallible> + Sync + 'a>
+    where
+        F: Send + Sync + 'a,
+    {
+        if self.execution.is_serial() {
+            None
+        } else {
+            self.inner.shared_indexed_source()
+        }
+    }
+
+    #[cfg(feature = "parallel")]
+    fn shared_indexed_columns<'a>(&'a self) -> Option<impl crate::RawColumns<F> + Sync + 'a>
+    where
+        F: Send + Sync + 'a,
+    {
+        if self.execution.is_serial() {
+            None
+        } else {
+            self.inner.shared_indexed_columns()
+        }
+    }
+
+    #[cfg(feature = "parallel")]
+    fn indexed_row_work(&self, row: usize) -> usize {
+        self.inner.indexed_row_work(row)
+    }
+
+    #[cfg(feature = "parallel")]
     fn try_parallel_indexed_product<N: Scalar>(
         &self,
         rows: &[usize],

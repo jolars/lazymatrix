@@ -117,6 +117,52 @@ fn parallel_csr_forward_matches_serial_for_sliced_rows() {
     let matrix = CsMat::new((n, p), offsets, indices, values);
     let sliced = SprsCsr::try_new(matrix.slice_outer(1..n - 1)).unwrap();
     common::check_parallel_forward::<_, Vec<f64>>(&sliced);
+    common::check_parallel_row_storage_stats(&sliced);
+    let selected: Vec<_> = (0..n - 2).filter(|i| i % 4 != 1).collect();
+    common::check_parallel_row_storage_stats(&lazymatrix::IndexedRows::new(&sliced, &selected));
+}
+
+#[cfg(feature = "parallel")]
+#[test]
+fn parallel_csr_means_preserve_overflow_and_cancellation() {
+    use lazymatrix::{ColumnStats, Execution, MatrixShape};
+
+    let (n, p) = (4096, 65);
+    let mut dense = TriMat::new((n, p));
+    for i in 0..n {
+        for j in 0..p {
+            let entry = match j {
+                0 => 0.125,
+                1 => [-f64::MAX, f64::MAX][i % 2],
+                2 => [1e16, -1e16, 1.0][i % 3],
+                3 => f64::MAX,
+                4 => [f64::INFINITY, f64::NEG_INFINITY][i % 2],
+                _ => -2.0,
+            };
+            dense.add_triplet(i, j, entry);
+        }
+    }
+    let csr = dense.to_csr::<usize>();
+    let serial = (&csr).with_execution(Execution::serial());
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(4)
+        .build()
+        .unwrap()
+        .install(|| {
+            let expected = serial.col_means().unwrap();
+            let actual = csr.col_means().unwrap();
+            for (&a, &b) in actual.iter().zip(&expected) {
+                if b.is_nan() {
+                    assert!(a.is_nan());
+                } else {
+                    assert_eq!(a.to_bits(), b.to_bits());
+                }
+            }
+            assert_eq!(actual[0], 0.125);
+            assert_eq!(actual[1], 0.0);
+            assert_eq!(actual[3], f64::MAX);
+            assert_eq!(&csr.col_ranges().unwrap()[5..], &[0.0; 60]);
+        });
 }
 
 #[cfg(feature = "parallel")]

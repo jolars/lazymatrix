@@ -33,9 +33,12 @@ mod stats;
 /// per scan.
 /// With `parallel`, large products with contiguous input and output can split
 /// dense outputs, CSR forward outputs, or CSC transpose outputs across workers.
-/// Statistics use O(ncols) state in addition to traversal scratch. SD uses two
-/// scans; quantiles use exact, data-dependent repeated scans, sharing scans for
-/// median and quantile range in [`crate::ColumnStats::normalization_stats`].
+/// Statistics use O(ncols) state in addition to traversal scratch. With
+/// `parallel`, large in-memory reductions can split dense and CSR scans by row
+/// or CSC scans by column, with a fixed cap on concurrent working buffers.
+/// Standard deviation uses two scans. Exact quantiles use data-dependent serial
+/// scans, sharing scans for median and quantile range in
+/// [`crate::ColumnStats::normalization_stats`].
 ///
 /// [`RawColumns`] is available only if the source naturally borrows columns.
 /// Creating a filtered column allocates nothing; each traversal scans the

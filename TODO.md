@@ -245,11 +245,12 @@ assuming full API or numerical parity.
   override paths that bypass the combined fitting hook. See the
   [parallel fitting benchmarks](benches/parallel_fitting.md).
 
-- [ ] Assess parallel column statistics on CSR and indexed rows. Compare row
+- [x] Assess parallel column statistics on CSR and indexed rows. Compare row
   partitions with mergeable summaries while respecting the CSR O(ncols)
   workspace contract. Preserve coalesced duplicates, implicit zeros, and
   stable centered statistics. Measure exact streaming quantiles separately
-  because they revisit the selected storage.
+  because they revisit the selected storage. See the
+  [CSR and indexed-row column statistics benchmarks](benches/parallel_column_stats.md).
 
 - [ ] Carry execution policy through row normalization and ordered chains. Look
   for independent work within a stage during fitting and in vector, batched,

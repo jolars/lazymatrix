@@ -33,17 +33,7 @@ pub(crate) fn map_ranges<T: Send>(
     cost: impl Fn(usize) -> usize,
     run: impl Fn(Range<usize>) -> T + Sync,
 ) -> Option<Vec<T>> {
-    if lanes < 2 || work.entries < work.minimum || serial_requested() {
-        return None;
-    }
-    let workers = rayon::current_num_threads()
-        .min(8)
-        .min(lanes)
-        .min(work.entries.div_ceil(work.minimum / 2))
-        .min(SCRATCH_BYTES / work.scratch_per_worker.max(1));
-    if workers < 2 {
-        return None;
-    }
+    let workers = worker_count(lanes, &work)?;
 
     let total = cost(lanes);
     let mut ranges = Vec::with_capacity(workers);
@@ -64,12 +54,57 @@ pub(crate) fn map_ranges<T: Send>(
         start = lo;
     }
     ranges.push(start..lanes);
-    Some(
-        ranges
-            .into_par_iter()
-            .map(|range| crate::execution::with_serial_scope(&Execution::serial(), || run(range)))
-            .collect(),
-    )
+    Some(run_ranges(ranges, run))
+}
+
+fn worker_count(lanes: usize, work: &Work) -> Option<usize> {
+    if lanes < 2 || work.entries < work.minimum || serial_requested() {
+        return None;
+    }
+    let workers = rayon::current_num_threads()
+        .min(8)
+        .min(lanes)
+        .min(work.entries.div_ceil(work.minimum / 2))
+        .min(SCRATCH_BYTES / work.scratch_per_worker.max(1));
+    (workers > 1).then_some(workers)
+}
+
+fn run_ranges<T: Send>(
+    ranges: Vec<Range<usize>>,
+    run: impl Fn(Range<usize>) -> T + Sync,
+) -> Vec<T> {
+    ranges
+        .into_par_iter()
+        .map(|range| crate::execution::with_serial_scope(&Execution::serial(), || run(range)))
+        .collect()
+}
+
+pub(crate) fn map_row_ranges<T: Send>(
+    rows: usize,
+    work: Work,
+    stored_in_row: impl Fn(usize) -> usize,
+    run: impl Fn(Range<usize>) -> T + Sync,
+) -> Option<Vec<T>> {
+    let workers = worker_count(rows, &work)?;
+    // Walk selected rows once to find the cuts without a prefix buffer.
+    let target = work.entries.saturating_add(rows) / workers;
+    let mut ranges = Vec::with_capacity(workers);
+    let mut start = 0;
+    let mut end = 0;
+    let mut cumulative = 0usize;
+    for job in 1..workers {
+        let last = rows - (workers - job);
+        while end < last && (end == start || cumulative < target * job) {
+            cumulative = cumulative
+                .saturating_add(stored_in_row(end))
+                .saturating_add(1);
+            end += 1;
+        }
+        ranges.push(start..end);
+        start = end;
+    }
+    ranges.push(start..rows);
+    Some(run_ranges(ranges, run))
 }
 
 #[cfg(any(feature = "faer_all", feature = "nalgebra_all", feature = "sprs_all"))]

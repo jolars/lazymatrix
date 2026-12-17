@@ -18,8 +18,11 @@ use crate::{Centering, ColumnNormalization, ColumnNormalizationStats, QuantileRa
 /// propagates through every statistic. Each method returns the backend error if
 /// reading or decoding the data fails.
 ///
-/// With `parallel`, the dense, CSC and sprs adapters require `Send + Sync`
-/// scalars. Large dense and CSC reductions can run on independent columns.
+/// With `parallel`, the in-memory adapters and [`crate::IndexedRows`] require
+/// `Send + Sync` scalars. Large reductions can split dense and CSC matrices by
+/// column or CSR matrices by row. CSR workers merge per-column summaries before
+/// accounting for implicit zeros. Floating-point sums can round differently
+/// when workers group the summands differently.
 /// Custom backends can override [`Self::normalization_stats_with_execution`]
 /// to schedule work while respecting the caller's execution policy.
 pub trait ColumnStats<F: Scalar>: MatrixErrorType {
@@ -62,9 +65,9 @@ pub trait ColumnStats<F: Scalar>: MatrixErrorType {
     /// interpolation between opposite infinities produces `NaN`.
     ///
     /// Dense and CSC backends sort one working column per worker. CSR and Zarr
-    /// backends use exact repeated scans with O(ncols) state; their scan counts
-    /// depend on the values. [`crate::IndexedRows`] uses repeated scans for all
-    /// storage orientations. Sparse duplicates are summed before selection, and
+    /// backends use exact, serial repeated scans with O(ncols) state. Their scan
+    /// counts depend on the values. [`crate::IndexedRows`] uses serial repeated
+    /// scans for all storage orientations. Sparse duplicates are summed before selection, and
     /// implicit zeros contribute to the ranks without being materialized.
     fn col_medians(&self) -> Result<Vec<F>, Self::Error>;
 

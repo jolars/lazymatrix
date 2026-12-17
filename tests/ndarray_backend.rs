@@ -83,6 +83,17 @@ macro_rules! backend_suite {
 
             #[cfg(feature = "parallel")]
             #[test]
+            fn parallel_dense_indexed_column_stats_match_serial() {
+                let matrix = Array2::from_shape_fn((4096, 129), |(i, j)| {
+                    1e12 + ((i + j) % 17) as f64
+                });
+                let rows: Vec<_> = (0..matrix.nrows()).filter(|i| i % 4 != 1).collect();
+                let view = lazymatrix::IndexedRows::new(matrix.slice(s![..;-1, ..;-1]), &rows);
+                common::check_parallel_row_storage_stats(&view);
+            }
+
+            #[cfg(feature = "parallel")]
+            #[test]
             fn parallel_row_major_products_match_serial() {
                 use lazymatrix::{Execution, MatVecScaledInto, MatrixShape};
 

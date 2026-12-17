@@ -84,6 +84,16 @@ macro_rules! dense_source {
             }
 
             #[cfg(feature = "parallel")]
+            fn shared_indexed_source<'a>(
+                &'a self,
+            ) -> Option<impl crate::IndexedRowSource<F, Error = std::convert::Infallible> + Sync + 'a>
+            where
+                F: Send + Sync + 'a,
+            {
+                Some(self.as_ref().as_dyn_stride())
+            }
+
+            #[cfg(feature = "parallel")]
             fn try_parallel_indexed_product<N: crate::Scalar>(
                 &self,
                 rows: &[usize],
@@ -114,8 +124,24 @@ macro_rules! dense_source {
 pub(crate) use dense_source;
 
 #[cfg(any(feature = "faer_all", feature = "nalgebra_all"))]
+macro_rules! indexed_columns {
+    (true) => {
+        #[cfg(feature = "parallel")]
+        fn shared_indexed_columns<'a>(&'a self) -> Option<impl crate::RawColumns<F> + Sync + 'a>
+        where
+            F: Send + Sync + 'a,
+        {
+            crate::RawColumns::shared_columns(self)
+        }
+    };
+    (false) => {};
+}
+#[cfg(any(feature = "faer_all", feature = "nalgebra_all"))]
+pub(crate) use indexed_columns;
+
+#[cfg(any(feature = "faer_all", feature = "nalgebra_all"))]
 macro_rules! sparse_source {
-    ($matrix:ty, $csc:expr, $borrow:path) => {
+    ($matrix:ty, $csc:tt, $borrow:path) => {
         impl<F: crate::Scalar> crate::IndexedRowSource<F> for $matrix {
             fn for_each_indexed_entry(
                 &self,
@@ -135,6 +161,23 @@ macro_rules! sparse_source {
                     visit,
                 );
                 Ok(())
+            }
+
+            crate::indexed_rows_kernels::indexed_columns!($csc);
+
+            #[cfg(feature = "parallel")]
+            fn shared_indexed_source<'a>(
+                &'a self,
+            ) -> Option<impl crate::IndexedRowSource<F, Error = std::convert::Infallible> + Sync + 'a>
+            where
+                F: Send + Sync + 'a,
+            {
+                (!$csc).then_some(self)
+            }
+
+            #[cfg(feature = "parallel")]
+            fn indexed_row_work(&self, row: usize) -> usize {
+                if $csc { crate::MatrixShape::ncols(self) } else { $borrow(self, row).0.len() }
             }
 
             #[cfg(feature = "parallel")]

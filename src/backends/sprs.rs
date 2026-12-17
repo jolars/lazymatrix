@@ -736,6 +736,29 @@ where
     }
 
     #[cfg(feature = "parallel")]
+    fn shared_indexed_source<'a>(
+        &'a self,
+    ) -> Option<impl crate::IndexedRowSource<F, Error = std::convert::Infallible> + Sync + 'a>
+    where
+        F: Send + Sync + 'a,
+    {
+        self.is_csr().then(|| self.view())
+    }
+
+    #[cfg(feature = "parallel")]
+    fn shared_indexed_columns<'a>(&'a self) -> Option<impl crate::RawColumns<F> + Sync + 'a>
+    where
+        F: Send + Sync + 'a,
+    {
+        SprsCsc::try_new(self.view()).ok()
+    }
+
+    #[cfg(feature = "parallel")]
+    fn indexed_row_work(&self, row: usize) -> usize {
+        self.indptr().outer_inds_sz(row).len()
+    }
+
+    #[cfg(feature = "parallel")]
     fn try_parallel_indexed_product<N: Scalar>(
         &self,
         rows: &[usize],
@@ -776,6 +799,29 @@ macro_rules! indexed_source {
                 visit: impl FnMut(usize, usize, F),
             ) -> Result<(), Self::Error> {
                 self.as_inner().for_each_indexed_entry(rows, visit)
+            }
+
+            #[cfg(feature = "parallel")]
+            fn shared_indexed_source<'a>(
+                &'a self,
+            ) -> Option<impl crate::IndexedRowSource<F, Error = std::convert::Infallible> + Sync + 'a>
+            where
+                F: Send + Sync + 'a,
+            {
+                self.as_inner().shared_indexed_source()
+            }
+
+            #[cfg(feature = "parallel")]
+            fn shared_indexed_columns<'a>(&'a self) -> Option<impl crate::RawColumns<F> + Sync + 'a>
+            where
+                F: Send + Sync + 'a,
+            {
+                self.as_inner().shared_indexed_columns()
+            }
+
+            #[cfg(feature = "parallel")]
+            fn indexed_row_work(&self, row: usize) -> usize {
+                self.as_inner().indexed_row_work(row)
             }
 
             #[cfg(feature = "parallel")]
