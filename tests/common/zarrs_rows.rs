@@ -197,11 +197,7 @@ fn row_scans_use_outer_shards_and_preserve_missing_subchunks() {
         values[0] = 3.;
         store_chunk(&array, &[1, 1], &values).unwrap();
         array.store_metadata().unwrap();
-        let store = Arc::new(TrackedStore {
-            inner,
-            keys: Mutex::new(Vec::new()),
-            fail_after: AtomicUsize::new(usize::MAX),
-        });
+        let store = Arc::new(TrackedStore::new(inner));
         let array = Array::open(store.clone(), "/row-shards").unwrap();
         store.reset();
         let matrix = ZarrMatrix::<_, f64>::try_new(array).unwrap();

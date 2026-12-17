@@ -8,8 +8,9 @@ use std::ops::Range;
 /// [`Execution::default()`](Default::default) lets eligible kernels use the
 /// active Rayon pool when the `parallel` feature is enabled. [`Self::serial`]
 /// keeps that work on the calling thread. Automatic execution uses Rayon's
-/// global pool outside a caller-provided pool. BLAS providers and custom
-/// backends control their own threading.
+/// global pool outside a caller-provided pool. Eligible Zarr scans can use a
+/// scoped reader thread. BLAS providers and custom backends control their own
+/// threading.
 ///
 /// Attach the setting before fitting to use it for both fitting and products.
 ///
@@ -222,7 +223,9 @@ impl<M: ReadBlock<F> + ?Sized, F: Scalar> ReadBlock<F> for WithExecution<M> {
         columns: Range<usize>,
         buffer: &'buf mut [F],
     ) -> Result<DenseBlock<'buf, F>, Self::Error> {
-        self.inner.read_block(rows, columns, buffer)
+        with_serial_scope(&self.execution, || {
+            self.inner.read_block(rows, columns, buffer)
+        })
     }
 }
 

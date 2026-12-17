@@ -11,13 +11,17 @@ impl From<ArrayError> for ZarrMatrixError {
     }
 }
 
-impl<S: ReadableStorageTraits + ?Sized + 'static, F: Scalar + ElementOwned> ZarrArray<F>
-    for Array<S>
+impl<
+    S: ReadableStorageTraits + ?Sized + 'static,
+    F: Scalar + ElementOwned + crate::execution::ParallelData,
+> ZarrArray<F> for Array<S>
 {
 }
 
-impl<S: ReadableStorageTraits + ?Sized + 'static, F: Scalar + ElementOwned> private::ArrayRead<F>
-    for Array<S>
+impl<
+    S: ReadableStorageTraits + ?Sized + 'static,
+    F: Scalar + ElementOwned + crate::execution::ParallelData,
+> private::ArrayRead<F> for Array<S>
 {
     type ReadOptions = CodecOptions;
 
@@ -75,5 +79,16 @@ impl<S: ReadableStorageTraits + ?Sized + 'static, F: Scalar + ElementOwned> priv
         options: &Self::ReadOptions,
     ) -> Result<Vec<F>, ZarrMatrixError> {
         Ok(read_chunk(self, indices, options)?)
+    }
+    #[cfg(all(feature = "parallel", not(target_family = "wasm")))]
+    fn start_reader<'scope, 'env>(
+        &'env self,
+        scope: &'scope std::thread::Scope<'scope, 'env>,
+        selection: &'env crate::backends::zarrs::scan::Selection,
+    ) -> Option<crate::backends::zarrs::scan::ChunkReceiver<F>>
+    where
+        F: 'env,
+    {
+        crate::backends::zarrs::scan::start_reader(self, scope, selection)
     }
 }

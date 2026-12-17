@@ -2,9 +2,9 @@
 
 ## Out-of-core storage
 
-- [ ] Measure cold-I/O throughput and peak memory on larger-than-RAM inputs
-  before adding chunk caching, prefetching, async reads, or stricter
-  budgets.
+- [x] Measure cold-I/O throughput and peak memory with a filesystem array
+  larger than the scan's memory budget. See the
+  [Zarr scan measurements](benches/zarr_read_overlap.md).
 
 ## Normalization methods
 
@@ -264,10 +264,11 @@ assuming full API or numerical parity.
   sparse-to-dense conversion and the bandwidth cost of writing the result.
   See the [eager conversion benchmarks](benches/parallel_eager.md).
 
-- [ ] Evaluate overlapping computation with serial Zarr reads after the
+- [x] Evaluate overlapping computation with serial Zarr reads after the
   [out-of-core measurements](#out-of-core-storage). Bound decoded data and
   codec scratch by chunk or outer-shard size. Preserve selected reads, fill
-  values, edge handling, and backend error behavior.
+  values, edge handling, and backend error behavior. See the
+  [overlap benchmarks](benches/zarr_read_overlap.md).
 
 - [ ] Use the Rust batched product API for Python's matrix-matrix products and
   evaluate enabling `parallel` in the native extension. Measure ndarray and

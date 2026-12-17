@@ -586,9 +586,11 @@
 //! zero scales with one while preserving nonfinite statistics.
 //!
 //! With `zarrs`, `ZarrMatrix` wraps an opened synchronous array without reading
-//! its chunks. Each product scans chunks serially. Column fitting shares work
-//! through [`ColumnStats::normalization_stats`] and needs at most two scans
-//! without quantiles. Row fitting uses [`RowStats::row_normalization_stats`]
+//! its chunks. Reads and decoding are serial. With `parallel`, eligible scans
+//! can overlap decoding the next chunk with computing on the current chunk.
+//! Column fitting shares work through [`ColumnStats::normalization_stats`]
+//! and needs at most two scans without quantiles.
+//! Row fitting uses [`RowStats::row_normalization_stats`]
 //! with O(nrows) state. Row standardization takes two scans; other row recipes
 //! without quantiles need up to three scans. Exact quantile fitting along either
 //! axis may need many scans. Missing chunks retain fill values, and scans exclude

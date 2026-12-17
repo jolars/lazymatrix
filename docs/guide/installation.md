@@ -56,9 +56,9 @@ with a different policy.
 
 With `parallel`, ordinary fitting can split large scans on dense faer,
 nalgebra, and ndarray matrices and on CSC faer, nalgebra-sparse, and sprs
-matrices. Quantile recipes, CSR fitting, and Zarr scans run serially.
-Large weighted Gram products and dense faer batched products without lazy
-centering can also use Rayon.
+matrices. Large weighted Gram products and dense faer batched products without
+lazy centering can also use Rayon. Eligible Zarr scans can overlap the next
+serial read and decode with computation on the current chunk.
 
 `Execution::default()` selects the same automatic behavior as an unwrapped
 matrix. `Execution::serial()` disables parallel work scheduled by LazyMatrix.

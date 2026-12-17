@@ -3,6 +3,7 @@
 // Each release implements array access from the same compatibility source.
 #![allow(clippy::duplicate_mod)]
 
+mod scan;
 mod stats;
 mod submatrix;
 
@@ -77,6 +78,14 @@ mod private {
             indices: &[u64],
             options: &Self::ReadOptions,
         ) -> Result<Vec<F>, ZarrMatrixError>;
+        #[cfg(all(feature = "parallel", not(target_family = "wasm")))]
+        fn start_reader<'scope, 'env>(
+            &'env self,
+            scope: &'scope std::thread::Scope<'scope, 'env>,
+            selection: &'env super::scan::Selection,
+        ) -> Option<super::scan::ChunkReceiver<F>>
+        where
+            F: 'env;
     }
 }
 
@@ -92,8 +101,8 @@ pub trait ZarrArray<F: Scalar>: private::ArrayRead<F> {}
 /// its storage type. Both supported releases can coexist in the same build.
 ///
 /// Supports `f32` and `f64` elements from synchronous readable stores. Products
-/// and statistics read one chunk at a time in grid order, including fill values
-/// for missing chunks. Allocating products use `Vec<F>`; reusable-output products
+/// and statistics read chunks in grid order, including fill values for missing
+/// chunks. Allocating products use `Vec<F>`; reusable-output products
 /// accept [`VectorView`] and [`VectorViewMut`]. No ndarray feature is required.
 ///
 /// Supports column and row normalization. Row fitting uses O(nrows) state;
@@ -102,9 +111,12 @@ pub trait ZarrArray<F: Scalar>: private::ArrayRead<F> {}
 /// without quantiles take up to three. Working vectors and fitted statistics
 /// occupy O(nrows + ncols) memory. Chunk buffers and codec workspaces depend on the
 /// largest decoded storage chunk (the outer shard for a sharded array). Choose
-/// chunks that fit in RAM: this adapter does not impose a byte budget, cache
-/// chunks, or prefetch data.
-/// The `parallel` feature does not parallelize its scans.
+/// chunks that fit in RAM. With `parallel`, eligible native scans use a scoped
+/// reader to decode the next chunk while the caller processes the current one.
+/// Reads and decoding remain serial, with at most two decoded chunks held at
+/// once. The overlapped path accepts decoded chunks up to 8 MiB each, including
+/// outer shards. Larger chunks use the single-buffer scan.
+/// [`crate::Execution::serial`] keeps reads on the calling thread.
 /// Median and quantile-range fitting use exact repeated scans with O(ncols)
 /// selection state for columns or O(nrows) state for rows. Their scan counts
 /// depend on the values; fitting a median and a quantile range together shares
@@ -209,34 +221,28 @@ impl<A: ZarrArray<F>, F: Scalar> ZarrMatrix<A, F> {
         if self.nrows() == 0 || self.ncols() == 0 {
             return Ok(());
         }
-        let options = A::serial_options();
         let grid = self.array.chunk_grid_shape();
+        #[cfg(all(feature = "parallel", not(target_family = "wasm")))]
+        {
+            let selection = scan::Selection {
+                rows: 0..self.nrows(),
+                columns: 0..self.ncols(),
+                chunks: [0..grid[0], 0..grid[1]],
+            };
+            if let Some(result) = scan::overlap(&self.array, &selection, |chunk| {
+                chunk.visit_values(self.nrows(), self.ncols(), &mut visit);
+            }) {
+                return result;
+            }
+        }
+        let options = A::serial_options();
         for i in 0..grid[0] {
             for j in 0..grid[1] {
-                let indices = [i, j];
-                let chunk_shape = self.array.chunk_shape(&indices)?;
-                let rows =
-                    usize::try_from(chunk_shape[0]).map_err(|_| ZarrMatrixError::SizeOverflow)?;
-                let cols =
-                    usize::try_from(chunk_shape[1]).map_err(|_| ZarrMatrixError::SizeOverflow)?;
-                rows.checked_mul(cols)
-                    .and_then(|n| n.checked_mul(std::mem::size_of::<F>()))
-                    .filter(|&bytes| bytes <= isize::MAX as usize)
-                    .ok_or(ZarrMatrixError::SizeOverflow)?;
-                let origin = self.array.chunk_origin(&indices)?;
-                let row_start =
-                    usize::try_from(origin[0]).map_err(|_| ZarrMatrixError::SizeOverflow)?;
-                let col_start =
-                    usize::try_from(origin[1]).map_err(|_| ZarrMatrixError::SizeOverflow)?;
-                let valid_rows = rows.min(self.nrows().saturating_sub(row_start));
-                let valid_cols = cols.min(self.ncols().saturating_sub(col_start));
-                let values = self.array.read_chunk(&indices, &options)?;
-                // Edge chunks contain padding outside the logical matrix.
-                for row in 0..valid_rows {
-                    for col in 0..valid_cols {
-                        visit(row_start + row, col_start + col, values[row * cols + col]);
-                    }
-                }
+                scan::decode(&self.array, [i, j], &options)?.visit_values(
+                    self.nrows(),
+                    self.ncols(),
+                    &mut visit,
+                );
             }
         }
         Ok(())
@@ -246,46 +252,51 @@ impl<A: ZarrArray<F>, F: Scalar> ZarrMatrix<A, F> {
         &self,
         rows: Range<usize>,
         columns: Range<usize>,
-        mut visit: impl FnMut(usize, usize, &[F]),
+        visit: impl FnMut(usize, usize, &[F]),
     ) -> Result<(), ZarrMatrixError> {
         if rows.is_empty() || columns.is_empty() {
             return Ok(());
         }
-        let [row_chunks, col_chunks] = self.array.chunk_ranges(&rows, &columns)?;
-        let options = A::serial_options();
-        for i in row_chunks {
-            for j in col_chunks.clone() {
-                let indices = [i, j];
-                let chunk_shape = self.array.chunk_shape(&indices)?;
-                let chunk_rows =
-                    usize::try_from(chunk_shape[0]).map_err(|_| ZarrMatrixError::SizeOverflow)?;
-                let chunk_cols =
-                    usize::try_from(chunk_shape[1]).map_err(|_| ZarrMatrixError::SizeOverflow)?;
-                chunk_rows
-                    .checked_mul(chunk_cols)
-                    .and_then(|n| n.checked_mul(std::mem::size_of::<F>()))
-                    .filter(|&bytes| bytes <= isize::MAX as usize)
-                    .ok_or(ZarrMatrixError::SizeOverflow)?;
-                let origin = self.array.chunk_origin(&indices)?;
-                let row_start =
-                    usize::try_from(origin[0]).map_err(|_| ZarrMatrixError::SizeOverflow)?;
-                let col_start =
-                    usize::try_from(origin[1]).map_err(|_| ZarrMatrixError::SizeOverflow)?;
-                let row_end = row_start.saturating_add(chunk_rows).min(rows.end);
-                let col_end = col_start.saturating_add(chunk_cols).min(columns.end);
-                let first_col = col_start.max(columns.start);
-                let values = self.array.read_chunk(&indices, &options)?;
-                for row in row_start.max(rows.start)..row_end {
-                    let source = (row - row_start) * chunk_cols + first_col - col_start;
-                    visit(
-                        row,
-                        first_col,
-                        &values[source..source + col_end - first_col],
-                    );
-                }
-            }
+        let chunks = self.array.chunk_ranges(&rows, &columns)?;
+        self.scan_rows(
+            scan::Selection {
+                rows,
+                columns,
+                chunks,
+            },
+            visit,
+        )
+    }
+
+    fn for_each_row(&self, visit: impl FnMut(usize, usize, &[F])) -> Result<(), ZarrMatrixError> {
+        if self.nrows() == 0 || self.ncols() == 0 {
+            return Ok(());
         }
-        Ok(())
+        let grid = self.array.chunk_grid_shape();
+        self.scan_rows(
+            scan::Selection {
+                rows: 0..self.nrows(),
+                columns: 0..self.ncols(),
+                chunks: [0..grid[0], 0..grid[1]],
+            },
+            visit,
+        )
+    }
+
+    fn scan_rows(
+        &self,
+        selection: scan::Selection,
+        mut visit: impl FnMut(usize, usize, &[F]),
+    ) -> Result<(), ZarrMatrixError> {
+        let mut consume = |chunk: scan::Decoded<F>| chunk.visit_rows(&selection, &mut visit);
+        #[cfg(all(feature = "parallel", not(target_family = "wasm")))]
+        if let Some(result) = scan::overlap(&self.array, &selection, &mut consume) {
+            return result;
+        }
+        scan::read_chunks(&self.array, &selection, |chunk| {
+            consume(chunk);
+            true
+        })
     }
 }
 
@@ -327,15 +338,8 @@ macro_rules! batched_products {
                 if rhs.ncols() == 0 || out.nrows() == 0 {
                     return Ok(());
                 }
-                self.for_each_value(|row, col, value| {
-                    let (destination, source) = if $transpose { (col, row) } else { (row, col) };
-                    for k in 0..rhs.ncols() {
-                        out.set(
-                            destination,
-                            k,
-                            out.get(destination, k) + value * rhs.get(source, k),
-                        );
-                    }
+                self.for_each_row(|row, first, values| {
+                    batch_row(row, first, values, $transpose, rhs, out);
                 })
             }
         }
@@ -343,6 +347,52 @@ macro_rules! batched_products {
 }
 batched_products!(MatMatInto, matmat_into, false);
 batched_products!(MatTransposeMatInto, mat_transpose_mat_into, true);
+
+fn batch_row<F: Scalar>(
+    row: usize,
+    first: usize,
+    values: &[F],
+    transpose: bool,
+    rhs: &(impl crate::MatrixRead<F> + ?Sized),
+    out: &mut (impl crate::MatrixRead<F> + crate::MatrixWrite<F> + ?Sized),
+) {
+    // Keep a response panel in a fixed-size buffer. Each output entry still
+    // accumulates its terms in storage order, including across chunk boundaries.
+    const RESPONSES: usize = 16;
+    let responses = rhs.ncols();
+    for start in (0..responses).step_by(RESPONSES) {
+        let width = (responses - start).min(RESPONSES);
+        let mut panel = [F::zero(); RESPONSES];
+        let panel = &mut panel[..width];
+        if transpose {
+            for (k, value) in panel.iter_mut().enumerate() {
+                *value = rhs.get(row, start + k);
+            }
+            for (offset, &value) in values.iter().enumerate() {
+                let column = first + offset;
+                for (k, &coefficient) in panel.iter().enumerate() {
+                    out.set(
+                        column,
+                        start + k,
+                        out.get(column, start + k) + value * coefficient,
+                    );
+                }
+            }
+        } else {
+            for (k, sum) in panel.iter_mut().enumerate() {
+                *sum = out.get(row, start + k);
+            }
+            for (offset, &value) in values.iter().enumerate() {
+                for (k, sum) in panel.iter_mut().enumerate() {
+                    *sum = *sum + value * rhs.get(first + offset, start + k);
+                }
+            }
+            for (k, &sum) in panel.iter().enumerate() {
+                out.set(row, start + k, sum);
+            }
+        }
+    }
+}
 
 impl<A, F> crate::ReadBlock<F> for ZarrMatrix<A, F>
 where

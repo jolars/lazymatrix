@@ -107,6 +107,15 @@ impl<A: ZarrArray<F>, F: Scalar> ZarrMatrix<A, F> {
 }
 
 impl<A: ZarrArray<F>, F: Scalar> ColumnStats<F> for ZarrMatrix<A, F> {
+    #[cfg(all(feature = "parallel", not(target_family = "wasm")))]
+    fn normalization_stats_with_execution(
+        &self,
+        spec: ColumnNormalization,
+        execution: &crate::Execution,
+    ) -> Result<crate::ColumnNormalizationStats<F>, Self::Error> {
+        crate::execution::with_serial_scope(execution, || self.normalization_stats(spec))
+    }
+
     fn normalization_stats(
         &self,
         spec: ColumnNormalization,

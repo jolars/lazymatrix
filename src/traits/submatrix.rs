@@ -140,7 +140,9 @@ macro_rules! forward {
                 scales: Option<&[F]>,
                 out: &mut O,
             ) -> Result<(), Self::Error> {
-                $inner.materialize_submatrix_into(rows, columns, centers, scales, out)
+                crate::execution::with_serial_scope($execution, || {
+                    $inner.materialize_submatrix_into(rows, columns, centers, scales, out)
+                })
             }
             fn submatrix_weighted_column_sums_into<W, O>(
                 &$this,
@@ -155,9 +157,11 @@ macro_rules! forward {
                 W: VectorView<F> + ?Sized,
                 O: VectorViewMut<F> + ?Sized,
             {
-                $inner.submatrix_weighted_column_sums_into(
-                    rows, columns, centers, scales, weights, out,
-                )
+                crate::execution::with_serial_scope($execution, || {
+                    $inner.submatrix_weighted_column_sums_into(
+                        rows, columns, centers, scales, weights, out,
+                    )
+                })
             }
             fn submatrix_weighted_gram_into<W, O>(
                 &$this,

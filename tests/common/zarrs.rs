@@ -690,11 +690,25 @@ struct TrackedStore {
     inner: Arc<MemoryStore>,
     keys: Mutex<Vec<String>>,
     fail_after: AtomicUsize,
+    #[cfg(all(feature = "parallel", not(target_family = "wasm")))]
+    readers: Mutex<Vec<std::thread::ThreadId>>,
 }
 
 impl TrackedStore {
+    fn new(inner: Arc<MemoryStore>) -> Self {
+        Self {
+            inner,
+            keys: Mutex::new(Vec::new()),
+            fail_after: AtomicUsize::new(usize::MAX),
+            #[cfg(all(feature = "parallel", not(target_family = "wasm")))]
+            readers: Mutex::new(Vec::new()),
+        }
+    }
+
     fn reset(&self) {
         self.keys.lock().unwrap().clear();
+        #[cfg(all(feature = "parallel", not(target_family = "wasm")))]
+        self.readers.lock().unwrap().clear();
         self.fail_after.store(usize::MAX, Ordering::Relaxed);
     }
 
@@ -702,6 +716,11 @@ impl TrackedStore {
         let mut keys = self.keys.lock().unwrap();
         let index = keys.len();
         keys.push(key.to_string());
+        #[cfg(all(feature = "parallel", not(target_family = "wasm")))]
+        self.readers
+            .lock()
+            .unwrap()
+            .push(std::thread::current().id());
         if index >= self.fail_after.load(Ordering::Relaxed) {
             return Err(StorageError::Other("injected read failure".into()));
         }
@@ -740,11 +759,7 @@ fn tracked(compressed: bool) -> (ZarrMatrix<Array<TrackedStore>>, Arc<TrackedSto
     array.store_metadata().unwrap();
     let values: Vec<f64> = (1..=15).map(f64::from).collect();
     store_subset(&array, &values).unwrap();
-    let store = Arc::new(TrackedStore {
-        inner,
-        keys: Mutex::new(Vec::new()),
-        fail_after: AtomicUsize::new(usize::MAX),
-    });
+    let store = Arc::new(TrackedStore::new(inner));
     let array = Array::open(store.clone(), "/matrix").unwrap();
     store.reset();
     let matrix = ZarrMatrix::try_new(array).unwrap();
@@ -1420,4 +1435,162 @@ fn native_array_errors_remain_available_as_sources() {
     let native = zarrs::array::ArrayError::InvalidChunkGridIndicesError(vec![9, 9]);
     let converted = ZarrMatrixError::from(native);
     assert!(converted.source().unwrap().is::<zarrs::array::ArrayError>());
+}
+
+#[cfg(all(feature = "parallel", not(target_family = "wasm")))]
+#[test]
+fn overlapped_scans_preserve_selection_fill_edges_and_errors() {
+    use lazymatrix::{
+        Execution, MatMatInto, MatTransposeMatInto, MatrixOwned, MatrixShape, MatrixTraversal,
+        ReadBlock,
+    };
+
+    for shard in [false, true] {
+        let inner = Arc::new(MemoryStore::new());
+        let mut builder = ArrayBuilder::new(vec![1027, 517], vec![128, 256], float64(), 7.0_f64);
+        if shard {
+            builder.array_to_bytes_codec(compat::sharding_codec([64, 128], true));
+        }
+        let array = builder.build(inner.clone(), "/overlap").unwrap();
+        for i in 0..9 {
+            for j in 0..3 {
+                if (i + j) % 4 == 2 {
+                    continue;
+                }
+                let mut values = vec![((i + j) % 11) as f64 / 8.; 128 * 256];
+                values[0] = 2.;
+                if i == 8 || j == 2 {
+                    for r in 0..128 {
+                        for c in 0..256 {
+                            if (i * 128 + r) >= 1027 || (j * 256 + c) >= 517 {
+                                values[r * 256 + c] = f64::NAN;
+                            }
+                        }
+                    }
+                }
+                store_chunk(&array, &[i as u64, j as u64], &values).unwrap();
+            }
+        }
+        array.store_metadata().unwrap();
+        let store = Arc::new(TrackedStore::new(inner));
+        let array = Array::open(store.clone(), "/overlap").unwrap();
+        let matrix = ZarrMatrix::<_, f64>::try_new(array).unwrap();
+        let serial = (&matrix).with_execution(Execution::serial());
+        let (rows, cols) = (4..1027, 257..517);
+        let n = rows.len() * cols.len();
+        let expected_keys: Vec<_> = (0..9)
+            .flat_map(|i| (1..3).map(move |j| [i, j]))
+            .map(|index| matrix.as_inner().chunk_key(&index).to_string())
+            .collect();
+        let caller = std::thread::current().id();
+
+        let mut expected = vec![0.0; n];
+        store.reset();
+        serial
+            .read_block(rows.clone(), cols.clone(), &mut expected)
+            .unwrap();
+        assert_eq!(*store.keys.lock().unwrap(), expected_keys);
+        assert!(store.readers.lock().unwrap().iter().all(|id| *id == caller));
+        assert!(expected.contains(&7.));
+        assert!(expected.iter().all(|v| v.is_finite()));
+
+        let mut actual = vec![f64::NAN; n];
+        store.reset();
+        matrix
+            .read_block(rows.clone(), cols.clone(), &mut actual)
+            .unwrap();
+        assert_eq!(actual, expected);
+        assert_eq!(*store.keys.lock().unwrap(), expected_keys);
+        {
+            let readers = store.readers.lock().unwrap();
+            assert_ne!(readers[0], caller);
+            assert!(readers.iter().all(|id| *id == readers[0]));
+        }
+
+        store.reset();
+        store.fail_after.store(2, Ordering::Relaxed);
+        actual.fill(-1.);
+        let error = matrix
+            .read_block(rows.clone(), cols.clone(), &mut actual)
+            .unwrap_err();
+        assert!(error.to_string().contains("injected read failure"));
+        assert!(std::error::Error::source(&error).is_some());
+        assert_eq!(*store.keys.lock().unwrap(), expected_keys[..3]);
+        store.reset();
+        expected.fill(-1.);
+        store.fail_after.store(2, Ordering::Relaxed);
+        serial
+            .read_block(rows.clone(), cols.clone(), &mut expected)
+            .unwrap_err();
+        assert_eq!(actual, expected);
+
+        store.reset();
+        let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _ = matrix.for_each_entry(rows.clone(), cols.clone(), |_, _, _| panic!("visitor"));
+        }));
+        assert!(panic.is_err());
+        let reads = store.keys.lock().unwrap().len();
+        assert!((1..=2).contains(&reads));
+        store.reset();
+        matrix.read_block(rows, cols, &mut actual).unwrap();
+        assert!(actual.iter().all(|v| v.is_finite() && *v >= 0.));
+        assert_eq!(*store.keys.lock().unwrap(), expected_keys);
+
+        // The configured normalization hook must also keep reads on this thread.
+        store.reset();
+        ColumnNormalization::standardize().fit(&serial).unwrap();
+        assert!(store.readers.lock().unwrap().iter().all(|id| *id == caller));
+
+        // More than one response panel, with stored and implicit values in
+        // both directions, must retain the serial summation order.
+        use common::MaterializeOutput as Dense;
+        let mut inputs = Dense::zeros(matrix.ncols(), 19);
+        let mut weights = Dense::zeros(matrix.nrows(), 19);
+        for (i, value) in inputs
+            .values
+            .iter_mut()
+            .chain(&mut weights.values)
+            .enumerate()
+        {
+            *value = (i % 7) as f64 / 8. - 0.5;
+        }
+        let mut out = Dense::zeros(matrix.nrows(), 19);
+        let mut expected = Dense::zeros(matrix.nrows(), 19);
+        matrix.matmat_into(&inputs, &mut out).unwrap();
+        serial.matmat_into(&inputs, &mut expected).unwrap();
+        assert_eq!(out.values, expected.values);
+        let mut out = Dense::zeros(matrix.ncols(), 19);
+        let mut expected = Dense::zeros(matrix.ncols(), 19);
+        matrix.mat_transpose_mat_into(&weights, &mut out).unwrap();
+        serial
+            .mat_transpose_mat_into(&weights, &mut expected)
+            .unwrap();
+        assert_eq!(out.values, expected.values);
+    }
+}
+
+#[cfg(all(feature = "parallel", not(target_family = "wasm")))]
+#[test]
+fn oversized_storage_chunks_keep_the_serial_reader() {
+    use lazymatrix::MatrixTraversal;
+
+    let inner = Arc::new(MemoryStore::new());
+    let array = ArrayBuilder::new(vec![8192, 2048], vec![1024, 2048], float64(), 5.0_f64)
+        .array_to_bytes_codec(compat::sharding_codec([128, 128], true))
+        .build(inner.clone(), "/oversized")
+        .unwrap();
+    array.store_metadata().unwrap();
+    let store = Arc::new(TrackedStore::new(inner));
+    let matrix =
+        ZarrMatrix::<_, f64>::try_new(Array::open(store.clone(), "/oversized").unwrap()).unwrap();
+    store.reset();
+    store.fail_after.store(0, Ordering::Relaxed);
+    let error = matrix
+        .for_each_entry(0..8192, 0..2048, |_, _, _| unreachable!())
+        .unwrap_err();
+    assert!(error.to_string().contains("injected read failure"));
+    assert_eq!(
+        *store.readers.lock().unwrap(),
+        [std::thread::current().id()]
+    );
 }
