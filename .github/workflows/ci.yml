@@ -146,6 +146,21 @@ jobs:
       - run: wasm-pack test --node -- --locked
         working-directory: tests/core_consumer
 
+  dense-kernels:
+    name: Dense kernels (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: dense-kernels-${{ matrix.runner }}
+      - run: cargo test --release --locked --no-default-features --lib dense_kernels
+      - run: cargo test --release --locked --no-default-features --features ndarray_v0_17 --test ndarray_backend dense_column
+
   msrv:
     name: MSRV (Rust 1.87)
     runs-on: ubuntu-latest
@@ -264,6 +279,7 @@ jobs:
         blas,
         core-msrv,
         core-wasm,
+        dense-kernels,
         msrv,
         zarrs-msrv,
         python,
