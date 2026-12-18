@@ -337,16 +337,12 @@ normalization, norm, and product workloads used by clustlasso-cd.
   on wide streaming designs. Revisit this with a consumer that can expose its
   working set. Short `f32` raw weighted dots incur sub-nanosecond overhead.
 
-- [ ] Evaluate AArch64 NEON implementations of the profitable dense kernels.
-  Exercise the specialized and portable paths on ARM64 hardware using the
-  existing dense-kernel correctness suite. Use the [ARM64 benchmark
-  workflow](benches/column_reductions/README.md#arm64-benchmarks) to compare
-  candidate kernel implementations on the same runner. The [generic and native
-  ARM64 comparison](benches/column_reductions/README.md#generic-and-native-arm64-targets)
-  passed the correctness tests. The [blocked paired summary
-  comparison](benches/column_reductions/README.md#blocked-paired-weighted-summary-on-neon)
-  favors the existing generic reduction. Evaluate the ordered weighted sum
-  and fused raw dot on the generic NEON target.
+- [x] Evaluate AArch64 NEON implementations of the profitable dense kernels.
+  The [ARM64 benchmarks](benches/column_reductions/README.md#arm64-benchmarks)
+  compare generic and native compilation targets, the blocked paired summary,
+  the ordered weighted sum, and the fused raw dot. The specialized and
+  portable paths pass the ARM64 correctness suite. Retain the existing
+  compiler-vectorized generic kernels based on the measurements.
 
 - [x] Assess wider instruction sets on suitable hardware. The [AVX-512
   comparison](benches/column_reductions/README.md#avx-512-target-comparison)

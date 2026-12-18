@@ -493,6 +493,41 @@ Every measured `f32` shape that exercises the blocked kernel takes longer,
 and the `f64` results show little difference. The existing generic paired
 summary remains the selected ARM64 implementation.
 
+### Fused raw dots and ordered weighted sums on NEON
+
+[Run 50305315701](https://github.com/jolars/lazymatrix/actions/runs/50305315701)
+compares generic ARM64 builds of `2ae7761` and experiment `9b14d53`. The
+candidate reuses the 16-accumulator fused `f64` dot and eight-entry ordered
+weighted sum on the NEON target. The [samples](dense_dispatch_neon_reductions_samples.csv)
+and [metadata](dense_dispatch_neon_reductions_metadata.txt) use the same Rust
+version, dependency lockfile, Neoverse-N2 CPU model, and measurement protocol
+as the earlier ARM64 comparisons. All twelve dense-kernel unit tests and both
+ndarray dense-column tests pass, including the forced portable dot, fused
+overflow fallback, and exceptional weighted-sum arithmetic.
+
+| Scalar | Operation | Shape | Baseline (ns) | Candidate (ns) | Median paired change | Range |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| `f64` | Raw dot | 536 × 64 | 110.42 | 128.18 | +15.8% | +9.4% to +18.1% |
+| `f64` | Raw dot | 1,024 × 64 | 216.64 | 253.83 | +17.0% | +9.3% to +30.6% |
+| `f64` | Weighted sum | 536 × 64 | 791.86 | 826.42 | +4.3% | +4.2% to +5.7% |
+| `f64` | Weighted sum | 5,000 × 1,000 | 7,573.33 | 7,930.75 | +4.6% | +2.8% to +7.3% |
+| `f32` | Weighted sum | 16 × 64 | 12.79 | 11.10 | -13.3% | -13.5% to -12.9% |
+| `f32` | Weighted sum | 48 × 64 | 34.42 | 30.69 | -10.9% | -12.2% to -10.2% |
+| `f32` | Weighted sum | 536 × 64 | 334.06 | 328.78 | -1.4% | -1.7% to -0.7% |
+| `f32` | Weighted sum | 5,000 × 1,000 | 3,067.62 | 3,070.32 | -0.4% | -1.3% to +2.1% |
+
+The fused raw dot is slower on cached `f64` columns, and the ordered weighted
+sum gives consistently higher `f64` times. The `f32` weighted sum saves a few
+nanoseconds on short columns and gives little benefit on the longer designs.
+The additional [x86-64 measurements](dense_dispatch_neon_reductions_x86_samples.csv)
+on the Ryzen 7 8700G, with [matching build settings](dense_dispatch_neon_reductions_x86_metadata.txt),
+show negligible changes to raw dots and small regressions for some short
+weighted sums after the shared-kernel refactoring.
+
+The ARM64 comparisons support retaining the existing compiler-vectorized
+generic kernels. The standard AArch64 target already enables NEON, and the
+measured alternatives offer insufficient benefit for additional dispatch.
+
 ## AVX-512 target comparison
 
 The [samples](dense_dispatch_avx512_samples.csv) compare the Rust source at `55a96f0`
