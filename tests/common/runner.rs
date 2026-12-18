@@ -3151,9 +3151,9 @@ where
         (one, zero, F::nan(), one, one, F::nan()),
     ] {
         let matrix =
-            LazyMatrix::from_column_parts(build(&[raw; 33]), Some(vec![center]), Some(vec![scale]));
-        let mut destination = Vec::with_capacity(40);
-        destination.resize(33, initial);
+            LazyMatrix::from_column_parts(build(&[raw; 65]), Some(vec![center]), Some(vec![scale]));
+        let mut destination = Vec::with_capacity(80);
+        destination.resize(65, initial);
         matrix.column(0).scaled_add_to(alpha, &mut destination);
         for actual in destination {
             if expected.is_nan() {
@@ -3166,25 +3166,37 @@ where
     }
 
     let two = one + one;
-    for overflow in [None, Some(0), Some(34)] {
-        let mut values = [one; 35];
-        if let Some(row) = overflow {
-            values[row] = F::max_value();
+    for len in [35, 65, 129] {
+        for overflow in [None, Some(0), Some(len - 1)] {
+            let mut values = vec![one; len];
+            if let Some(row) = overflow {
+                values[row] = F::max_value();
+            }
+            let matrix = build(&values);
+            for offset in [zero, one, -one] {
+                let mut output = vec![one; len];
+                let finite = matrix
+                    .raw_column(0)
+                    .affine_add_to_checked(two, offset, &mut output);
+                assert_eq!(finite, overflow.is_none());
+                for (row, value) in output.into_iter().enumerate() {
+                    let expected = if overflow == Some(row) {
+                        F::infinity()
+                    } else {
+                        one + two + offset
+                    };
+                    assert_eq!(value, expected);
+                }
+            }
         }
-        let matrix = build(&values);
-        let mut output = [one; 35];
-        let finite = matrix
-            .raw_column(0)
-            .affine_add_to_checked(two, zero, &mut output);
-        assert_eq!(finite, overflow.is_none());
-        for (row, value) in output.into_iter().enumerate() {
-            let expected = if overflow == Some(row) {
-                F::infinity()
-            } else {
-                one + two
-            };
-            assert_eq!(value, expected);
-        }
+        // Dense backends add the offset after adding the raw contribution.
+        let matrix = build(&vec![-F::max_value(); len]);
+        let mut output = vec![F::max_value(); len];
+        let column = matrix.raw_column(0);
+        assert!(column.affine_add_to_checked(one, F::max_value(), &mut output));
+        assert!(output.iter().all(|&value| value == F::max_value()));
+        column.affine_add_to(one, F::max_value(), &mut output);
+        assert!(output.iter().all(|&value| value == F::max_value()));
     }
 }
 
@@ -3355,12 +3367,16 @@ pub fn run_column_reductions_suite<F, M, V>(
 
     // Normalizing first avoids both overflow and underflow of raw squares.
     for scale in [F::max_value(), F::min_positive_value()] {
-        let raw = vec![scale; 33];
+        let raw = vec![scale; 65];
         let matrix = LazyMatrix::from_column_parts(build(&raw), None, Some(vec![scale]));
-        check(
-            matrix.column(0).weighted_norm_squared(&weights),
-            F::from_u32(33).unwrap(),
-        );
+        let weights = to_vector(&[F::one(); 65]);
+        let expected = F::from_u32(65).unwrap();
+        check(matrix.column(0).weighted_norm_squared(&weights), expected);
+        matrix
+            .weighted_column_sums_and_squared_norms_into(&weights, &mut sums, &mut squares)
+            .unwrap();
+        check(sums[0], expected);
+        check(squares[0], expected);
     }
 
     for exceptional in [F::infinity(), F::neg_infinity(), F::nan()] {

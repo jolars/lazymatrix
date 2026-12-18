@@ -28,20 +28,50 @@ pub(crate) fn validate<F, W, O>(
 }
 
 #[cfg(any(feature = "faer_all", feature = "ndarray_all"))]
-pub(crate) fn dense_sums<F, W, O>(
-    shape: (usize, usize),
-    at: impl Fn(usize, usize) -> F + crate::execution::ParallelData,
+pub(crate) fn dense_sums<F, M, W, O>(
+    matrix: &M,
     weights: &W,
     centers: Option<&[F]>,
     scales: Option<&[F]>,
     out: &mut O,
 ) where
     F: Scalar + crate::execution::ParallelData,
+    M: crate::MatrixRead<F> + crate::RawColumns<F> + crate::execution::ParallelData,
     W: VectorView<F> + ?Sized,
     O: VectorViewMut<F> + ?Sized,
 {
-    let (nrows, ncols) = shape;
+    let (nrows, ncols) = (matrix.nrows(), matrix.ncols());
     validate(nrows, ncols, weights, centers, scales, out);
+    // Select the scaled slice kernel once per matrix to keep the ordinary
+    // column loops compact.
+    #[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
+    if nrows >= 64
+        && std::mem::size_of::<F>() == std::mem::size_of::<f64>()
+        && scales.is_some()
+        && weights.contiguous_values().is_some()
+    {
+        return dense_sums_impl::<_, _, _, _, true>(matrix, weights, centers, scales, out);
+    }
+    dense_sums_impl::<_, _, _, _, false>(matrix, weights, centers, scales, out);
+}
+
+#[cfg(any(feature = "faer_all", feature = "ndarray_all"))]
+#[inline]
+fn dense_sums_impl<F, M, W, O, const SPECIALIZED: bool>(
+    matrix: &M,
+    weights: &W,
+    centers: Option<&[F]>,
+    scales: Option<&[F]>,
+    out: &mut O,
+) where
+    F: Scalar + crate::execution::ParallelData,
+    M: crate::MatrixRead<F> + crate::RawColumns<F> + crate::execution::ParallelData,
+    W: VectorView<F> + ?Sized,
+    O: VectorViewMut<F> + ?Sized,
+{
+    let ncols = matrix.ncols();
+    #[cfg(feature = "parallel")]
+    let nrows = matrix.nrows();
     #[cfg(feature = "parallel")]
     if crate::weighted_columns::parallel::eligible(nrows, ncols) {
         if let Some(weights) = weights.contiguous_values() {
@@ -53,13 +83,9 @@ pub(crate) fn dense_sums<F, W, O>(
                     .into_par_iter()
                     .with_min_len(ncols.div_ceil(workers))
                     .map(|j| {
-                        weights
-                            .iter()
-                            .enumerate()
-                            .map(|(i, &weight)| {
-                                crate::gram::normalize(at(i, j), j, centers, scales) * weight
-                            })
-                            .sum()
+                        dense_column_sum::<_, _, _, SPECIALIZED>(
+                            matrix, j, weights, centers, scales,
+                        )
                     })
                     .collect();
                 for (j, sum) in sums.into_iter().enumerate() {
@@ -72,11 +98,43 @@ pub(crate) fn dense_sums<F, W, O>(
     for j in 0..ncols {
         out.set(
             j,
-            (0..nrows)
-                .map(|i| crate::gram::normalize(at(i, j), j, centers, scales) * weights.get(i))
-                .sum(),
+            dense_column_sum::<_, _, _, SPECIALIZED>(matrix, j, weights, centers, scales),
         );
     }
+}
+
+#[cfg(any(feature = "faer_all", feature = "ndarray_all"))]
+#[inline]
+fn dense_column_sum<F, M, W, const SPECIALIZED: bool>(
+    matrix: &M,
+    j: usize,
+    weights: &W,
+    centers: Option<&[F]>,
+    scales: Option<&[F]>,
+) -> F
+where
+    F: Scalar,
+    M: crate::MatrixRead<F> + crate::RawColumns<F>,
+    W: VectorView<F> + ?Sized,
+{
+    #[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
+    use crate::RawColumn;
+    #[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
+    if SPECIALIZED {
+        let column = matrix.raw_column(j);
+        if let (Some(values), Some(weights)) = (column.dense_values(), weights.contiguous_values())
+        {
+            return crate::dense_kernels::weighted_sum(
+                values,
+                weights,
+                centers.map(|c| c[j]),
+                scales.unwrap()[j],
+            );
+        }
+    }
+    (0..matrix.nrows())
+        .map(|i| crate::gram::normalize(matrix.get(i, j), j, centers, scales) * weights.get(i))
+        .sum()
 }
 
 #[cfg(any(feature = "faer_all", feature = "nalgebra_all", feature = "sprs_all"))]

@@ -403,10 +403,12 @@ impl<C: RawColumn<F>, F: Scalar> LazyColumn<C, F> {
         if let (Some(column), Some(weights)) =
             (self.raw.dense_values(), weights.contiguous_values())
         {
-            return crate::reductions::sum_map2(column, weights, |raw_value, weight| {
-                let value = (raw_value - self.center) / self.scale;
-                weight * value * value
-            });
+            return crate::dense_kernels::weighted_norm_squared(
+                column,
+                weights,
+                self.center,
+                self.scale,
+            );
         }
         let background = (F::zero() - self.center) / self.scale;
         let weighted_square = |row, raw_value| {
@@ -494,6 +496,12 @@ impl<C: RawColumn<F>, F: Scalar> LazyColumn<C, F> {
             );
             let multiplier = alpha / self.scale;
             if multiplier.is_normal() {
+                if let (Some(column), Some(output)) =
+                    (self.raw.dense_values(), destination.contiguous_values_mut())
+                {
+                    crate::dense_kernels::add_centered(column, self.center, multiplier, output);
+                    return;
+                }
                 self.add_dense(destination, |value| multiplier * (value - self.center));
             } else {
                 // A zero, subnormal, or nonfinite multiplier can discard a

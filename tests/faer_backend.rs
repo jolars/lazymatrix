@@ -1048,6 +1048,16 @@ macro_rules! backend_suite {
             }
 
             #[test]
+            fn dense_column_updates_preserve_arithmetic_order() {
+                common::run_dense_column_updates_suite::<f32, _>(|v| {
+                    Mat::from_fn(v.len(), 1, |i, _| v[i])
+                });
+                common::run_dense_column_updates_suite::<f64, _>(|v| {
+                    Mat::from_fn(v.len(), 1, |i, _| v[i])
+                });
+            }
+
+            #[test]
             fn reversed_column_reductions_preserve_borrowed_ranges() {
                 struct Reversed<F>(Mat<F>);
                 impl<F> MatrixShape for Reversed<F> {
@@ -1113,7 +1123,7 @@ macro_rules! backend_suite {
 
             #[test]
             fn contiguous_column_and_vector_slices_preserve_view_offsets() {
-                use lazymatrix::RawColumns;
+                use lazymatrix::{RawColumns, VectorViewMut};
                 for len in [0, 1, 7, 8, 9, 15, 16, 17, 31, 32, 33, 65] {
                     let mut storage = Mat::from_fn(len + 7, 4, |i, j| (i + j * 100) as f64 / 8.0);
                     let expected: Vec<_> = (3..3 + len).map(|i| storage[(i, 1)]).collect();
@@ -1127,12 +1137,16 @@ macro_rules! backend_suite {
                     common::check_contiguous_vector(&range, &expected, ptr);
                     let view = storage.as_mut().submatrix_mut(3, 1, len, 2);
                     common::check_contiguous_column(&view.raw_column(0), &expected, ptr);
-                    let vector = storage.col_mut(1).subrows_mut(3, len);
+                    let mut vector = storage.col_mut(1).subrows_mut(3, len);
                     common::check_contiguous_vector(&vector, &expected, ptr);
+                    let slice = vector.contiguous_values_mut().unwrap();
+                    assert_eq!(slice, expected);
+                    assert_eq!(slice.as_ptr(), ptr);
 
                     let mut owned = Col::from_fn(len, |i| expected[i]);
                     let ptr = owned.as_ptr();
                     common::check_contiguous_vector(&owned, &expected, ptr);
+                    assert_eq!(owned.contiguous_values_mut().unwrap(), expected);
                     common::check_contiguous_vector(&owned.as_ref(), &expected, ptr);
                     common::check_contiguous_vector(&owned.as_mut(), &expected, ptr);
                 }

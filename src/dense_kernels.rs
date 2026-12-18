@@ -3,6 +3,23 @@
 use crate::Scalar;
 
 mod dispatch;
+mod updates;
+mod weighted;
+
+#[cfg(any(
+    feature = "ndarray_all",
+    feature = "faer_all",
+    feature = "nalgebra_all"
+))]
+pub(crate) use updates::affine_add;
+pub(crate) use updates::{add_centered, affine_add_to_checked};
+#[cfg(all(
+    target_arch = "x86_64",
+    not(target_feature = "avx2"),
+    any(feature = "ndarray_all", feature = "faer_all")
+))]
+pub(crate) use weighted::weighted_sum;
+pub(crate) use weighted::{weighted_norm_squared, weighted_sum_and_squared_norm};
 
 use dispatch::Dispatch;
 #[cfg(target_arch = "x86_64")]
@@ -413,6 +430,115 @@ mod tests {
                     ),
                     expected
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn centered_and_affine_updates_preserve_arithmetic() {
+        let mut rng = ChaCha8Rng::seed_from_u64(758);
+        let mut column: Vec<f64> = (0..259).map(|_| rng.random_range(-1.0..1.0)).collect();
+        let mut initial: Vec<f64> = (0..261).map(|_| rng.random_range(-1.0..1.0)).collect();
+        for exceptional in [false, true] {
+            if exceptional {
+                column[2] = f64::MAX;
+                column[32] = f64::NAN;
+                initial[67] = f64::NEG_INFINITY;
+                column[64] = -0.0;
+                initial[66] = -0.0;
+            }
+            for len in (0..=73).chain([127, 128, 129, 257]) {
+                let values = &column[1..1 + len];
+                let initial = &initial[3..3 + len];
+                for (center, multiplier, offset) in [
+                    (0.375, -2.0, 0.125),
+                    (-0.0, 1.0, -0.0),
+                    (f64::MAX, 2.0, -f64::MAX),
+                    (f64::NAN, 1.0, f64::INFINITY),
+                ] {
+                    for dispatch in [Dispatch::Auto, Dispatch::Portable] {
+                        let mut storage = vec![17.0; len + 5];
+                        let output = &mut storage[2..2 + len];
+                        output.copy_from_slice(initial);
+                        super::updates::add_centered_with_dispatch(
+                            values, center, multiplier, output, dispatch,
+                        );
+                        for ((&actual, &x), &y) in output.iter().zip(values).zip(initial) {
+                            assert_same_reduction(actual, y + multiplier * (x - center));
+                        }
+                        for checked in [false, true] {
+                            output.copy_from_slice(initial);
+                            let finite = if checked {
+                                super::updates::affine_add_with_dispatch::<f64, true>(
+                                    values, multiplier, offset, output, dispatch,
+                                )
+                            } else {
+                                super::updates::affine_add_with_dispatch::<f64, false>(
+                                    values, multiplier, offset, output, dispatch,
+                                )
+                            };
+                            for ((&actual, &x), &y) in output.iter().zip(values).zip(initial) {
+                                assert_same_reduction(actual, y + multiplier * x + offset);
+                            }
+                            if checked {
+                                assert_eq!(finite, output.iter().all(|x| x.is_finite()));
+                            }
+                        }
+                        assert_eq!(storage[..2], [17.0; 2]);
+                        assert_eq!(storage[2 + len..], [17.0; 3]);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn weighted_summaries_match_portable_arithmetic() {
+        let mut rng = ChaCha8Rng::seed_from_u64(875);
+        let mut column: Vec<f64> = (0..259).map(|_| rng.random_range(-1.0..1.0)).collect();
+        let mut weights: Vec<f64> = (0..260).map(|_| rng.random_range(-1.0..1.0)).collect();
+        for exceptional in [false, true] {
+            if exceptional {
+                column[23] = f64::MAX;
+                column[68] = -0.0;
+                weights[24] = 0.0;
+                weights[69] = f64::INFINITY;
+                weights[122] = f64::NAN;
+            }
+            for len in (0..=73).chain([127, 128, 129, 257]) {
+                let column = &column[1..1 + len];
+                let weights = &weights[2..2 + len];
+                for (center, scale) in [
+                    (0.375, -1.75),
+                    (0.0, f64::MAX),
+                    (0.0, f64::MIN_POSITIVE),
+                    (f64::INFINITY, 1.0),
+                    (0.0, f64::NAN),
+                ] {
+                    let actual = super::weighted::weighted_summary_with_dispatch::<f64, true>(
+                        column,
+                        weights,
+                        center,
+                        scale,
+                        Dispatch::Auto,
+                    );
+                    let expected = super::weighted::weighted_summary_with_dispatch::<f64, true>(
+                        column,
+                        weights,
+                        center,
+                        scale,
+                        Dispatch::Portable,
+                    );
+                    assert_same_reduction(actual.0, expected.0);
+                    assert_same_reduction(actual.1, expected.1);
+                    for dispatch in [Dispatch::Auto, Dispatch::Portable] {
+                        let norm = super::weighted::weighted_summary_with_dispatch::<f64, false>(
+                            column, weights, center, scale, dispatch,
+                        )
+                        .1;
+                        assert_same_reduction(norm, expected.1);
+                    }
+                }
             }
         }
     }

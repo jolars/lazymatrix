@@ -89,6 +89,20 @@ where
     fn set(&mut self, index: usize, value: F) {
         self[index] = value;
     }
+
+    fn contiguous_values_mut(&mut self) -> Option<&mut [F]> {
+        if self.strides().0 == 1 {
+            let len = self.nrows();
+            if len == 0 {
+                return Some(&mut []);
+            }
+            // SAFETY: A unit-stride column contains len initialized,
+            // consecutive entries and the mutable storage owns their borrow.
+            Some(unsafe { std::slice::from_raw_parts_mut(self.as_mut_ptr(), len) })
+        } else {
+            None
+        }
+    }
 }
 
 impl<F, R, S> RawColumn<F> for Matrix<F, R, U1, S>
@@ -128,12 +142,30 @@ where
             self.nrows(),
             "destination length must equal column length"
         );
+        if let (Some(column), Some(output)) =
+            (self.dense_values(), destination.contiguous_values_mut())
+        {
+            crate::dense_kernels::affine_add(column, raw_multiplier, offset, output);
+            return;
+        }
         for row in 0..self.nrows() {
             destination.set(
                 row,
                 destination.get(row) + raw_multiplier * self[row] + offset,
             );
         }
+    }
+
+    fn affine_add_to_checked<V>(&self, raw_multiplier: F, offset: F, destination: &mut V) -> bool
+    where
+        V: VectorViewMut<F> + ?Sized,
+    {
+        crate::dense_kernels::affine_add_to_checked::<_, _, _, true>(
+            self,
+            raw_multiplier,
+            offset,
+            destination,
+        )
     }
 }
 

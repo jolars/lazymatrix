@@ -78,6 +78,34 @@ impl<F: Scalar> RawColumn<F> for Column<'_, F> {
 }
 
 #[test]
+fn default_dense_checked_affine_add_preserves_offset_first_order() {
+    struct DenseColumn<'a>(&'a [f64]);
+    impl RawColumn<f64> for DenseColumn<'_> {
+        fn len(&self) -> usize {
+            self.0.len()
+        }
+        fn stored_len(&self) -> usize {
+            self.0.len()
+        }
+        fn dense_values(&self) -> Option<&[f64]> {
+            Some(self.0)
+        }
+        fn for_each_stored(&self, mut visit: impl FnMut(usize, f64)) {
+            for (i, &value) in self.0.iter().enumerate() {
+                visit(i, value);
+            }
+        }
+    }
+    let values = [-f64::MAX; 65];
+    let mut output = [f64::MAX; 65];
+    let column = DenseColumn(&values);
+    // The default applies the offset to every row before visiting raw entries.
+    // That order overflows here, whereas the built-in dense overrides stay finite.
+    assert!(!column.affine_add_to_checked(1.0, f64::MAX, &mut output));
+    assert_eq!(output, [f64::INFINITY; 65]);
+}
+
+#[test]
 fn checked_affine_add_checks_implicit_rows_and_handles_duplicates() {
     let matrix = Csc {
         nrows: 4,

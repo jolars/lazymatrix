@@ -103,20 +103,38 @@ macro_rules! column_statistics {
     ($ty:ty, $values:expr) => {
         impl ColumnStats<f64> for $ty {
             fn normalization_stats(
-                &self, spec: ColumnNormalization,
+                &self,
+                spec: ColumnNormalization,
             ) -> Result<ColumnNormalizationStats<f64>, Infallible> {
                 assert_eq!(spec, ColumnNormalization::standardize());
                 let values: &[[f64; 3]; 4] = $values(self);
-                let means: Vec<_> = (0..3).map(|j| values.iter().map(|r| r[j]).sum::<f64>() / 4.).collect();
-                let scales = (0..3).map(|j| {
-                    (values.iter().map(|r| (r[j] - means[j]).powi(2)).sum::<f64>() / 3.).sqrt()
-                }).collect();
+                let means: Vec<_> = (0..3)
+                    .map(|j| values.iter().map(|r| r[j]).sum::<f64>() / 4.)
+                    .collect();
+                let scales = (0..3)
+                    .map(|j| {
+                        (values
+                            .iter()
+                            .map(|r| (r[j] - means[j]).powi(2))
+                            .sum::<f64>()
+                            / 3.)
+                            .sqrt()
+                    })
+                    .collect();
                 Ok((Some(means), Some(scales)))
             }
             unused_statistics!(
-                col_medians, col_quantile_ranges(range: QuantileRange), col_means, col_sds(df: usize),
-                col_mins, col_ranges, col_maxabs, col_l1, col_l2,
-                col_l1_centered(centers: &[f64]), col_l2_centered(centers: &[f64]),
+                col_medians,
+                col_quantile_ranges(range: QuantileRange),
+                col_means,
+                col_sds(df: usize),
+                col_mins,
+                col_ranges,
+                col_maxabs,
+                col_l1,
+                col_l2,
+                col_l1_centered(centers: &[f64]),
+                col_l2_centered(centers: &[f64]),
                 col_maxabs_centered(centers: &[f64]),
             );
         }

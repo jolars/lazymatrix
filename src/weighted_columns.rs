@@ -198,9 +198,8 @@ where
     let scale = params.scales().map_or_else(F::one, |s| s[j]);
     let normalize = |value| (value - center) / scale;
     if let (Some(values), Some(weights)) = (column.dense_values(), weights.contiguous_values()) {
-        let (sum, squares) = crate::reductions::sum_pair_map2(values, weights, |x, w| {
-            weighted_terms(normalize(x), w)
-        });
+        let (sum, squares) =
+            crate::dense_kernels::weighted_sum_and_squared_norm(values, weights, center, scale);
         Totals { sum, squares }
     } else if column.is_dense() {
         let mut totals = Totals::zero();

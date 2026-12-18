@@ -31,6 +31,12 @@ impl<F: Scalar> VectorViewMut<F> for Col<F> {
     fn set(&mut self, index: usize, value: F) {
         self[index] = value;
     }
+
+    fn contiguous_values_mut(&mut self) -> Option<&mut [F]> {
+        self.as_mut()
+            .try_as_col_major_mut()
+            .map(|column| column.as_slice_mut())
+    }
 }
 
 impl<F: Scalar> VectorView<F> for ColRef<'_, F> {
@@ -131,12 +137,30 @@ impl<F: Scalar> RawColumn<F> for ColRef<'_, F> {
             self.nrows(),
             "destination length must equal column length"
         );
+        if let (Some(column), Some(output)) =
+            (self.dense_values(), destination.contiguous_values_mut())
+        {
+            crate::dense_kernels::affine_add(column, raw_multiplier, offset, output);
+            return;
+        }
         for row in 0..self.nrows() {
             destination.set(
                 row,
                 destination.get(row) + raw_multiplier * self[row] + offset,
             );
         }
+    }
+
+    fn affine_add_to_checked<V>(&self, raw_multiplier: F, offset: F, destination: &mut V) -> bool
+    where
+        V: VectorViewMut<F> + ?Sized,
+    {
+        crate::dense_kernels::affine_add_to_checked::<_, _, _, true>(
+            self,
+            raw_multiplier,
+            offset,
+            destination,
+        )
     }
 }
 

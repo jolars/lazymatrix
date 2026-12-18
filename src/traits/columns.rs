@@ -98,20 +98,12 @@ pub trait RawColumn<F: Scalar> {
     where
         V: VectorViewMut<F> + ?Sized,
     {
-        assert_eq!(
-            destination.len(),
-            self.len(),
-            "destination length must equal column length"
-        );
-        if offset == F::zero() {
-            if let (Some(column), Some(output)) =
-                (self.dense_values(), destination.contiguous_values_mut())
-            {
-                return crate::dense_kernels::add_scaled_checked(column, raw_multiplier, output);
-            }
-        }
-        self.affine_add_to(raw_multiplier, offset, destination);
-        (0..destination.len()).all(|i| destination.get(i).is_finite())
+        crate::dense_kernels::affine_add_to_checked::<_, _, _, false>(
+            self,
+            raw_multiplier,
+            offset,
+            destination,
+        )
     }
 }
 

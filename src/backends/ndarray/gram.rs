@@ -222,14 +222,7 @@ where
         O: crate::VectorViewMut<F> + ?Sized,
     {
         let matrix = self.view();
-        crate::weighted_sums::dense_sums(
-            (matrix.nrows(), matrix.ncols()),
-            |i, j| matrix[(i, j)],
-            weights,
-            centers,
-            scales,
-            out,
-        );
+        crate::weighted_sums::dense_sums(&matrix, weights, centers, scales, out);
         Ok(())
     }
 }

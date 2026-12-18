@@ -303,21 +303,18 @@ normalization, norm, and product workloads used by clustlasso-cd.
   [centered and weighted dot
   benchmarks](benches/column_reductions/README.md#centered-and-weighted-avx2-dots).
 
-- [ ] Accelerate contiguous centered scaled additions and remaining affine
-  updates, including checked updates with nonzero offsets. Compare against
-  existing auto-vectorized backend loops and the zero-offset checked kernel.
-  Preserve the update order, direct subtraction of centers, the fallback for
-  zero, subnormal, and nonfinite multipliers, and complete destination updates
-  on a failed finiteness check. Measure residual updates and aggregate columns
-  in Shrinkage's coordinate and hybrid solvers.
+- [x] Accelerate contiguous centered scaled additions and remaining affine
+  updates, including checked updates with nonzero offsets. Preserve the update
+  order, direct subtraction of centers, exceptional multiplier fallback, and
+  complete destination updates on a failed finiteness check. See the [dense
+  update and solver benchmarks](benches/column_reductions/README.md#centered-updates-and-weighted-column-statistics).
 
-- [ ] Specialize weighted squared norms, weighted column sums, and the fused
-  sum and squared-norm reduction used by IRLS. Start with contiguous inputs in
-  `LazyColumn::weighted_norm_squared` and
-  `weighted_column_sums_and_squared_norms_into`. Normalize each entry before
-  weighting and squaring to preserve extreme-scale behavior. Share the dense
-  kernels across serial, parallel, and selected-column paths where profitable.
-  See the [weighted-column and IRLS benchmarks](benches/weighted_columns/README.md).
+- [x] Specialize weighted squared norms, scaled weighted column sums, and the
+  fused sum and squared-norm reduction used by IRLS. Preserve per-entry
+  normalization, weighted term order, and the existing reduction orders.
+  Share the dense kernels across serial, parallel, and selected-column paths.
+  See the [weighted summary and IRLS
+  benchmarks](benches/column_reductions/README.md#centered-updates-and-weighted-column-statistics).
 
 - [ ] Evaluate SIMD for contiguous raw and centered sums, centered sums of
   squares, and the vector dots and norms that still use portable reductions.
@@ -329,9 +326,10 @@ normalization, norm, and product workloads used by clustlasso-cd.
 
 - [ ] Tune dense-kernel dispatch and extend measured specializations to `f32`.
   Use the existing short-column and native-build comparisons to select
-  operation-specific length cutoffs. Revisit the short zero-center weighted
-  dot overhead and account for compiler-dependent vectorization. Retain the
-  generic `Scalar` paths and support arbitrary slice alignment and tails.
+  operation-specific length cutoffs. Revisit short weighted dots and scaled
+  sums, unchecked updates on wide streaming designs, and compiler-dependent
+  vectorization of weighted summaries. Retain the generic `Scalar` paths and
+  support arbitrary slice alignment and tails.
 
 - [ ] Evaluate AArch64 NEON implementations of the profitable dense kernels.
   Exercise the specialized and portable paths on ARM64 hardware using the

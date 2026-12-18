@@ -112,6 +112,12 @@ where
             self.shape()[0],
             "destination length must equal column length"
         );
+        if let (Some(column), Some(output)) =
+            (self.dense_values(), destination.contiguous_values_mut())
+        {
+            crate::dense_kernels::affine_add(column, raw_multiplier, offset, output);
+            return;
+        }
         // A slice iterator enables vectorization without requiring a contiguous destination.
         if let Some(source) = self.as_slice() {
             for (row, &value) in source.iter().enumerate() {
@@ -122,6 +128,18 @@ where
         for (row, &value) in self.iter().enumerate() {
             destination.set(row, destination.get(row) + raw_multiplier * value + offset);
         }
+    }
+
+    fn affine_add_to_checked<V>(&self, raw_multiplier: F, offset: F, destination: &mut V) -> bool
+    where
+        V: VectorViewMut<F> + ?Sized,
+    {
+        crate::dense_kernels::affine_add_to_checked::<_, _, _, true>(
+            self,
+            raw_multiplier,
+            offset,
+            destination,
+        )
     }
 }
 

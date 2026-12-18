@@ -55,7 +55,8 @@ pub(crate) fn sum_map2<F: Scalar>(left: &[F], right: &[F], term: impl Fn(F, F) -
     sum
 }
 
-#[inline]
+// Keep the mapped loop inside the feature-specific weighted summary kernels.
+#[inline(always)]
 pub(crate) fn sum_pair_map2<F: Scalar>(
     left: &[F],
     right: &[F],

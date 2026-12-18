@@ -125,6 +125,105 @@ Build the centered path probe in a temporary Rust consumer crate with
 uses ndarray 0.17.2, rand 0.10, and rand_chacha 0.10. Retain the same consumer
 lockfile and generic x86-64 compiler flags for both measurements.
 
+## Centered updates and weighted column statistics
+
+The contiguous dense kernels extend AVX2 dispatch to centered scaled additions,
+affine additions, checked affine additions, weighted squared norms, and paired
+weighted sums and squared norms. The AVX2 specializations use contiguous
+`f64` inputs of at least 64 elements. Dense affine updates preserve the addition of the offset
+as the final operation. Checked updates report finiteness after writing every
+entry. Centered updates retain the existing division-first fallback for
+multiplier values outside the normal range. The weighted norm and paired
+summary kernels keep the eight-accumulator reduction order and normalize each
+entry before weighting and squaring.
+
+Standalone weighted sums with fitted scales use blocks of eight independent
+normalized weighted terms followed by addition in the original row order.
+This preserves the sequential intercept cross-term reduction. The unscaled
+and statically AVX2 configurations use the existing ordered sum path. The
+first prototypes applied AVX2 to all standalone sums, but the native build
+spent substantially more time on unscaled inputs. Inlining the paired
+reduction into the AVX2 function also removes a call to a generic reduction
+in the Rust 1.98.1 build.
+
+The [dense kernel probe](../dense_column_kernels.rs) compares baseline
+`9857947` with the specialized implementations on a Ryzen 7 8700G, pinned to
+CPU 2. Both builds use ndarray 0.17.2, release optimization, one codegen unit,
+and the same column-major data, signed weights, center 0.375, scale -1.75, and
+alternating update multipliers. Each timed case visits at least four passes
+and approximately 12 million entries for cache-resident inputs. Independent
+checks cover every column, the full and reversed column selections, and the
+weighted summaries with and without centers and scales. The
+[raw samples](dense_update_summary_samples.csv) contain eight interleaved pairs
+for each generic x86-64 compiler and six for native Rust 1.98.1.
+
+The table reports median nanoseconds per column for 536 rows and 64 columns
+with Rust 1.100.1.
+
+| Operation | Baseline | Specialized | Paired time change |
+| --- | ---: | ---: | ---: |
+| Centered scaled addition | 71.68 | 52.73 | -26.7% |
+| Affine addition | 68.87 | 59.03 | -14.2% |
+| Checked affine addition | 176.45 | 75.74 | -57.1% |
+| Weighted squared norm | 271.97 | 120.84 | -55.6% |
+| Weighted sum | 497.55 | 290.66 | -41.5% |
+| Paired weighted sum and squared norm | 279.82 | 238.31 | -14.8% |
+| Reversed selection, paired summary | 280.36 | 237.69 | -15.9% |
+
+At 5,000 rows and 1,000 columns, the paired median time reductions for these
+operations range from 7.7% for selected summaries to 51.5% for checked affine
+updates. The
+536-by-17,322 streaming case adds about 12% to centered and affine unchecked
+updates, while checked updates and weighted reductions still benefit. The
+16-row scaled weighted sums take approximately 1.7–1.9 additional ns per
+column on Rust 1.100.1. On Rust 1.98.1, the 536-row paired reduction takes
+493.76 and 486.14 ns, with a much smaller improvement than on Rust 1.100.1.
+The native build retains the substantial gain from fusing the checked affine
+update and finiteness scan. Unscaled weighted sums remain within 1% at the
+536-row cache-resident shape in all three builds.
+
+The [consumer probe](updates_and_irls.rs) uses Shrinkage revision `70cdd62`
+and Rust 1.100.1 with the same generic target. It fits centered, standardized
+synthetic correlated designs using residual hybrid coordinate descent with the
+clustered-lasso penalty and full-sweep binomial IRLS with elastic net. Both
+solvers use absolute tolerance `1e-7`. The audit computes predictions and
+objectives independently, including direct pairwise fusion terms and a separate
+isotonic proximal mapping for clustered lasso, and checks logistic KKT
+violations. All fits converge with identical objectives, iteration counts,
+and sweep counts between builds. The largest independently measured violation
+is `8.48e-8`.
+
+The table reports median fit times in milliseconds across 15 interleaved pairs.
+
+| Solver | Rows | Columns | Baseline [range] | Specialized [range] | Paired time change |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Clustered lasso | 536 | 128 | 2.324 [2.303–2.358] | 2.280 [2.259–2.294] | -2.0% |
+| Clustered lasso | 536 | 512 | 8.404 [8.380–8.473] | 8.199 [8.170–8.233] | -2.4% |
+| Clustered lasso | 5,000 | 128 | 19.505 [19.454–19.766] | 19.454 [19.411–19.503] | -0.2% |
+| IRLS | 536 | 128 | 0.973 [0.964–0.981] | 0.948 [0.943–0.994] | -2.5% |
+| IRLS | 536 | 512 | 3.359 [3.344–3.417] | 3.251 [3.243–3.315] | -3.1% |
+| IRLS | 5,000 | 128 | 7.178 [7.143–7.277] | 6.949 [6.900–7.020] | -3.5% |
+
+The [consumer samples](update_irls_samples.csv) retain timings and independent
+checks for every fit. The small tall-design clustered-lasso change is within
+timing variability.
+
+Build the same dense kernel benchmark against each measured revision, copying
+the benchmark source and Cargo target declaration to the baseline checkout.
+Alternate the resulting executables with CPU affinity held fixed.
+
+```sh
+CARGO_PROFILE_BENCH_CODEGEN_UNITS=1 RUSTFLAGS='-C target-cpu=x86-64' \
+  cargo bench --locked --no-default-features --features ndarray_v0_17 \
+    --bench dense_column_kernels --no-run
+```
+
+For the solver probe, build a temporary consumer with `shrinkage` at the
+recorded revision and feature `ndarray_v0_17`, ndarray 0.17.2, rand 0.10,
+rand_chacha 0.10, and `[patch.crates-io]` pointing to each LazyMatrix checkout.
+Use `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1` and the same dependency lockfile,
+compiler flags, and CPU affinity for both builds.
+
 ## Cached column dot gap against native faer
 
 The measurements below use columns with nonzero centers. Native faer uses wider

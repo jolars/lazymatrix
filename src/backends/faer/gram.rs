@@ -239,14 +239,7 @@ macro_rules! impl_dense_weighted_products {
                 O: VectorViewMut<F> + ?Sized,
             {
                 let matrix = self.as_ref();
-                crate::weighted_sums::dense_sums(
-                    (matrix.nrows(), matrix.ncols()),
-                    |i, j| matrix[(i, j)],
-                    weights,
-                    centers,
-                    scales,
-                    out,
-                );
+                crate::weighted_sums::dense_sums(&matrix, weights, centers, scales, out);
                 Ok(())
             }
         }

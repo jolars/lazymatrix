@@ -166,8 +166,8 @@ impl<M: MatrixShape, F: Scalar> RowScaled<'_, M, F> {
             return Ok(());
         }
         self.inner.matvec_into(x, scratch)?;
-        for i in 0..out.len() {
-            let value = alpha * (self.multipliers[i] * scratch.get(i));
+        for (i, &multiplier) in self.multipliers[..out.len()].iter().enumerate() {
+            let value = alpha * (multiplier * scratch.get(i));
             out.set(
                 i,
                 if beta == F::zero() {

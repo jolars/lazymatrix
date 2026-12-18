@@ -533,6 +533,16 @@ macro_rules! backend_suite {
             }
 
             #[test]
+            fn dense_column_updates_preserve_arithmetic_order() {
+                common::run_dense_column_updates_suite::<f32, _>(|v| {
+                    DMatrix::from_column_slice(v.len(), 1, v)
+                });
+                common::run_dense_column_updates_suite::<f64, _>(|v| {
+                    DMatrix::from_column_slice(v.len(), 1, v)
+                });
+            }
+
+            #[test]
             fn vector_reductions() {
                 common::run_vector_reductions_suite::<f32, _>(DVector::from_column_slice);
                 common::run_vector_reductions_suite::<f64, _>(DVector::from_column_slice);
@@ -540,7 +550,7 @@ macro_rules! backend_suite {
 
             #[test]
             fn contiguous_column_and_vector_slices_preserve_view_offsets() {
-                use lazymatrix::RawColumns;
+                use lazymatrix::{RawColumns, VectorViewMut};
                 for len in [0, 1, 7, 8, 9, 15, 16, 17, 31, 32, 33, 65] {
                     let mut storage =
                         DMatrix::from_fn(len + 7, 4, |i, j| (i + j * 100) as f64 / 8.0);
@@ -557,14 +567,20 @@ macro_rules! backend_suite {
                     let view = storage.view_mut((3, 1), (len, 2));
                     common::check_contiguous_column(&view.raw_column(0), &expected, ptr);
                     let mut range = storage.column_mut(1);
-                    let vector = range.rows_mut(3, len);
+                    let mut vector = range.rows_mut(3, len);
                     common::check_contiguous_column(&vector, &expected, ptr);
                     common::check_contiguous_vector(&vector, &expected, ptr);
+                    let slice = vector.contiguous_values_mut().unwrap();
+                    assert_eq!(slice, expected);
+                    if len != 0 {
+                        assert_eq!(slice.as_ptr(), ptr);
+                    }
 
                     let mut owned = DVector::from_column_slice(&expected);
                     let ptr = owned.as_ptr();
                     common::check_contiguous_column(&owned, &expected, ptr);
                     common::check_contiguous_vector(&owned, &expected, ptr);
+                    assert_eq!(owned.contiguous_values_mut().unwrap(), expected);
                     let view: DVectorView<'_, f64> = owned.as_view();
                     common::check_contiguous_vector(&view, &expected, ptr);
                     let view: DVectorViewMut<'_, f64> = owned.as_view_mut();
