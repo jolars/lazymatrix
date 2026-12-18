@@ -44,7 +44,10 @@ pub(crate) fn dense_sums<F, M, W, O>(
     validate(nrows, ncols, weights, centers, scales, out);
     // Select the scaled slice kernel once per matrix to keep the ordinary
     // column loops compact.
-    #[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
+    #[cfg(any(
+        all(target_arch = "x86_64", not(target_feature = "avx2")),
+        all(target_arch = "aarch64", target_feature = "neon")
+    ))]
     if nrows >= 16
         && matches!(std::mem::size_of::<F>(), 4 | 8)
         && scales.is_some()
@@ -117,9 +120,15 @@ where
     M: crate::MatrixRead<F> + crate::RawColumns<F>,
     W: VectorView<F> + ?Sized,
 {
-    #[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
+    #[cfg(any(
+        all(target_arch = "x86_64", not(target_feature = "avx2")),
+        all(target_arch = "aarch64", target_feature = "neon")
+    ))]
     use crate::RawColumn;
-    #[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
+    #[cfg(any(
+        all(target_arch = "x86_64", not(target_feature = "avx2")),
+        all(target_arch = "aarch64", target_feature = "neon")
+    ))]
     if SPECIALIZED {
         let column = matrix.raw_column(j);
         if let (Some(values), Some(weights)) = (column.dense_values(), weights.contiguous_values())

@@ -169,8 +169,10 @@ fn weighted_pair_blocks<F: Scalar>(column: &[F], weights: &[F], center: F, scale
 }
 
 #[cfg(all(
-    target_arch = "x86_64",
-    not(target_feature = "avx2"),
+    any(
+        all(target_arch = "x86_64", not(target_feature = "avx2")),
+        all(target_arch = "aarch64", target_feature = "neon")
+    ),
     any(feature = "ndarray_all", feature = "faer_all")
 ))]
 #[inline]
@@ -184,8 +186,10 @@ pub(crate) fn weighted_sum<F: Scalar>(
 }
 
 #[cfg(all(
-    target_arch = "x86_64",
-    not(target_feature = "avx2"),
+    any(
+        all(target_arch = "x86_64", not(target_feature = "avx2")),
+        all(target_arch = "aarch64", target_feature = "neon")
+    ),
     any(feature = "ndarray_all", feature = "faer_all")
 ))]
 #[inline]
@@ -197,9 +201,14 @@ fn weighted_sum_with_dispatch<F: Scalar>(
     dispatch: Dispatch,
 ) -> F {
     assert_eq!(column.len(), weights.len(), "reduction: length mismatch");
+    #[cfg(target_arch = "x86_64")]
     if dispatch.supports(InstructionSet::Avx2) {
         // SAFETY: Runtime detection checked AVX2.
         return unsafe { weighted_sum_avx2(column, weights, center, scale) };
+    }
+    #[cfg(target_arch = "aarch64")]
+    if matches!(dispatch, Dispatch::Auto) {
+        return weighted_sum_blocks(column, weights, center, scale);
     }
     ordered_weighted_sum(column, weights, center, scale)
 }
@@ -216,6 +225,18 @@ unsafe fn weighted_sum_avx2<F: Scalar>(
     center: Option<F>,
     scale: F,
 ) -> F {
+    weighted_sum_blocks(column, weights, center, scale)
+}
+
+#[cfg(all(
+    any(
+        all(target_arch = "x86_64", not(target_feature = "avx2")),
+        all(target_arch = "aarch64", target_feature = "neon")
+    ),
+    any(feature = "ndarray_all", feature = "faer_all")
+))]
+#[inline(always)]
+fn weighted_sum_blocks<F: Scalar>(column: &[F], weights: &[F], center: Option<F>, scale: F) -> F {
     // Compute several independent terms together, then add them in the
     // original row order to preserve the intercept cross term's arithmetic.
     let term = |x: F, w: F| (center.map_or(x, |c| x - c) / scale) * w;
@@ -235,8 +256,10 @@ unsafe fn weighted_sum_avx2<F: Scalar>(
 }
 
 #[cfg(all(
-    target_arch = "x86_64",
-    not(target_feature = "avx2"),
+    any(
+        all(target_arch = "x86_64", not(target_feature = "avx2")),
+        all(target_arch = "aarch64", target_feature = "neon")
+    ),
     any(feature = "ndarray_all", feature = "faer_all")
 ))]
 #[inline(always)]
@@ -250,8 +273,10 @@ fn ordered_weighted_sum<F: Scalar>(column: &[F], weights: &[F], center: Option<F
 
 #[cfg(all(
     test,
-    target_arch = "x86_64",
-    not(target_feature = "avx2"),
+    any(
+        all(target_arch = "x86_64", not(target_feature = "avx2")),
+        all(target_arch = "aarch64", target_feature = "neon")
+    ),
     any(feature = "ndarray_all", feature = "faer_all")
 ))]
 #[test]
@@ -262,8 +287,10 @@ fn weighted_sum_preserves_sequential_accumulation() {
 
 #[cfg(all(
     test,
-    target_arch = "x86_64",
-    not(target_feature = "avx2"),
+    any(
+        all(target_arch = "x86_64", not(target_feature = "avx2")),
+        all(target_arch = "aarch64", target_feature = "neon")
+    ),
     any(feature = "ndarray_all", feature = "faer_all")
 ))]
 fn check_weighted_sum_order<F: Scalar>() {
@@ -300,13 +327,15 @@ fn check_weighted_sum_order<F: Scalar>() {
                     F::nan(),
                 ] {
                     let expected = ordered_weighted_sum(column, weights, center, scale);
-                    let actual =
-                        weighted_sum_with_dispatch(column, weights, center, scale, Dispatch::Auto);
-                    if expected.is_nan() {
-                        assert!(actual.is_nan());
-                    } else {
-                        assert_eq!(actual, expected);
-                        assert_eq!(actual.is_sign_negative(), expected.is_sign_negative());
+                    for dispatch in [Dispatch::Auto, Dispatch::Portable] {
+                        let actual =
+                            weighted_sum_with_dispatch(column, weights, center, scale, dispatch);
+                        if expected.is_nan() {
+                            assert!(actual.is_nan());
+                        } else {
+                            assert_eq!(actual, expected);
+                            assert_eq!(actual.is_sign_negative(), expected.is_sign_negative());
+                        }
                     }
                 }
             }

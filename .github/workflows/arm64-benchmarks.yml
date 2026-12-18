@@ -34,7 +34,7 @@ jobs:
         env:
           RUSTFLAGS: -C target-cpu=${{ inputs.candidate_cpu }}
         run: |
-          cargo test --release --locked --no-default-features --lib dense_kernels
+          cargo test --release --locked --no-default-features --features ndarray_v0_17 --lib dense_kernels
           cargo test --release --locked --no-default-features --features ndarray_v0_17 --test ndarray_backend dense_column
       - name: Compare builds
         env:

@@ -16,8 +16,10 @@ mod weighted;
 pub(crate) use updates::affine_add;
 pub(crate) use updates::{add_centered, affine_add_to_checked};
 #[cfg(all(
-    target_arch = "x86_64",
-    not(target_feature = "avx2"),
+    any(
+        all(target_arch = "x86_64", not(target_feature = "avx2")),
+        all(target_arch = "aarch64", target_feature = "neon")
+    ),
     any(feature = "ndarray_all", feature = "faer_all")
 ))]
 pub(crate) use weighted::weighted_sum;
