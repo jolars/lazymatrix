@@ -79,6 +79,8 @@ macro_rules! backend_suite {
                 let large = Array2::from_shape_fn((4096, 64), |(i, j)| ((i + j) % 17) as f64);
                 common::check_large_column_fit(&large.slice(s![..;-1, ..;-1]));
                 common::check_large_row_fit(&large.slice(s![..;-1, ..;-1]));
+                let column_major = Array2::from_shape_fn((4096, 64).f(), |(i, j)| large[(i, j)]);
+                common::check_large_row_fit(&column_major);
             }
 
             #[cfg(feature = "parallel")]
@@ -452,6 +454,46 @@ macro_rules! backend_suite {
                 small.weighted_gram_into(&[2.0_f32, -1.0], &mut gram).unwrap();
                 assert_eq!(gram, array![[1.0, -2.0], [-2.0, -4.0]]);
                 assert_eq!(small.matvec(&array![2.0, 3.0]).unwrap(), array![2.0, 8.0]);
+            }
+
+            #[test]
+            fn row_fit_panels_preserve_order() {
+                use lazymatrix::{Centering, RowNormalization, RowStats, Scaling};
+                macro_rules! check {
+                    ($scalar:ty, $offset:expr) => {{
+                        let rows = Array2::from_shape_fn((1025, 33), |(i, j)| match i % 7 {
+                            0 => 0.1 as $scalar,
+                            1 => <$scalar>::MAX,
+                            2 => -0.0,
+                            3 => <$scalar>::INFINITY,
+                            4 => if j == 0 { <$scalar>::NAN } else { 1.0 },
+                            5 => if j % 2 == 0 { -2.0 } else { 3.0 },
+                            _ => $offset + ((i + j) % 11) as $scalar,
+                        });
+                        let columns = Array2::from_shape_fn(rows.dim().f(), |index| rows[index]);
+                        for spec in [
+                            RowNormalization::new(Centering::Mean, Scaling::None),
+                            RowNormalization::new(Centering::None, Scaling::Sd { df: 0 }),
+                            RowNormalization::standardize(),
+                            RowNormalization::new(Centering::Mean, Scaling::Sd { df: 1 }),
+                        ] {
+                            let expected = rows.row_normalization_stats(spec).unwrap();
+                            let actual = columns.row_normalization_stats(spec).unwrap();
+                            for (a, e) in [(actual.0, expected.0), (actual.1, expected.1)] {
+                                assert_eq!(a.is_some(), e.is_some());
+                                if let (Some(a), Some(e)) = (a, e) {
+                                    assert_eq!(a.len(), e.len());
+                                    for (a, e) in a.into_iter().zip(e) {
+                                        if e.is_nan() { assert!(a.is_nan()); }
+                                        else { assert_eq!(a.to_bits(), e.to_bits()); }
+                                    }
+                                }
+                            }
+                        }
+                    }};
+                }
+                check!(f32, 1e6_f32);
+                check!(f64, 1e12_f64);
             }
 
             #[test]

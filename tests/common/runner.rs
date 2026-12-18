@@ -946,6 +946,9 @@ pub fn run_row_normalization_suite<M, V>(
         check_row_normalization(&data, &tm.dense, &to_v);
         check_row_submatrices(&data, &tm.dense, &to_v);
     }
+    let constants: Vec<_> = (0..33).map(|i| [0.1, f64::MAX, 0.0][i % 3]).collect();
+    let tm = matrix_from_dense(constants.iter().map(|&value| vec![value; 17]).collect());
+    check_constant_row_stats(&build(&tm), &constants);
     let tm = matrix_from_dense(vec![
         vec![f64::NAN, 1.0, 2.0, f64::INFINITY],
         vec![f64::INFINITY, 3.0, 5.0, f64::NAN],
@@ -1238,7 +1241,17 @@ fn row_normalization_oracle(
     raw: &[Vec<f64>],
     spec: lazymatrix::RowNormalization,
 ) -> lazymatrix::RowNormalizationStats<f64> {
-    let mean = |row: &[f64]| row.iter().sum::<f64>() / row.len() as f64;
+    let mean = |row: &[f64]| {
+        if let Some(first) = row
+            .first()
+            .copied()
+            .filter(|first| first.is_finite() && row.iter().all(|value| *value == *first))
+        {
+            0.0 + first
+        } else {
+            row.iter().sum::<f64>() / row.len() as f64
+        }
+    };
     let min = |row: &[f64]| {
         if row.is_empty() || row.iter().any(|v| v.is_nan()) {
             f64::NAN
@@ -1535,6 +1548,43 @@ pub fn run_row_normalization_f32_suite<M, V>(
     assert_eq!(lazy.normalization().scales().unwrap(), &[1.0, 1.0]);
     check_row_normalized_products(&lazy, &[vec![-1.0, 1.0], vec![0.0, 0.0]], &to_v);
     check_normalized_weighted_f32(&lazy, &[vec![-1.0, 1.0], vec![0.0, 0.0]]);
+    let constants: Vec<_> = (0..33).map(|i| [0.1_f32, f32::MAX, 0.0][i % 3]).collect();
+    let raw: Vec<_> = constants.iter().map(|&value| vec![value; 17]).collect();
+    check_constant_row_stats(&build(&raw), &constants);
+}
+
+fn check_constant_row_stats<F: lazymatrix::Scalar, M: lazymatrix::RowStats<F>>(
+    matrix: &M,
+    constants: &[F],
+) {
+    use lazymatrix::RowNormalization;
+    let means = RowNormalization::new(Centering::Mean, Scaling::None);
+    let (centers, scales) = matrix.row_normalization_stats(means).unwrap();
+    assert_eq!(centers.unwrap(), constants);
+    assert!(scales.is_none());
+    for center in [Centering::None, Centering::Mean] {
+        for df in [0, 1] {
+            let recipe = RowNormalization::new(center, Scaling::Sd { df });
+            let (centers, scales) = matrix.row_normalization_stats(recipe).unwrap();
+            assert_eq!(
+                centers.as_deref(),
+                (center == Centering::Mean).then_some(constants)
+            );
+            assert_eq!(scales.unwrap(), vec![F::zero(); constants.len()]);
+            let fitted = recipe.fit(matrix).unwrap();
+            assert_eq!(fitted.scales().unwrap(), vec![F::one(); constants.len()]);
+        }
+    }
+    let invalid_df = RowNormalization::new(Centering::Mean, Scaling::Sd { df: matrix.ncols() });
+    assert!(
+        matrix
+            .row_normalization_stats(invalid_df)
+            .unwrap()
+            .1
+            .unwrap()
+            .iter()
+            .all(|value| value.is_nan())
+    );
 }
 
 fn check_normalized_weighted_f32<M>(matrix: &M, normalized: &[Vec<f32>])

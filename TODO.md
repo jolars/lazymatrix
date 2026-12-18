@@ -378,9 +378,10 @@ normalization, norm, and product workloads used by clustlasso-cd.
     Vectorize row-major column means and centered sums of squares, and
     traverse large row-major rectangles by row. See the [dense normalization
     profiles](benches/dense_normalization.md).
-  - [ ] Optimize row-statistics fitting on column-major dense storage. Evaluate
-    contiguous traversal and independent row accumulators for means,
-    centered variance, and constant detection.
+  - [x] Optimize row-statistics fitting on column-major dense storage with
+    bounded row panels, ordered means and centered sums of squares, and exact
+    finite constant detection. See [row fitting in column-major
+    storage](benches/dense_normalization.md#row-fitting-in-column-major-storage).
   - [ ] Optimize column fitting on the logical intermediate of mixed row and
     column normalization chains. Reuse bounded traversal buffers and
     preserve the fitted stage order.

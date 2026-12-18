@@ -37,6 +37,61 @@ pub(crate) fn entry_mean<F: Scalar>(
 #[cfg(any(
     feature = "faer_all",
     feature = "nalgebra_all",
+    feature = "ndarray_all"
+))]
+#[inline(always)]
+pub(crate) fn accumulate_lane_means<F: Scalar>(
+    sums: &mut [F],
+    constant: &mut [bool],
+    first: &[F],
+    values: &[F],
+) {
+    for (sum, &value) in sums.iter_mut().zip(values) {
+        *sum = *sum + value;
+    }
+    for ((constant, &value), &first) in constant.iter_mut().zip(values).zip(first) {
+        *constant &= value == first;
+    }
+}
+
+#[cfg(any(
+    feature = "faer_all",
+    feature = "nalgebra_all",
+    feature = "ndarray_all"
+))]
+#[inline(always)]
+pub(crate) fn finish_lane_means<F: Scalar>(
+    sums: &mut [F],
+    constant: &[bool],
+    first: &[F],
+    count: usize,
+) {
+    let n = F::from_usize(count).unwrap();
+    for ((sum, &first), &constant) in sums.iter_mut().zip(first).zip(constant) {
+        *sum = if constant && first.is_finite() {
+            F::zero() + first
+        } else {
+            *sum / n
+        };
+    }
+}
+
+#[cfg(any(
+    feature = "faer_all",
+    feature = "nalgebra_all",
+    feature = "ndarray_all"
+))]
+#[inline(always)]
+pub(crate) fn accumulate_lane_squares<F: Scalar>(sums: &mut [F], centers: &[F], values: &[F]) {
+    for ((sum, &value), &center) in sums.iter_mut().zip(values).zip(centers) {
+        let deviation = value - center;
+        *sum = *sum + deviation * deviation;
+    }
+}
+
+#[cfg(any(
+    feature = "faer_all",
+    feature = "nalgebra_all",
     feature = "sprs_all",
     feature = "zarrs_all"
 ))]

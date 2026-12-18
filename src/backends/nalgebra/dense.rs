@@ -19,7 +19,12 @@ where
     C: Dim,
     S: RawStorage<F, R, C>,
 {
-    crate::row_normalization::dense_stats!(self, self.columns(0, self.ncols()));
+    crate::row_normalization::dense_stats!(
+        self,
+        self.columns(0, self.ncols()),
+        self.strides().0 == 1,
+        column
+    );
 }
 
 impl<F, R, C, S> crate::RowNormalizationKernel<F> for Matrix<F, R, C, S>

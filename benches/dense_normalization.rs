@@ -62,6 +62,14 @@ fn benchmark_layout<F: Scalar + Send + Sync + 'static>(
     group.bench_function("fit_rows", |b| {
         b.iter(|| black_box(LazyMatrix::new(black_box(&data), row_standard).unwrap()))
     });
+    group.bench_function("fit_row_means", |b| {
+        let recipe = RowNormalization::new(Centering::Mean, Scaling::None);
+        b.iter(|| black_box(LazyMatrix::new(black_box(&data), recipe).unwrap()))
+    });
+    group.bench_function("fit_row_sds", |b| {
+        let recipe = RowNormalization::new(Centering::None, Scaling::Sd { df: 0 });
+        b.iter(|| black_box(LazyMatrix::new(black_box(&data), recipe).unwrap()))
+    });
     group.bench_function("fit_chain", |b| {
         b.iter(|| black_box(LazyMatrix::new(black_box(&data), chain).unwrap()))
     });

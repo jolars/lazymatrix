@@ -95,7 +95,7 @@ fn fit_row<F: Scalar>(
 ) -> (Option<F>, Option<F>) {
     let missing = ncols - values.len();
     let mean = if spec.center == Centering::Mean || matches!(spec.scale, Scaling::Sd { .. }) {
-        values.iter().copied().sum::<F>() / F::from_usize(ncols).unwrap()
+        crate::column_stats::entry_mean(values.iter().copied(), ncols)
     } else {
         F::zero()
     };

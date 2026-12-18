@@ -279,7 +279,7 @@ fn centered_product<F, N, S, X, Y>(
 impl<F: Scalar + crate::execution::ParallelData, S: Data<Elem = F>> crate::RowStats<F>
     for ArrayBase<S, Ix2>
 {
-    crate::row_normalization::dense_stats!(self, self.view());
+    crate::row_normalization::dense_stats!(self, self.view(), self.strides()[0] == 1, column);
 }
 
 impl<F: Scalar + crate::execution::ParallelData, S: Data<Elem = F>> crate::RowNormalizationKernel<F>
@@ -591,21 +591,9 @@ where
             // Independent column accumulators allow SIMD while preserving
             // the sequence of additions within each column.
             for row in values.chunks_exact(cols) {
-                for (sum, &value) in sums.iter_mut().zip(row) {
-                    *sum = *sum + value;
-                }
-                for ((constant, &value), &first) in constant.iter_mut().zip(row).zip(first) {
-                    *constant &= value == first;
-                }
+                crate::column_stats::accumulate_lane_means(&mut sums, &mut constant, first, row);
             }
-            let n = F::from_usize(self.nrows()).unwrap();
-            for ((sum, &first), constant) in sums.iter_mut().zip(first).zip(constant) {
-                *sum = if constant && first.is_finite() {
-                    F::zero() + first
-                } else {
-                    *sum / n
-                };
-            }
+            crate::column_stats::finish_lane_means(&mut sums, &constant, first, self.nrows());
             return Ok(sums);
         }
         Ok(crate::backends::support::collect_columns(
@@ -623,10 +611,7 @@ where
         {
             let mut sums = vec![std::iter::empty::<F>().sum::<F>(); self.ncols()];
             for row in values.chunks_exact(self.ncols()) {
-                for ((sum, &value), &center) in sums.iter_mut().zip(row).zip(&centers) {
-                    let deviation = value - center;
-                    *sum = *sum + deviation * deviation;
-                }
+                crate::column_stats::accumulate_lane_squares(&mut sums, &centers, row);
             }
             for sum in &mut sums {
                 *sum = (*sum / n).sqrt();

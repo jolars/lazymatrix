@@ -6,6 +6,8 @@ use crate::{RowNormalization, RowNormalizationStats};
 /// Implementations sum duplicate cells before nonlinear statistics and include
 /// implicit zeros. Present vectors have length `nrows`; inactive components are
 /// `None`. Raw zero scales remain zero here. Fitting replaces them with one.
+/// Built-in fits preserve exact finite constant means, with zero raw standard
+/// deviations for constant rows when the divisor is positive.
 /// With `parallel`, built-in dense and CSR backends can fit independent row
 /// ranges with bounded workspace. [`crate::Execution::serial`] keeps fitting
 /// on the calling thread.

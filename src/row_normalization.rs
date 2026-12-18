@@ -101,13 +101,21 @@ pub(crate) fn try_dense_product<F: Scalar + Send + Sync>(
     feature = "ndarray_all"
 ))]
 macro_rules! dense_stats {
-    ($this:ident, $view:expr) => {
+    ($this:ident, $view:expr, $contiguous:expr, $column:ident) => {
         fn row_normalization_stats(
             &$this,
             spec: crate::RowNormalization,
         ) -> Result<crate::RowNormalizationStats<F>, Self::Error> {
+            let view = $view;
+            if $contiguous {
+                if let Some(stats) = crate::normalization::row::try_fit_contiguous_rows(
+                    (view.nrows(), view.ncols()), spec, |j| view.$column(j),
+                ) {
+                    return Ok(stats);
+                }
+            }
             #[cfg(feature = "parallel")]
-            return Ok(crate::normalization::row::fit_dense_ranges(&$view, spec));
+            return Ok(crate::normalization::row::fit_dense_ranges(&view, spec));
             #[cfg(not(feature = "parallel"))]
             Ok($this.dense_row_normalization_stats(spec))
         }
@@ -182,7 +190,12 @@ pub(crate) use dense_products;
 macro_rules! dense {
     ($matrix:ty) => {
         impl<F: crate::Scalar + crate::execution::ParallelData> crate::RowStats<F> for $matrix {
-            crate::row_normalization::dense_stats!(self, self.as_ref());
+            crate::row_normalization::dense_stats!(
+                self,
+                self.as_ref(),
+                self.as_ref().row_stride() == 1,
+                col
+            );
         }
         impl<F: crate::Scalar + crate::execution::ParallelData> crate::RowNormalizationKernel<F>
             for $matrix

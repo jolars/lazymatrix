@@ -69,7 +69,56 @@ With native compilation, large row-major standardization dropped from
 8.75 to 0.50 ms for `f32` and from 27.03 to 1.15 ms for `f64` in a separate
 run pinned to CPU 11. The native build vectorizes the same reduction loops.
 
-The remaining large dense hotspots are fitting row statistics on column-major
-storage and fitting columns of the logical intermediate in a mixed chain.
-The column-major normalization reductions, L1 and L2 fitting, extrema, and
-in-place conversion remain candidates for separate profiling and optimization.
+Fitting columns of the logical intermediate in a mixed chain remains a large
+dense hotspot. The column-major column reductions, L1 and L2 fitting, extrema,
+and in-place conversion also remain candidates for profiling and optimization.
+
+## Row fitting in column-major storage
+
+The dense adapters now fit mean-only rows, standard deviations, and row
+standardization by scanning unit-stride columns over panels of up to 1,024
+rows. Each panel keeps independent sums and constant flags, followed by a
+centered sum-of-squares pass when standard deviations are requested. The
+accumulation loops are shared with the row-major ndarray column fitting
+kernels. Parallel fitting distributes disjoint row ranges and uses the same
+panel kernel in each worker. The scratch space per worker is bounded by the
+panel size, in addition to the fitted parameter vectors.
+
+Each row retains its original addition order. Exact finite constants remain
+exact even when an ordinary sum of the entries would overflow. The dense
+indexed and CSR fallback paths also preserve exact constant means, giving
+consistent constant-row fitted parameters across storage orientations.
+
+The [row fitting measurements](dense_normalization_rows.csv) use the same
+fixture and Criterion settings as above, with additional mean-only row fits
+and standard deviation fits without centering. The baseline is `6aaab2b`, and
+the two builds use Rust 1.100.1, ndarray 0.17.2, generic release compilation,
+and CPU 10 of the Ryzen 7 8700G. Each range contains the Criterion median
+point estimates from two runs in baseline, candidate, candidate, baseline
+order. The CSV also records the per-run standard deviation reported by
+Criterion in bencher output.
+
+```sh
+taskset -c 10 cargo bench --locked --bench dense_normalization --features ndarray_v0_17 \
+  -- 'fit_rows$|fit_row_means$|fit_row_sds$|row/8192x256/(fit_mean|fit_sd)$' \
+  --noplot --output-format bencher
+```
+
+The generic x86-64 build emits packed additions, subtractions, and
+multiplications in the panel kernel for both scalar types.
+
+| Phase at 8,192 × 256 | Type | Baseline range (ms) | Candidate range (ms) |
+| --- | --- | ---: | ---: |
+| Fit row means | `f32` | 11.97–12.21 | 0.72–0.74 |
+| Fit row standard deviations | `f32` | 22.30–23.76 | 1.05–1.17 |
+| Fit row standardization | `f32` | 21.91–22.73 | 1.03–1.18 |
+| Fit row means | `f64` | 12.01–12.08 | 1.84–1.90 |
+| Fit row standard deviations | `f64` | 22.62–22.95 | 2.45–2.64 |
+| Fit row standardization | `f64` | 22.73–22.79 | 2.43–2.44 |
+
+At 256 × 64, column-major row fits also improved by 68–82% across the two
+scalar types and three recipes. The additional constant checks in the
+row-major fallback increased small mean-only fit times by approximately 7%
+and small standardization times by 3–4%. Large row-major standardization
+times stayed within 1% of the baseline on average. The measurements cover
+ndarray, while the shared panel kernel also serves faer and nalgebra.
