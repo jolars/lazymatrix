@@ -82,6 +82,37 @@ pub trait RawColumn<F: Scalar> {
             destination.set(row, destination.get(row) + raw_multiplier * value);
         });
     }
+
+    /// Apply an affine column update and report whether every output is finite.
+    ///
+    /// The update, as in [`Self::affine_add_to`], completes even when the result
+    /// is `false`. The check includes rows with no stored entries. With a zero
+    /// offset and contiguous operands, each entry is updated as
+    /// `destination[i] + raw_multiplier * raw_column[i]` and checked in one pass.
+    ///
+    /// # Panics
+    ///
+    /// Panics before updating if the destination length differs from the column
+    /// length.
+    fn affine_add_to_checked<V>(&self, raw_multiplier: F, offset: F, destination: &mut V) -> bool
+    where
+        V: VectorViewMut<F> + ?Sized,
+    {
+        assert_eq!(
+            destination.len(),
+            self.len(),
+            "destination length must equal column length"
+        );
+        if offset == F::zero() {
+            if let (Some(column), Some(output)) =
+                (self.dense_values(), destination.contiguous_values_mut())
+            {
+                return crate::dense_kernels::add_scaled_checked(column, raw_multiplier, output);
+            }
+        }
+        self.affine_add_to(raw_multiplier, offset, destination);
+        (0..destination.len()).all(|i| destination.get(i).is_finite())
+    }
 }
 
 /// Borrowed raw-column access for a backend matrix.

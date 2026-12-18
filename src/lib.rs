@@ -736,6 +736,7 @@ mod column_stats;
 mod csc_stats;
 #[cfg(any(feature = "faer_all", feature = "nalgebra_all", feature = "sprs_all"))]
 mod csr_stats;
+mod dense_kernels;
 #[cfg(any(
     feature = "faer_all",
     feature = "nalgebra_all",

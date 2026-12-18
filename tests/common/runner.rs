@@ -3164,6 +3164,28 @@ where
             }
         }
     }
+
+    let two = one + one;
+    for overflow in [None, Some(0), Some(34)] {
+        let mut values = [one; 35];
+        if let Some(row) = overflow {
+            values[row] = F::max_value();
+        }
+        let matrix = build(&values);
+        let mut output = [one; 35];
+        let finite = matrix
+            .raw_column(0)
+            .affine_add_to_checked(two, zero, &mut output);
+        assert_eq!(finite, overflow.is_none());
+        for (row, value) in output.into_iter().enumerate() {
+            let expected = if overflow == Some(row) {
+                F::infinity()
+            } else {
+                one + two
+            };
+            assert_eq!(value, expected);
+        }
+    }
 }
 
 /// Check reduction tails, normalization, indexed inputs, and floating-point types.

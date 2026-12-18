@@ -1,8 +1,8 @@
 # Dense column reductions
 
-Contiguous columns now use allocation-free reductions with eight independent
-accumulators for raw sums, dots, weighted dots, and squared norms. Contiguous
-vector sums use the same kernels, including the sums computed by uncached dots.
+Portable reductions over contiguous columns use eight independent accumulators
+for raw sums, dots, weighted dots, and squared norms. Contiguous vector sums use
+the same kernels, including the sums computed by uncached dots.
 This covers ndarray 0.15–0.17, faer 0.22–0.24, and nalgebra 0.32–0.35. The core
 shares the reduction implementation through optional `RawColumn::dense_values`
 and `VectorView::contiguous_values` hooks. Both owned and borrowed contiguous
@@ -29,14 +29,37 @@ weighted dot went from 761 to 778 ns, and the update stayed near 628 ns. Each
 median uses seven interleaved samples with prepared inputs and reused output
 storage. The probe checked each result against explicit normalization.
 
+## BRCA1 path and checked updates
+
+Contiguous `f64` dots with zero center use packed fused multiply-add on
+x86-64 with AVX2 and FMA. The specialization starts at 32 entries. The
+portable reduction covers other targets and retries nonfinite SIMD results.
+
+A single-core probe on a Ryzen 7 8700G used Rust 1.100.1 release builds with
+one codegen unit. Shrinkage fit a 536 by 17,322 BRCA1 design over 100 Lasso
+penalties down to 1% of the maximum. All 100 solutions for each build passed
+an independent dual-gap check at `1e-6`. Five interleaved timing samples per
+build gave these results with the solver's column dot as the only change.
+
+| Column dot implementation     | Median fit (s) | Range (s) |
+| ----------------------------- | -------------: | --------: |
+| LazyMatrix 0.15.0             |           3.57 | 3.53–3.58 |
+| LazyMatrix with AVX2 and FMA  |           3.13 | 3.13–3.24 |
+| Shrinkage's SIMD kernel       |           3.14 | 3.14–3.23 |
+
+The checked update probe used the same borrowed faer columns with a zero
+offset. Each sample made 12 passes over the matrix, alternating raw
+multipliers of `0.03125` and `-0.03125`. In seven interleaved samples per method,
+`RawColumn::affine_add_to_checked` took a median of 16.07 ms (15.86–17.03 ms).
+`affine_add_to` followed by a finiteness scan after each column took 59.52 ms
+(59.15–61.71 ms). Both methods produced identical output vectors.
+
 ## Cached column dot gap against native faer
 
-Retain the shared eight-accumulator default. Native faer uses wider SIMD, FMA,
-and a different reduction tree. Those choices explain its advantage on reused
-inputs, but their benefit depends on the compiler target, scalar, and working
-set. The full-fit measurements support further work on a targeted dense-dot
-specialization if a downstream consumer needs it. They do not support replacing
-the shared kernel or adding a SIMD dependency to the core.
+The measurements below use columns with nonzero centers. Native faer uses wider
+SIMD, FMA, and a different reduction tree. Those choices explain its advantage
+on reused inputs, with the size of the gain depending on the compiler target,
+scalar, and working set.
 
 The [probe](../cached_column_dots.rs) compares eight methods on the same
 borrowed faer columns and input vector. Every method applies the same cached

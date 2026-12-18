@@ -225,6 +225,7 @@ impl<C: RawColumn<F>, F: Scalar> LazyColumn<C, F> {
     /// and subtract the center before accumulating. They scale the result
     /// after summation. Use [`Self::dot_with_sum`] when the vector sum is
     /// already available.
+    /// Reduction order and rounding can depend on layout and CPU features.
     ///
     /// # Panics
     ///
@@ -268,7 +269,7 @@ impl<C: RawColumn<F>, F: Scalar> LazyColumn<C, F> {
         let vector_sum = vector_sum();
         if let (Some(column), Some(vector)) = (self.raw.dense_values(), vector.contiguous_values())
         {
-            return (crate::reductions::dot(column, vector) - self.center * vector_sum)
+            return (crate::dense_kernels::dot(column, vector) - self.center * vector_sum)
                 / self.scale;
         }
         let mut raw_dot = F::zero();

@@ -78,6 +78,26 @@ impl<F: Scalar> RawColumn<F> for Column<'_, F> {
 }
 
 #[test]
+fn checked_affine_add_checks_implicit_rows_and_handles_duplicates() {
+    let matrix = Csc {
+        nrows: 4,
+        offsets: &[0, 3],
+        rows: &[2, 0, 2],
+        values: &[1., 3., -0.5],
+        scans: Cell::new(0),
+    };
+    let column = matrix.raw_column(0);
+    let mut out = [1., 2., 3., 4.];
+    assert!(column.affine_add_to_checked(2., -0.5, &mut out));
+    assert_eq!(out, [6.5, 1.5, 3.5, 3.5]);
+
+    let mut out = [1., f64::NAN, 3., 4.];
+    assert!(!column.affine_add_to_checked(2., 0., &mut out));
+    assert!(out[1].is_nan());
+    assert_eq!([out[0], out[2], out[3]], [7., 4., 4.]);
+}
+
+#[test]
 fn views_borrow_only_storage_and_saved_parameters() {
     let rows = [99, 2, 0, 2, 1, 2, 99];
     let values = [99., 1e16, 0., -1e16, -0., 1., 99.];
