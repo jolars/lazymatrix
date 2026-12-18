@@ -365,15 +365,27 @@ normalization, norm, and product workloads used by clustlasso-cd.
   for portable, native, and backend GEMM comparisons.
 
 - [ ] Profile normalization fitting and eager conversion for remaining SIMD
-  opportunities. Evaluate means, centered variance, L1 and L2 norms, extrema,
-  constant detection, and contiguous normalization passes, including row and
-  ordered-chain stages. Preserve exact finite constants, scale and nonfinite
-  semantics, and bounded workspace. Apply successful kernels to already-decoded
-  Zarr chunks where computation is a significant part of scan time.
+  opportunities. Preserve exact finite constants, scale and nonfinite semantics,
+  stage order, and bounded workspace.
   - [x] Profile dense ndarray fitting and eager conversion in both layouts.
     Vectorize row-major column means and centered sums of squares, and traverse
     large row-major rectangles by row. See the
     [dense normalization profiles](benches/dense_normalization.md).
+  - [ ] Optimize row-statistics fitting on column-major dense storage. Evaluate
+    contiguous traversal and independent row accumulators for means, centered
+    variance, and constant detection.
+  - [ ] Optimize column fitting on the logical intermediate of mixed row and
+    column normalization chains. Reuse bounded traversal buffers and preserve
+    the fitted stage order.
+  - [ ] Profile column-major column reductions and evaluate L1 and L2 norms,
+    extrema, and constant detection in both dense storage layouts.
+  - [ ] Profile contiguous eager and in-place normalization passes, including
+    row and ordered-chain stages.
+  - [ ] Evaluate fitting and conversion improvements on faer and nalgebra and
+    share measured profitable kernels across dense backends.
+  - [ ] Profile computation on decoded Zarr chunks relative to decoding and
+    storage reads. Reuse profitable kernels over valid chunk entries where
+    computation accounts for a significant part of scan time.
 
 - [ ] Evaluate indirect access after contiguous kernels. Compare scalar
   traversal, SIMD gathers, contiguous index runs, and bounded packing for
