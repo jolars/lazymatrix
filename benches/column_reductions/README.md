@@ -408,6 +408,70 @@ CARGO_PROFILE_BENCH_CODEGEN_UNITS=1 RUSTFLAGS='-C target-cpu=x86-64' \
 The native comparison uses `-C target-cpu=native`. For the consumer, use the
 same isolated build procedure as the centered update benchmarks above.
 
+## ARM64 benchmarks
+
+The [`ARM64 dense kernel benchmarks` workflow](../../.github/workflows/arm64-benchmarks.yml)
+runs the dense-kernel correctness tests and dispatch probe on a GitHub-hosted
+ARM64 runner. The standard Rust AArch64 Linux target already enables NEON.
+The workflow defaults to comparing the selected revision with itself using
+generic and native compilation targets. To compare kernel implementations,
+select an older baseline revision and use the same target CPU for both builds.
+
+```sh
+gh workflow run arm64-benchmarks.yml -f baseline=HEAD \
+  -f baseline_cpu=generic -f candidate_cpu=native
+```
+
+The resulting `arm64-dense-dispatch` artifact contains six interleaved pairs
+of timings, CPU and compiler information, and build logs. Run the same
+[comparison script](../../scripts/bench-dense-dispatch.sh) on an idle ARM64
+Linux machine to investigate individual kernels or repeat measurements.
+
+```sh
+bash scripts/bench-dense-dispatch.sh /tmp/arm64-dispatch HEAD
+```
+
+Set `PROBE_CPU` to select an available CPU, `PROBE_BLOCKS` to change the number
+of pairs, and `PROBE_BASELINE_CPU` and `PROBE_CANDIDATE_CPU` to choose compiler
+targets. Each build uses its revision's lockfile and the current benchmark
+source. Compare revisions with matching dependency versions to isolate kernel
+changes.
+
+## AVX-512 target comparison
+
+The [samples](dense_dispatch_avx512_samples.csv) compare revision `99ccf58`
+compiled for `x86-64-v3` and `x86-64-v4` on the Ryzen 7 8700G, pinned to CPU 2.
+Both builds use Rust 1.100.1, ndarray 0.17.2, release optimization, one codegen
+unit, and the same benchmark source and lockfile. The v4 target enables
+AVX-512F, BW, CD, DQ, and VL in addition to the v3 instruction set. The compiler
+generates 512-bit instructions in several `f64` column operations.
+
+```sh
+PROBE_CPU=2 PROBE_BASELINE_CPU=x86-64-v3 PROBE_CANDIDATE_CPU=x86-64-v4 \
+  bash scripts/bench-dense-dispatch.sh /tmp/avx512-dispatch 99ccf58
+```
+
+Selected median times per call in nanoseconds from six interleaved pairs
+illustrate the effects of the wider compiler target. The last column gives the
+range of paired percentage time changes across the six pairs.
+
+| Scalar | Operation | Shape | v3 | v4 | Median change | Range |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| `f64` | Centered sum | 536 × 64 | 54.32 | 37.07 | -31.9% | -32.5% to -31.0% |
+| `f64` | Centered squared norm | 536 × 64 | 58.23 | 39.82 | -31.4% | -32.7% to -30.6% |
+| `f64` | Checked affine update | 536 × 64 | 72.34 | 54.30 | -25.0% | -25.5% to -23.6% |
+| `f32` | Checked affine update | 536 × 64 | 38.02 | 28.85 | -24.0% | -25.4% to -20.2% |
+| `f32` | Vector sum | 96 × 64 | 3.46 | 7.84 | +126.3% | +114.5% to +130.3% |
+| `f32` | Paired weighted summary | 536 × 64 | 46.40 | 69.56 | +50.2% | +48.8% to +51.0% |
+| `f64` | Paired weighted summary | 5,000 × 1,000 | 1,778.31 | 1,481.57 | -16.9% | -18.2% to -16.4% |
+
+Centered `f64` reductions and checked updates are promising candidates for
+selective dispatch. The v4 compilation also changes other code generation,
+and the short `f32` reductions can regress substantially. The current minimum
+supported Rust version is 1.84, while [Rust 1.89](https://blog.rust-lang.org/2025/08/07/Rust-1.89.0/)
+stabilized the AVX-512 target features and intrinsics needed for an additional
+runtime dispatch variant.
+
 ## Cached column dot gap against native faer
 
 The measurements below use columns with nonzero centers. Native faer uses wider

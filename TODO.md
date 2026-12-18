@@ -339,9 +339,16 @@ normalization, norm, and product workloads used by clustlasso-cd.
 
 - [ ] Evaluate AArch64 NEON implementations of the profitable dense kernels.
   Exercise the specialized and portable paths on ARM64 hardware using the
-  existing dense-kernel correctness suite. Assess wider instruction sets such
-  as AVX-512 when suitable hardware is available and the measurements justify
-  additional dispatch variants.
+  existing dense-kernel correctness suite. Use the [ARM64 benchmark
+  workflow](benches/column_reductions/README.md#arm64-benchmarks) to compare
+  compiler targets and candidate kernel implementations on the same runner.
+
+- [x] Assess wider instruction sets on suitable hardware. The [AVX-512
+  comparison](benches/column_reductions/README.md#avx-512-target-comparison)
+  shows gains for centered `f64` reductions and checked updates alongside
+  regressions in some `f32` reductions. Revisit selective AVX-512 dispatch when
+  the minimum supported Rust version permits it and consumer measurements
+  justify the additional variants.
 
 - [ ] Evaluate SIMD inside centered dense matrix-vector and batched products.
   Reuse suitable reductions for contiguous operand pairs and examine the

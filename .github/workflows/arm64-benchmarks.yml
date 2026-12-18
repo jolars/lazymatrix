@@ -1,0 +1,50 @@
+name: ARM64 dense kernel benchmarks
+
+on:
+  workflow_dispatch:
+    inputs:
+      baseline:
+        description: Baseline revision (HEAD compares the selected revision with itself)
+        default: HEAD
+        type: string
+      baseline_cpu:
+        description: Baseline target CPU
+        type: choice
+        options: [generic, native]
+        default: generic
+      candidate_cpu:
+        description: Candidate target CPU
+        type: choice
+        options: [generic, native]
+        default: native
+
+permissions:
+  contents: read
+
+jobs:
+  dense-dispatch:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check candidate kernels
+        env:
+          RUSTFLAGS: -C target-cpu=${{ inputs.candidate_cpu }}
+        run: |
+          cargo test --release --locked --no-default-features --lib dense_kernels
+          cargo test --release --locked --no-default-features --features ndarray_v0_17 --test ndarray_backend dense_column
+      - name: Compare builds
+        env:
+          BASELINE: ${{ inputs.baseline }}
+          PROBE_BASELINE_CPU: ${{ inputs.baseline_cpu }}
+          PROBE_CANDIDATE_CPU: ${{ inputs.candidate_cpu }}
+          PROBE_CPU: '2'
+        run: bash scripts/bench-dense-dispatch.sh "$RUNNER_TEMP/dense-dispatch" "$BASELINE"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: arm64-dense-dispatch
+          path: ${{ runner.temp }}/dense-dispatch/
