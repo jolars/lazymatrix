@@ -50,6 +50,13 @@ fn dot_with_dispatch<F: Scalar>(left: &[F], right: &[F], dispatch: Dispatch) -> 
             return sum;
         }
     }
+    #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+    if left.len() >= 32 && std::mem::size_of::<F>() == 8 && matches!(dispatch, Dispatch::Auto) {
+        let sum = dot_fused(left, right);
+        if sum.is_finite() {
+            return sum;
+        }
+    }
     #[cfg(not(target_arch = "x86_64"))]
     let _ = dispatch;
     crate::reductions::dot(left, right)
@@ -58,6 +65,15 @@ fn dot_with_dispatch<F: Scalar>(left: &[F], right: &[F], dispatch: Dispatch) -> 
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2,fma")]
 unsafe fn dot_avx2<F: Scalar>(left: &[F], right: &[F]) -> F {
+    dot_fused(left, right)
+}
+
+#[cfg(any(
+    target_arch = "x86_64",
+    all(target_arch = "aarch64", target_feature = "neon")
+))]
+#[inline(always)]
+fn dot_fused<F: Scalar>(left: &[F], right: &[F]) -> F {
     // Independent accumulators keep multiple packed multiply-adds in flight.
     let mut sums = [F::zero(); 16];
     let mut left = left.chunks_exact(sums.len());
