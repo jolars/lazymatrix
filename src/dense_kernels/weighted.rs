@@ -39,8 +39,15 @@ pub(super) fn weighted_summary_with_dispatch<F: Scalar, const BOTH: bool>(
     }
     #[cfg(not(all(target_arch = "x86_64", not(target_feature = "avx2"))))]
     let _ = dispatch;
-    #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
-    if BOTH && column.len() >= 32 && matches!(std::mem::size_of::<F>(), 4 | 8) {
+    #[cfg(any(
+        all(target_arch = "x86_64", target_feature = "avx2"),
+        all(target_arch = "aarch64", target_feature = "neon")
+    ))]
+    if BOTH
+        && matches!(dispatch, Dispatch::Auto)
+        && column.len() >= 32
+        && matches!(std::mem::size_of::<F>(), 4 | 8)
+    {
         return weighted_pair_blocks(column, weights, center, scale);
     }
     if BOTH {
@@ -111,7 +118,10 @@ unsafe fn weighted_summary_avx2<F: Scalar, const BOTH: bool>(
     }
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(
+    target_arch = "x86_64",
+    all(target_arch = "aarch64", target_feature = "neon")
+))]
 #[inline(always)]
 fn accumulate_pair<F: Scalar, const N: usize>(
     column: &[F],
@@ -141,7 +151,10 @@ fn accumulate_pair<F: Scalar, const N: usize>(
     }
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(any(
+    target_arch = "x86_64",
+    all(target_arch = "aarch64", target_feature = "neon")
+))]
 #[inline(always)]
 fn weighted_pair_blocks<F: Scalar>(column: &[F], weights: &[F], center: F, scale: F) -> (F, F) {
     assert_eq!(column.len(), weights.len(), "reduction: length mismatch");
