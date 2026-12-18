@@ -69,9 +69,10 @@ With native compilation, large row-major standardization dropped from
 8.75 to 0.50 ms for `f32` and from 27.03 to 1.15 ms for `f64` in a separate
 run pinned to CPU 11. The native build vectorizes the same reduction loops.
 
-Fitting columns of the logical intermediate in a mixed chain remains a large
-dense hotspot. The column-major column reductions, L1 and L2 fitting, extrema,
-and in-place conversion also remain candidates for profiling and optimization.
+The profiles also identified fitting columns of the logical intermediate in a
+mixed chain as a dense hotspot. The column-major column reductions, L1 and L2
+fitting, extrema, and in-place conversion remain candidates for profiling and
+optimization.
 
 ## Row fitting in column-major storage
 
@@ -122,3 +123,50 @@ row-major fallback increased small mean-only fit times by approximately 7%
 and small standardization times by 3–4%. Large row-major standardization
 times stayed within 1% of the baseline on average. The measurements cover
 ndarray, while the shared panel kernel also serves faer and nalgebra.
+
+## Column fitting in mixed normalization chains
+
+Mixed dense chains fit column means and standard deviations over panels of up
+to 64 columns. A reusable row buffer holds the logical entries after applying
+all preceding stages in order. The shared lane reductions accumulate means
+and centered sums of squares in row order, preserving exact finite constants
+and the handling of zero scales and nonfinite values. With `parallel`, workers
+fit disjoint column ranges using the same kernel. Each worker uses at most
+64 entries in each of four scalar buffers and one constant-flag buffer, in
+addition to the fitted parameter vectors. The generic x86-64 build emits
+packed additions, subtractions, multiplications, and comparisons for both
+scalar types.
+
+A 3-second cycle profile of the large row-major `f64` chain at 499 Hz
+attributed 92% of baseline performance-core cycles to the traversal of
+logical entries (1,473 samples). With the panel kernel, the inlined column
+fitting function accounted for 81% of cycles (1,263 samples), and row fitting
+accounted for approximately 15%.
+
+The [chain fitting measurements](dense_normalization_chain.csv) compare
+baseline `f527abe` with the panel kernel using Rust 1.100.1, ndarray 0.17.2,
+generic release compilation, and CPU 2 of an Intel Core Ultra 7 155U.
+The benchmark fits row standardization followed by column standardization,
+including construction of the lazy operator. The ranges report Criterion
+median estimates from two runs in baseline, candidate, candidate, baseline
+order, using 12 samples, a 100 ms warmup, and a requested 250 ms measurement
+window. The CSV records each run's median and standard deviation.
+
+```sh
+taskset -c 2 cargo bench --locked --bench dense_normalization --features ndarray_v0_17 \
+  -- 'fit_chain$' --noplot --output-format bencher
+```
+
+| Shape | Layout | Type | Baseline (ms) | Candidate (ms) |
+| --- | --- | --- | ---: | ---: |
+| 256 × 64 | Row | `f32` | 0.223–0.241 | 0.061–0.062 |
+| 256 × 64 | Row | `f64` | 0.221–0.251 | 0.070–0.071 |
+| 256 × 64 | Column | `f32` | 0.224–0.247 | 0.068–0.069 |
+| 256 × 64 | Column | `f64` | 0.242–0.253 | 0.083–0.084 |
+| 8,192 × 256 | Row | `f32` | 40.77–53.79 | 8.87–9.14 |
+| 8,192 × 256 | Row | `f64` | 87.98–89.40 | 13.61–13.97 |
+| 8,192 × 256 | Column | `f32` | 30.56–33.83 | 10.93–11.03 |
+| 8,192 × 256 | Column | `f64` | 33.98–36.48 | 13.66–14.33 |
+
+Quantile and other reduction recipes continue to use the logical statistics
+path.

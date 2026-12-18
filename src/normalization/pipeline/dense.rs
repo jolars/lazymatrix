@@ -6,7 +6,8 @@ use super::{
 };
 use crate::execution::ParallelData;
 use crate::{
-    ColumnStats, MatrixErrorType, MatrixRead, MatrixShape, Scalar, VectorView, VectorViewMut,
+    Centering, ColumnNormalizationStats, ColumnStats, MatrixErrorType, MatrixRead, MatrixShape,
+    Scalar, Scaling, VectorView, VectorViewMut,
 };
 #[cfg(feature = "parallel")]
 use num_traits::{One, Zero};
@@ -118,6 +119,64 @@ stats!(
     col_maxabs_centered(centers: &[P::Scalar]),
 );
 
+// Keep the logical row and the independent column accumulators in cache even
+// for wide or strided matrices. Each column still reduces rows in index order.
+const COLUMN_PANEL: usize = 64;
+
+fn fit_moments<F: Scalar>(
+    nrows: usize,
+    columns: std::ops::Range<usize>,
+    spec: ColumnNormalization,
+    get: impl Fn(usize, usize) -> F,
+) -> ColumnNormalizationStats<F> {
+    use crate::column_stats::{accumulate_lane_means, accumulate_lane_squares, finish_lane_means};
+
+    let divisor = match spec.scale {
+        Scaling::Sd { df } => Some(super::super::sd_divisor::<F>(nrows, df)),
+        _ => None,
+    };
+    let mut centers = (spec.center == Centering::Mean).then(|| Vec::with_capacity(columns.len()));
+    let mut scales = divisor.map(|_| Vec::with_capacity(columns.len()));
+    let width = COLUMN_PANEL.min(columns.len());
+    let mut values = vec![F::zero(); width];
+    let mut first = values.clone();
+    let mut means = values.clone();
+    let mut constant = vec![true; width];
+    let mut squares = values.clone();
+    for start in columns.clone().step_by(COLUMN_PANEL) {
+        let len = COLUMN_PANEL.min(columns.end - start);
+        let (values, first) = (&mut values[..len], &mut first[..len]);
+        let (means, constant) = (&mut means[..len], &mut constant[..len]);
+        means.fill(F::zero());
+        constant.fill(true);
+        let read = |row, buffer: &mut [F]| {
+            for (j, value) in buffer.iter_mut().enumerate() {
+                *value = get(row, start + j);
+            }
+        };
+        read(0, first);
+        accumulate_lane_means(means, constant, first, first);
+        for i in 1..nrows {
+            read(i, values);
+            accumulate_lane_means(means, constant, first, values);
+        }
+        finish_lane_means(means, constant, first, nrows);
+        if let Some(centers) = &mut centers {
+            centers.extend_from_slice(means);
+        }
+        if let (Some(divisor), Some(scales)) = (divisor, &mut scales) {
+            let squares = &mut squares[..len];
+            squares.fill(F::zero());
+            for i in 0..nrows {
+                read(i, values);
+                accumulate_lane_squares(squares, means, values);
+            }
+            scales.extend(squares.iter().map(|&sum| (sum / divisor).sqrt()));
+        }
+    }
+    (centers, scales)
+}
+
 pub trait FitDense<M: MatrixErrorType, F: Scalar>: RecipeType<F> {
     fn fit_dense<P: Stage<Scalar = F>>(
         self,
@@ -133,6 +192,49 @@ impl<M: MatrixRead<F> + MatrixErrorType, F: Scalar + ParallelData> FitDense<M, F
         data: &M,
         prefix: &P,
     ) -> Result<Self::Params, M::Error> {
+        let (nrows, ncols) = (data.nrows(), data.ncols());
+        let moments = (self.center == Centering::Mean && self.scale == Scaling::None)
+            || (matches!(self.center, Centering::None | Centering::Mean)
+                && matches!(self.scale, Scaling::Sd { .. }));
+        if moments && nrows != 0 && ncols != 0 {
+            #[cfg(feature = "parallel")]
+            if super::parallel::ready(
+                nrows.saturating_mul(ncols),
+                crate::normalization::parallel::fit_minimum(self),
+            ) {
+                use crate::normalization::parallel::{Work, fit_minimum, fit_parts};
+                let mut stats = None;
+                let entry = prefix.shared_entry();
+                data.with_shared_read(&mut |data| {
+                    stats = fit_parts(
+                        ncols,
+                        self,
+                        Work {
+                            entries: nrows.saturating_mul(ncols),
+                            minimum: fit_minimum(self),
+                            scratch_per_worker: COLUMN_PANEL
+                                * (4 * std::mem::size_of::<F>() + std::mem::size_of::<bool>()),
+                        },
+                        |end| end.saturating_mul(nrows),
+                        |columns| {
+                            Ok::<_, std::convert::Infallible>(fit_moments(
+                                nrows,
+                                columns,
+                                self,
+                                |i, j| entry(data.get(i, j), i, j),
+                            ))
+                        },
+                    );
+                });
+                if let Some(stats) = stats {
+                    return Ok(Self::params_from_stats(ncols, stats.unwrap()));
+                }
+            }
+            let stats = fit_moments(nrows, 0..ncols, self, |i, j| {
+                prefix.entry(data.get(i, j), i, j)
+            });
+            return Ok(Self::params_from_stats(ncols, stats));
+        }
         #[cfg(feature = "parallel")]
         if super::parallel::ready(
             data.nrows().saturating_mul(data.ncols()),

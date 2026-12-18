@@ -34,11 +34,6 @@ pub(crate) fn entry_mean<F: Scalar>(
     values.sum::<F>() / F::from_usize(nrows).unwrap()
 }
 
-#[cfg(any(
-    feature = "faer_all",
-    feature = "nalgebra_all",
-    feature = "ndarray_all"
-))]
 #[inline(always)]
 pub(crate) fn accumulate_lane_means<F: Scalar>(
     sums: &mut [F],
@@ -54,11 +49,6 @@ pub(crate) fn accumulate_lane_means<F: Scalar>(
     }
 }
 
-#[cfg(any(
-    feature = "faer_all",
-    feature = "nalgebra_all",
-    feature = "ndarray_all"
-))]
 #[inline(always)]
 pub(crate) fn finish_lane_means<F: Scalar>(
     sums: &mut [F],
@@ -76,11 +66,6 @@ pub(crate) fn finish_lane_means<F: Scalar>(
     }
 }
 
-#[cfg(any(
-    feature = "faer_all",
-    feature = "nalgebra_all",
-    feature = "ndarray_all"
-))]
 #[inline(always)]
 pub(crate) fn accumulate_lane_squares<F: Scalar>(sums: &mut [F], centers: &[F], values: &[F]) {
     for ((sum, &value), &center) in sums.iter_mut().zip(values).zip(centers) {

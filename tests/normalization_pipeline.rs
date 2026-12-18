@@ -461,6 +461,66 @@ fn empty_and_repeated_row_chains_need_no_design_workspace() {
 }
 
 #[test]
+fn mixed_chain_column_moments_preserve_constants_and_nonfinite_values() {
+    let (nrows, ncols) = (7, 137);
+    let values = (0..nrows)
+        .flat_map(|i| {
+            (0..ncols).map(move |j| match j % 7 {
+                0 => f64::MAX,
+                1 => f64::NEG_INFINITY,
+                2 if i == 3 => f64::NAN,
+                3 if i == 3 => f64::INFINITY,
+                4 => -0.,
+                5 => 1e12 + i as f64 / 4.,
+                _ => j as f64 - i as f64,
+            })
+        })
+        .collect();
+    let data = Dense::new(nrows, ncols, values);
+    let equal = |actual: f64, expected: f64| {
+        if expected.is_nan() {
+            assert!(actual.is_nan());
+        } else {
+            assert_eq!(actual.to_bits(), expected.to_bits());
+        }
+    };
+    for spec in [
+        ColumnNormalization::new(Centering::Mean, Scaling::None),
+        ColumnNormalization::new(Centering::Mean, Scaling::Sd { df: 1 }),
+        ColumnNormalization::new(Centering::None, Scaling::Sd { df: 0 }),
+        ColumnNormalization::new(Centering::Mean, Scaling::Sd { df: nrows }),
+    ] {
+        let fit = RowNormalization::default().then(spec).fit(&data).unwrap();
+        let params = fit.next();
+        for j in 0..ncols {
+            let values = || (0..nrows).map(|i| data.get(i, j));
+            let first = data.get(0, j);
+            let mean = if first.is_finite() && values().all(|v| v == first) {
+                0. + first
+            } else {
+                values().sum::<f64>() / nrows as f64
+            };
+            if let Some(centers) = params.centers() {
+                equal(centers[j], mean);
+            } else {
+                assert_eq!(spec.center, Centering::None);
+            }
+            if let Scaling::Sd { df } = spec.scale {
+                let divisor = if df < nrows {
+                    (nrows - df) as f64
+                } else {
+                    f64::NAN
+                };
+                let sd = (values().map(|v| (v - mean) * (v - mean)).sum::<f64>() / divisor).sqrt();
+                equal(params.scales().unwrap()[j], if sd == 0. { 1. } else { sd });
+            } else {
+                assert!(params.scales().is_none());
+            }
+        }
+    }
+}
+
+#[test]
 fn fused_f32_pipeline_preserves_saved_stages_and_coefficients() {
     use lazymatrix::{MatTransposeVecScaledInto, MatVecScaledInto};
     let data = Dense::new(2, 3, vec![1_f32, 3., 8., -2., 5., 3.]);
@@ -613,6 +673,18 @@ fn large_pipelines_preserve_fitting_products_and_view_coordinates() {
             let serial = recipe
                 .fit(&source.view().with_execution(Execution::serial()))
                 .unwrap();
+            for (a, b) in [
+                (
+                    automatic.first().next().centers().unwrap(),
+                    serial.first().next().centers().unwrap(),
+                ),
+                (
+                    automatic.first().next().scales().unwrap(),
+                    serial.first().next().scales().unwrap(),
+                ),
+            ] {
+                close(a.iter().copied(), b.iter().copied());
+            }
             close(
                 automatic
                     .next()
