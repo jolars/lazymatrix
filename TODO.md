@@ -2,9 +2,9 @@
 
 ## Out-of-core storage
 
-- [x] Measure cold-I/O throughput and peak memory with a filesystem array
-  larger than the scan's memory budget. See the
-  [Zarr scan measurements](benches/zarr_read_overlap.md).
+- [x] Measure cold-I/O throughput and peak memory with a filesystem array larger
+  than the scan's memory budget. See the [Zarr scan
+  measurements](benches/zarr_read_overlap.md).
 
 ## Normalization methods
 
@@ -170,8 +170,8 @@ assuming full API or numerical parity.
     reduced semismooth Newton solve.
 - [x] Add borrowed indexed rows for column-normalized matrices.
   - `LazyMatrix::select_rows` borrows strictly increasing, unique row indices
-    and the parent's fitted column parameters. It uses the same dense, CSC,
-    and CSR traversal as raw indexed rows.
+    and the parent's fitted column parameters. It uses the same dense, CSC, and
+    CSR traversal as raw indexed rows.
 - [ ] Evaluate indexed logical rows for row normalization and ordered chains.
 - [x] Add raw indexed-row selection for fitting normalization on a subset.
   - `IndexedRows::new(source, indices)` selects raw rows before fitting, without
@@ -216,47 +216,50 @@ assuming full API or numerical parity.
   Benchmark column-major faer and nalgebra forward products, centered
   ndarray transpose, and strided operands. Compare packing and direct
   traversal before introducing extra scratch for strided inputs or outputs.
-  See the [dense layout benchmarks](benches/parallel_vectors.md#dense-layouts-and-strided-operands).
+  See the [dense layout
+  benchmarks](benches/parallel_vectors.md#dense-layouts-and-strided-operands).
 
 - [x] Evaluate parallel sparse products in the directions that scatter into
   shared outputs, specifically CSC forward and CSR transpose. Compare
   bounded partial outputs and reductions with serial traversal on uniform
   and skewed inputs. Preserve storage orientation and account for scratch as
-  the output length and worker count grow. See the
-  [sparse scatter benchmarks](benches/parallel_vectors.md#sparse-scatter-products).
+  the output length and worker count grow. See the [sparse scatter
+  benchmarks](benches/parallel_vectors.md#sparse-scatter-products).
 
 - [x] Benchmark parallel batches beyond the centered dense kernels. Compare
   outer tiling with native threading for uncentered dense batches. For
   sparse batches, compare independent response panels with partitioning
   along the storage axis so large batches can share reads of sparse entries.
-  See the [batched product benchmarks](benches/parallel_batched_products.md).
+  See the [batched product
+  benchmarks](benches/parallel_batched_products.md).
 
 - [x] Extend weighted Gram parallelism where consumers spend time in indexed or
   rectangular assembly. Evaluate the serial panel kernels used by
   `ColumnSelection` and `Submatrix`, and assess missing native Gram coverage
   for dense nalgebra and for CSR in faer and nalgebra. Preserve direct
-  centering before accumulation and bound tile workspace. See the
-  [parallel Gram benchmarks](benches/weighted_gram.md#parallel-indexed-rectangular-and-native-gram-products).
+  centering before accumulation and bound tile workspace. See the [parallel
+  Gram
+  benchmarks](benches/weighted_gram.md#parallel-indexed-rectangular-and-native-gram-products).
 
 - [x] Extend parallel normalization fitting to dense and CSR row ranges. Allow
   exact median and quantile-range fitting on independent dense and CSC
   columns with a cap on scratch buffers. Balance CSC fitting ranges by
   stored entries, and measure direct column statistics and fitted-center
-  override paths that bypass the combined fitting hook. See the
-  [parallel fitting benchmarks](benches/parallel_fitting.md).
+  override paths that bypass the combined fitting hook. See the [parallel
+  fitting benchmarks](benches/parallel_fitting.md).
 
 - [x] Assess parallel column statistics on CSR and indexed rows. Compare row
   partitions with mergeable summaries while respecting the CSR O(ncols)
   workspace contract. Preserve coalesced duplicates, implicit zeros, and
   stable centered statistics. Measure exact streaming quantiles separately
-  because they revisit the selected storage. See the
-  [CSR and indexed-row column statistics benchmarks](benches/parallel_column_stats.md).
+  because they revisit the selected storage. See the [CSR and indexed-row
+  column statistics benchmarks](benches/parallel_column_stats.md).
 
 - [x] Carry execution policy through row normalization and ordered chains. Look
   for independent work within a stage during fitting and in vector, batched,
   and weighted products. Preserve the order of fitted stages and apply the
-  saved parameters in source coordinates for views. See the
-  [row and chain benchmarks](benches/parallel_pipelines.md).
+  saved parameters in source coordinates for views. See the [row and chain
+  benchmarks](benches/parallel_pipelines.md).
 
 - [x] Evaluate parallel eager conversion on large in-memory inputs. Split
   writable dense storage into disjoint regions for in-place normalization,
@@ -267,13 +270,13 @@ assuming full API or numerical parity.
 - [x] Evaluate overlapping computation with serial Zarr reads after the
   [out-of-core measurements](#out-of-core-storage). Bound decoded data and
   codec scratch by chunk or outer-shard size. Preserve selected reads, fill
-  values, edge handling, and backend error behavior. See the
-  [overlap benchmarks](benches/zarr_read_overlap.md).
+  values, edge handling, and backend error behavior. See the [overlap
+  benchmarks](benches/zarr_read_overlap.md).
 
-- [ ] Route Python's matrix-matrix products through Rust's batched kernels.
-  The extension currently copies each right-hand-side column and runs a
-  separate vector product. Compare forward and transpose batches at several
-  response counts for ndarray and SciPy sparse inputs, including copying and
+- [ ] Route Python's matrix-matrix products through Rust's batched kernels. The
+  extension currently copies each right-hand-side column and runs a separate
+  vector product. Compare forward and transpose batches at several response
+  counts for ndarray and SciPy sparse inputs, including copying and
   concurrent calls. Evaluate enabling `parallel` in the extension and give
   callers a way to control native workers alongside BLAS and other Python
   thread pools.
@@ -304,16 +307,17 @@ normalization, norm, and product workloads used by clustlasso-cd.
   benchmarks](benches/column_reductions/README.md#centered-and-weighted-avx2-dots).
 
 - [x] Accelerate contiguous centered scaled additions and remaining affine
-  updates, including checked updates with nonzero offsets. Preserve the update
-  order, direct subtraction of centers, exceptional multiplier fallback, and
-  complete destination updates on a failed finiteness check. See the [dense
-  update and solver benchmarks](benches/column_reductions/README.md#centered-updates-and-weighted-column-statistics).
+  updates, including checked updates with nonzero offsets. Preserve the
+  update order, direct subtraction of centers, exceptional multiplier
+  fallback, and complete destination updates on a failed finiteness check.
+  See the [dense update and solver
+  benchmarks](benches/column_reductions/README.md#centered-updates-and-weighted-column-statistics).
 
 - [x] Specialize weighted squared norms, scaled weighted column sums, and the
   fused sum and squared-norm reduction used by IRLS. Preserve per-entry
   normalization, weighted term order, and the existing reduction orders.
-  Share the dense kernels across serial, parallel, and selected-column paths.
-  See the [weighted summary and IRLS
+  Share the dense kernels across serial, parallel, and selected-column
+  paths. See the [weighted summary and IRLS
   benchmarks](benches/column_reductions/README.md#centered-updates-and-weighted-column-statistics).
 
 - [x] Evaluate SIMD for contiguous raw and centered sums, centered sums of
@@ -321,62 +325,65 @@ normalization, norm, and product workloads used by clustlasso-cd.
   Add arithmetic-preserving AVX2 vector reductions and centered column sums
   and squared norms. Use memory-order reductions for reversed unit-stride
   views where valid. Raw column sums and long vector dots use the portable
-  reductions based on the streaming measurements. Preserve native scaled norms.
-  See the [vector and single-column
+  reductions based on the streaming measurements. Preserve native scaled
+  norms. See the [vector and single-column
   benchmarks](benches/column_reductions/README.md#vector-and-single-column-simd-reductions).
 
 - [x] Tune dense-kernel dispatch and extend measured specializations to `f32`.
-  Select operation-specific cutoffs, reuse the ordered dot for `f32`, and use
-  a 32-entry block to vectorize the paired weighted summary while preserving
-  the reduction order. Enable scaled weighted sums on shorter inputs and
-  retain portable long-vector paths and generic scalars. See the [dispatch
-  tuning and single-precision
+  Select operation-specific cutoffs, reuse the ordered dot for `f32`, and
+  use a 32-entry block to vectorize the paired weighted summary while
+  preserving the reduction order. Enable scaled weighted sums on shorter
+  inputs and retain portable long-vector paths and generic scalars. See the
+  [dispatch tuning and single-precision
   benchmarks](benches/column_reductions/README.md#dispatch-tuning-and-single-precision-kernels).
-  The remaining tradeoff for unchecked `f64` updates is working-set dependent:
-  the same column lengths benefit from AVX2 in cache and favor portable loops
-  on wide streaming designs. Revisit this with a consumer that can expose its
-  working set. Short `f32` raw weighted dots incur sub-nanosecond overhead.
+  The remaining tradeoff for unchecked `f64` updates is working-set
+  dependent: the same column lengths benefit from AVX2 in cache and favor
+  portable loops on wide streaming designs. Revisit this with a consumer
+  that can expose its working set. Short `f32` raw weighted dots incur
+  sub-nanosecond overhead.
 
-- [x] Evaluate AArch64 NEON implementations of the profitable dense kernels.
-  The [ARM64 benchmarks](benches/column_reductions/README.md#arm64-benchmarks)
-  compare generic and native compilation targets, the blocked paired summary,
-  the ordered weighted sum, and the fused raw dot. The specialized and
-  portable paths pass the ARM64 correctness suite. Retain the existing
+- [x] Evaluate AArch64 NEON implementations of the profitable dense kernels. The
+  [ARM64 benchmarks](benches/column_reductions/README.md#arm64-benchmarks)
+  compare generic and native compilation targets, the blocked paired
+  summary, the ordered weighted sum, and the fused raw dot. The specialized
+  and portable paths pass the ARM64 correctness suite. Retain the existing
   compiler-vectorized generic kernels based on the measurements.
 
 - [x] Assess wider instruction sets on suitable hardware. The [AVX-512
   comparison](benches/column_reductions/README.md#avx-512-target-comparison)
   shows gains for centered `f64` reductions and checked updates alongside
-  regressions in some `f32` reductions. Revisit selective AVX-512 dispatch when
-  the minimum supported Rust version permits it and consumer measurements
-  justify the additional variants.
+  regressions in some `f32` reductions. Revisit selective AVX-512 dispatch
+  when the minimum supported Rust version permits it and consumer
+  measurements justify the additional variants.
 
 - [x] Accelerate centered dense vector and batched products using ordered
   contiguous scaled reductions, AVX2 output panels, packed RHS coefficients,
   and fixed response-width accumulators. Preserve entry-wise normalization,
   alpha and beta handling, reduction order, and bounded panels. See the
-  [SIMD centered product benchmarks](benches/dense_products/README.md#simd-centered-products)
-  for comparisons against native GEMV and GEMM on each layout.
+  [SIMD centered product
+  benchmarks](benches/dense_products/README.md#simd-centered-products) for
+  comparisons against native GEMV and GEMM on each layout.
 
 - [x] Vectorize the shared weighted Gram panels used by indexed and rectangular
   products. Group four rows to reuse the accumulators, and dispatch to AVX2
-  for sufficiently wide panels. Preserve signed weights, direct centering, and
-  accumulation order. See [weighted Gram panel SIMD](benches/weighted_gram.md#weighted-gram-panel-simd)
-  for portable, native, and backend GEMM comparisons.
+  for sufficiently wide panels. Preserve signed weights, direct centering,
+  and accumulation order. See [weighted Gram panel
+  SIMD](benches/weighted_gram.md#weighted-gram-panel-simd) for portable,
+  native, and backend GEMM comparisons.
 
 - [ ] Profile normalization fitting and eager conversion for remaining SIMD
-  opportunities. Preserve exact finite constants, scale and nonfinite semantics,
-  stage order, and bounded workspace.
+  opportunities. Preserve exact finite constants, scale and nonfinite
+  semantics, stage order, and bounded workspace.
   - [x] Profile dense ndarray fitting and eager conversion in both layouts.
-    Vectorize row-major column means and centered sums of squares, and traverse
-    large row-major rectangles by row. See the
-    [dense normalization profiles](benches/dense_normalization.md).
+    Vectorize row-major column means and centered sums of squares, and
+    traverse large row-major rectangles by row. See the [dense normalization
+    profiles](benches/dense_normalization.md).
   - [ ] Optimize row-statistics fitting on column-major dense storage. Evaluate
-    contiguous traversal and independent row accumulators for means, centered
-    variance, and constant detection.
+    contiguous traversal and independent row accumulators for means,
+    centered variance, and constant detection.
   - [ ] Optimize column fitting on the logical intermediate of mixed row and
-    column normalization chains. Reuse bounded traversal buffers and preserve
-    the fitted stage order.
+    column normalization chains. Reuse bounded traversal buffers and
+    preserve the fitted stage order.
   - [ ] Profile column-major column reductions and evaluate L1 and L2 norms,
     extrema, and constant detection in both dense storage layouts.
   - [ ] Profile contiguous eager and in-place normalization passes, including
@@ -390,8 +397,9 @@ normalization, norm, and product workloads used by clustlasso-cd.
 - [ ] Evaluate indirect access after contiguous kernels. Compare scalar
   traversal, SIMD gathers, contiguous index runs, and bounded packing for
   strided dense views, indexed rows, and sparse products. Include different
-  strides, sparsities, and index distributions. Preserve storage orientation,
-  duplicate coalescing where required, implicit zeros, and sparse update order.
+  strides, sparsities, and index distributions. Preserve storage
+  orientation, duplicate coalescing where required, implicit zeros, and
+  sparse update order.
 
 ## Surface ownership decisions
 
@@ -404,12 +412,13 @@ normalization, norm, and product workloads used by clustlasso-cd.
     separate the effect of removing the intermediate from the gains from
     choosing a product order or partitioning work. Keep using composed
     products until a consumer benefits from the sparse cases or needs the
-    smaller workspace. See the [bilinear form benchmarks](benches/bilinear_forms/README.md).
+    smaller workspace. See the [bilinear form
+    benchmarks](benches/bilinear_forms/README.md).
   - Evaluate a scalar weighted projection norm `sum_i w_i (A v)_i^2` for
     consumers that need only directional curvature. Compare a fused row
     reduction with a reusable forward product and weighted dot. Start with
-    row-major dense and CSR storage. For column-major and chunked inputs,
-    finish each row panel's projection across all columns before squaring it.
+    row-major dense and CSR storage. For column-major and chunked inputs, finish
+    each row panel's projection across all columns before squaring it.
 
 - [ ] Prototype a blocked weighted normal-operator product `A^T W A v` for
   workloads that need the full output vector. Compute the projection and
@@ -419,7 +428,8 @@ normalization, norm, and product workloads used by clustlasso-cd.
   merge. For Zarr, start with chunks spanning the full column axis, where
   both products can share one decode. Measure reads and peak memory before
   extending to column-tiled layouts. Compare against composed products with
-  reusable buffers in the [weighted ADMM example](examples/weighted_admm.rs).
+  reusable buffers in the [weighted ADMM
+  example](examples/weighted_admm.rs).
 
 - [ ] Keep general vector algebra outside the normalization trait surface.
   - Hadamard products, arbitrary maps and reductions, vector construction, and
