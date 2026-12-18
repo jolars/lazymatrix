@@ -325,12 +325,17 @@ normalization, norm, and product workloads used by clustlasso-cd.
   See the [vector and single-column
   benchmarks](benches/column_reductions/README.md#vector-and-single-column-simd-reductions).
 
-- [ ] Tune dense-kernel dispatch and extend measured specializations to `f32`.
-  Use the existing short-column and native-build comparisons to select
-  operation-specific length cutoffs. Revisit short slice dots, weighted dots,
-  and scaled sums, unchecked updates on wide streaming designs, and
-  compiler-dependent vectorization of weighted summaries. Retain the generic
-  `Scalar` paths and support arbitrary slice alignment and tails.
+- [x] Tune dense-kernel dispatch and extend measured specializations to `f32`.
+  Select operation-specific cutoffs, reuse the ordered dot for `f32`, and use
+  a 32-entry block to vectorize the paired weighted summary while preserving
+  the reduction order. Enable scaled weighted sums on shorter inputs and
+  retain portable long-vector paths and generic scalars. See the [dispatch
+  tuning and single-precision
+  benchmarks](benches/column_reductions/README.md#dispatch-tuning-and-single-precision-kernels).
+  The remaining tradeoff for unchecked `f64` updates is working-set dependent:
+  the same column lengths benefit from AVX2 in cache and favor portable loops
+  on wide streaming designs. Revisit this with a consumer that can expose its
+  working set. Short `f32` raw weighted dots incur sub-nanosecond overhead.
 
 - [ ] Evaluate AArch64 NEON implementations of the profitable dense kernels.
   Exercise the specialized and portable paths on ARM64 hardware using the

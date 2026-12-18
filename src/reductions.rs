@@ -120,7 +120,7 @@ pub(crate) fn sum_map3<F: Scalar>(
 }
 
 #[inline]
-fn combine<F: Scalar>(sums: [F; 8]) -> F {
+pub(crate) fn combine<F: Scalar>(sums: [F; 8]) -> F {
     let mut sum = F::zero();
     for lane in 0..4 {
         sum = sum + (sums[lane] + sums[lane + 4]);

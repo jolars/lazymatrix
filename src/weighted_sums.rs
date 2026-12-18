@@ -45,8 +45,8 @@ pub(crate) fn dense_sums<F, M, W, O>(
     // Select the scaled slice kernel once per matrix to keep the ordinary
     // column loops compact.
     #[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
-    if nrows >= 64
-        && std::mem::size_of::<F>() == std::mem::size_of::<f64>()
+    if nrows >= 16
+        && matches!(std::mem::size_of::<F>(), 4 | 8)
         && scales.is_some()
         && weights.contiguous_values().is_some()
     {

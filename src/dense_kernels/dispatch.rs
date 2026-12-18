@@ -8,9 +8,20 @@ pub(super) enum Dispatch {
     Portable,
 }
 
+#[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
+#[inline(always)]
+pub(super) fn meets_minimum<F>(len: usize, f32_min: usize, f64_min: usize) -> bool {
+    match std::mem::size_of::<F>() {
+        4 => len >= f32_min,
+        8 => len >= f64_min,
+        _ => false,
+    }
+}
+
 #[cfg(target_arch = "x86_64")]
 #[derive(Clone, Copy)]
 pub(super) enum InstructionSet {
+    #[cfg(any(not(target_feature = "avx2"), test))]
     Avx2,
     Avx2Fma,
 }
@@ -33,6 +44,7 @@ impl X86Features {
     #[inline]
     fn supports(&self, instructions: InstructionSet) -> bool {
         match instructions {
+            #[cfg(any(not(target_feature = "avx2"), test))]
             InstructionSet::Avx2 => self.avx2,
             InstructionSet::Avx2Fma => self.avx2 && self.fma,
         }
@@ -59,6 +71,17 @@ impl Dispatch {
 #[cfg(all(test, target_arch = "x86_64"))]
 mod tests {
     use super::{Dispatch, InstructionSet, X86Features};
+
+    #[cfg(not(target_feature = "avx2"))]
+    #[test]
+    fn length_cutoffs_follow_scalar_width() {
+        use super::meets_minimum;
+        assert!(!meets_minimum::<f32>(63, 64, 32));
+        assert!(meets_minimum::<f32>(64, 64, 32));
+        assert!(!meets_minimum::<f64>(31, 64, 32));
+        assert!(meets_minimum::<f64>(32, 64, 32));
+        assert!(!meets_minimum::<[u8; 3]>(1024, 64, 32));
+    }
 
     #[test]
     fn instruction_requirements_use_independent_cpu_features() {

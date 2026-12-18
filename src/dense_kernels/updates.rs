@@ -2,7 +2,7 @@
 
 use super::Dispatch;
 #[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
-use super::InstructionSet;
+use super::{InstructionSet, dispatch::meets_minimum};
 use crate::{RawColumn, Scalar, VectorViewMut};
 
 #[inline(always)]
@@ -25,7 +25,9 @@ pub(super) fn add_centered_with_dispatch<F: Scalar>(
 ) {
     assert_eq!(column.len(), destination.len(), "update: length mismatch");
     #[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
-    if column.len() >= 64 && std::mem::size_of::<F>() == std::mem::size_of::<f64>() {
+    if meets_minimum::<F>(column.len(), 64, 64)
+        && (std::mem::size_of::<F>() != 4 || column.len() <= 8192)
+    {
         return add_centered_dispatch(column, center, multiplier, destination, dispatch);
     }
     #[cfg(not(all(target_arch = "x86_64", not(target_feature = "avx2"))))]
@@ -127,8 +129,21 @@ pub(super) fn affine_add_with_dispatch<F: Scalar, const CHECK: bool>(
 ) -> bool {
     assert_eq!(column.len(), destination.len(), "update: length mismatch");
     #[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
-    if column.len() >= 64 && std::mem::size_of::<F>() == std::mem::size_of::<f64>() {
-        return affine_add_dispatch::<F, CHECK>(column, multiplier, offset, destination, dispatch);
+    {
+        let eligible = if CHECK {
+            meets_minimum::<F>(column.len(), 32, 48)
+        } else {
+            meets_minimum::<F>(column.len(), 64, 64) && column.len() <= 8192
+        };
+        if eligible {
+            return affine_add_dispatch::<F, CHECK>(
+                column,
+                multiplier,
+                offset,
+                destination,
+                dispatch,
+            );
+        }
     }
     #[cfg(not(all(target_arch = "x86_64", not(target_feature = "avx2"))))]
     let _ = dispatch;

@@ -274,6 +274,11 @@ harness = false
 required-features = ["ndarray_all"]
 
 [[bench]]
+name = "dense_dispatch"
+harness = false
+required-features = ["ndarray_all"]
+
+[[bench]]
 name = "vector_reductions"
 harness = false
 required-features = ["faer_all", "nalgebra_all", "ndarray_all"]

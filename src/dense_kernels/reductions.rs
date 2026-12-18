@@ -2,7 +2,7 @@
 
 use super::Dispatch;
 #[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
-use super::InstructionSet;
+use super::{InstructionSet, dispatch::meets_minimum};
 use crate::Scalar;
 
 #[inline(always)]
@@ -52,7 +52,7 @@ pub(super) fn sum_with_dispatch<F: Scalar, const CENTERED: bool, const SQUARED: 
     dispatch: Dispatch,
 ) -> F {
     #[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
-    if values.len() >= 64 && std::mem::size_of::<F>() == std::mem::size_of::<f64>() {
+    if meets_minimum::<F>(values.len(), 64, 64) {
         return sum_dispatch::<F, CENTERED, SQUARED>(values, center, dispatch);
     }
     #[cfg(not(all(target_arch = "x86_64", not(target_feature = "avx2"))))]
@@ -97,7 +97,7 @@ pub(super) fn ordered_dot_with_dispatch<F: Scalar>(
 ) -> F {
     #[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
     // Long streaming vectors benchmark better with the portable reduction.
-    if (64..=8192).contains(&left.len()) && std::mem::size_of::<F>() == std::mem::size_of::<f64>() {
+    if meets_minimum::<F>(left.len(), 64, 16) && left.len() <= 8192 {
         return ordered_dot_dispatch(left, right, dispatch);
     }
     #[cfg(not(all(target_arch = "x86_64", not(target_feature = "avx2"))))]

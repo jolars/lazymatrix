@@ -299,6 +299,115 @@ CARGO_PROFILE_BENCH_CODEGEN_UNITS=1 RUSTFLAGS='-C target-cpu=x86-64' \
 For native comparisons use `-C target-cpu=native`. The consumer uses the same
 build procedure as in the preceding section.
 
+## Dispatch tuning and single-precision kernels
+
+The [dispatch probe](../dense_dispatch.rs) compares baseline `827dd90` with
+operation-specific dispatch cutoffs on a Ryzen 7 8700G, pinned to CPU 2. It
+exercises both `f32` and `f64` through the public column and vector operations
+using identical inputs, signed weights, center 0.375, scale -1.75, alternating
+update signs, ndarray 0.17.2, release optimization, and one codegen unit.
+Independent references check the reductions and update arithmetic. The timed
+cases visit approximately four million entries with at least four passes.
+The [raw observations](dense_dispatch_samples.csv) contain eight interleaved
+pairs for Rust 1.100.1 with a generic x86-64 target, six for its native target,
+and six for generic x86-64 with Rust 1.98.1.
+
+The table gives the selected length ranges for generic x86-64 compilation with
+AVX2 available at runtime. The `f64` raw dot requires FMA as well. Fitted scales
+are required for the standalone weighted sum specialization.
+
+| Operation | `f32` lengths | `f64` lengths |
+| --- | ---: | ---: |
+| Raw column dot | 64–8,192 | ≥32 |
+| Centered dot | ≥64 | ≥32 |
+| Raw and centered weighted dots | 64–8,192 | ≥32 |
+| Ordered vector dot and slice dot | 64–8,192 | 16–8,192 |
+| Vector sums and centered sums and norms | ≥64 | ≥64 |
+| Centered scaled addition | 64–8,192 | ≥64 |
+| Unchecked affine addition | 64–8,192 | 64–8,192 |
+| Zero-offset checked addition | ≥32 | ≥32 |
+| Nonzero-offset checked addition | ≥32 | ≥48 |
+| Weighted squared norm and paired summary | ≥32 | ≥32 |
+| Scaled weighted column sum | ≥16 | ≥16 |
+
+The `f32` raw dot uses the arithmetic-preserving ordered dot kernel. The
+initial FMA prototype took 44.78 ns per 536-element column compared with
+40.20 ns for the baseline, and the ordered kernel took 31.77 ns in that trial.
+Generic paired weighted summaries previously compiled into packed divisions
+followed by scalar multiplications and lane rearrangements. The revised loop
+computes 32 normalized and weighted terms at a time and updates the same eight
+accumulators in the original order. Both generic AVX2 and statically AVX2
+builds use the block loop. The arithmetic tests compare the results with the
+original per-entry reductions, including signed zeros, nonfinite values,
+extreme scales, misaligned slices, and lengths around the cutoffs.
+
+Medians in nanoseconds per column for 536 rows and 64 columns, with the generic
+Rust 1.100.1 build.
+
+| `f32` operation | Baseline | Candidate | Paired time change |
+| --- | ---: | ---: | ---: |
+| Raw column dot | 40.08 | 31.69 | -20.6% |
+| Centered dot | 42.20 | 34.03 | -19.5% |
+| Centered weighted dot | 47.85 | 38.41 | -19.6% |
+| Centered column squared norm | 43.27 | 32.04 | -26.0% |
+| Vector sum | 29.12 | 20.64 | -29.2% |
+| Vector dot | 36.62 | 29.69 | -18.9% |
+| Centered addition | 37.43 | 30.45 | -18.6% |
+| Checked affine addition | 70.30 | 38.33 | -45.4% |
+| Weighted squared norm | 85.76 | 43.64 | -49.2% |
+| Scaled weighted sum | 323.79 | 287.41 | -11.2% |
+| Paired weighted summary | 213.97 | 45.13 | -78.9% |
+
+The `f64` paired summary takes 238.29 and 122.08 ns at this shape, a 48.7%
+reduction. The native compiler reduces paired-summary times by 80.2% for
+`f32` and 52.5% for `f64`. Rust 1.98.1 reduces these times by 50.7% and 49.4%,
+respectively. Most individual `f32` reductions see much smaller gains on the
+former compiler, while updates and the new paired layout benefit substantially.
+
+For short `f64` inputs, the 32-element raw weighted dot takes 8.84 and 7.80 ns,
+and the slice dot takes 6.93 and 6.45 ns. The 16-element scaled weighted sum
+takes 16.29 and 5.79 ns for `f64`, and 10.41 and 5.44 ns for `f32`. The
+`f32` raw weighted dot still incurs about 0.75 ns of overhead at 16 and 32
+entries. The [cutoff trials](dense_dispatch_trials.csv) retain selected
+observations from three comparisons, each with three interleaved pairs and
+about 1.5 million entries per case. The `all64` trial enables `f32` using the
+original cutoffs. The `tuning` trial compares that version with lower cutoffs,
+a different eight-entry paired loop, and portable unchecked `f64` updates
+below 1,024 entries. The `short16` trial compares the selected intermediate
+policy with lower dot and weighted-sum cutoffs and the 32-entry paired loop.
+Using portable unchecked updates below 1,024 elements
+reduced the wide 536 × 17,322 `f64` update times by 10–14%, but increased
+cache-resident 536-row update times by about 23–24%, with larger regressions
+at 96–256 rows. The selected length policy retains the cache-resident gains;
+working-set-dependent dispatch needs information beyond the column length.
+
+The existing [clustered-lasso and IRLS consumer probe](updates_and_irls.rs)
+uses Shrinkage revision `70cdd62` and generic Rust 1.100.1. All 15 interleaved
+pairs for each case converge with exactly matching objectives, iteration
+counts, and coordinate sweep counts. The largest independent KKT violation
+is `8.48e-8`. The clustered-lasso medians remain within measurement variability.
+The following table reports IRLS median fit times in milliseconds.
+
+| Rows | Columns | Baseline | Candidate | Paired time change |
+| --- | ---: | ---: | ---: | ---: |
+| 536 | 128 | 0.948 | 0.877 | -7.4% |
+| 536 | 512 | 3.257 | 2.971 | -8.8% |
+| 5,000 | 128 | 6.936 | 6.313 | -9.3% |
+
+The [consumer samples](dense_dispatch_fit_samples.csv) retain the times and
+independent quality checks. Build the same benchmark source and Cargo target
+declaration against each revision, preserving the compiler, lockfile, and CPU
+affinity between comparisons.
+
+```sh
+CARGO_PROFILE_BENCH_CODEGEN_UNITS=1 RUSTFLAGS='-C target-cpu=x86-64' \
+  cargo bench --locked --no-default-features --features ndarray_v0_17 \
+    --bench dense_dispatch --no-run
+```
+
+The native comparison uses `-C target-cpu=native`. For the consumer, use the
+same isolated build procedure as the centered update benchmarks above.
+
 ## Cached column dot gap against native faer
 
 The measurements below use columns with nonzero centers. Native faer uses wider

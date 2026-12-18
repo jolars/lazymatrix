@@ -27,8 +27,12 @@ use dispatch::Dispatch;
 #[cfg(target_arch = "x86_64")]
 use dispatch::InstructionSet;
 
-#[inline]
+#[inline(always)]
 pub(crate) fn dot<F: Scalar>(left: &[F], right: &[F]) -> F {
+    // The ordered kernel outperforms the FMA variant for 32-bit operands.
+    if std::mem::size_of::<F>() == 4 {
+        return reductions::ordered_dot(left, right);
+    }
     dot_with_dispatch(left, right, Dispatch::Auto)
 }
 
@@ -37,7 +41,7 @@ fn dot_with_dispatch<F: Scalar>(left: &[F], right: &[F], dispatch: Dispatch) -> 
     assert_eq!(left.len(), right.len(), "reduction: length mismatch");
     #[cfg(target_arch = "x86_64")]
     if left.len() >= 32
-        && std::mem::size_of::<F>() == std::mem::size_of::<f64>()
+        && std::mem::size_of::<F>() == 8
         && dispatch.supports(InstructionSet::Avx2Fma)
     {
         // SAFETY: Runtime detection checked both target features.
@@ -93,7 +97,7 @@ fn centered_dot_with_dispatch<F: Scalar>(
     dispatch: Dispatch,
 ) -> F {
     #[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
-    if column.len() >= 64 && std::mem::size_of::<F>() == std::mem::size_of::<f64>() {
+    if dispatch::meets_minimum::<F>(column.len(), 64, 32) {
         return centered_dot_dispatch(column, vector, center, dispatch);
     }
     #[cfg(not(all(target_arch = "x86_64", not(target_feature = "avx2"))))]
@@ -149,7 +153,9 @@ fn weighted_dot_with_dispatch<F: Scalar, const CENTERED: bool>(
     dispatch: Dispatch,
 ) -> F {
     #[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
-    if column.len() >= 64 && std::mem::size_of::<F>() == std::mem::size_of::<f64>() {
+    if dispatch::meets_minimum::<F>(column.len(), 64, 32)
+        && (std::mem::size_of::<F>() != 4 || column.len() <= 8192)
+    {
         return weighted_dot_dispatch::<F, CENTERED>(column, weights, vector, center, dispatch);
     }
     #[cfg(not(all(target_arch = "x86_64", not(target_feature = "avx2"))))]
@@ -212,20 +218,18 @@ fn add_scaled_checked_with_dispatch<F: Scalar>(
     dispatch: Dispatch,
 ) -> bool {
     assert_eq!(column.len(), destination.len(), "update: length mismatch");
-    #[cfg(target_arch = "x86_64")]
-    if column.len() >= 32
-        && std::mem::size_of::<F>() == std::mem::size_of::<f64>()
-        && dispatch.supports(InstructionSet::Avx2)
+    #[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
+    if dispatch::meets_minimum::<F>(column.len(), 32, 32) && dispatch.supports(InstructionSet::Avx2)
     {
         // SAFETY: Runtime detection includes AVX2.
         return unsafe { add_scaled_checked_avx2(column, multiplier, destination) };
     }
-    #[cfg(not(target_arch = "x86_64"))]
+    #[cfg(not(all(target_arch = "x86_64", not(target_feature = "avx2"))))]
     let _ = dispatch;
     update_and_check(column, multiplier, destination)
 }
 
-#[cfg(target_arch = "x86_64")]
+#[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
 #[target_feature(enable = "avx2")]
 unsafe fn add_scaled_checked_avx2<F: Scalar>(
     column: &[F],
@@ -524,13 +528,20 @@ mod tests {
                         scale,
                         Dispatch::Auto,
                     );
-                    let expected = super::weighted::weighted_summary_with_dispatch::<f64, true>(
+                    let expected = crate::reductions::sum_pair_map2(column, weights, |x, w| {
+                        let value = (x - center) / scale;
+                        let weighted = w * value;
+                        (weighted, weighted * value)
+                    });
+                    let portable = super::weighted::weighted_summary_with_dispatch::<f64, true>(
                         column,
                         weights,
                         center,
                         scale,
                         Dispatch::Portable,
                     );
+                    assert_same_reduction(portable.0, expected.0);
+                    assert_same_reduction(portable.1, expected.1);
                     assert_same_reduction(actual.0, expected.0);
                     assert_same_reduction(actual.1, expected.1);
                     for dispatch in [Dispatch::Auto, Dispatch::Portable] {
@@ -610,6 +621,151 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn f32_kernels_preserve_portable_arithmetic_across_dispatch_cutoffs() {
+        let same = |actual: f32, expected: f32| {
+            if expected.is_nan() {
+                assert!(actual.is_nan());
+            } else {
+                assert_eq!(actual.to_bits(), expected.to_bits());
+            }
+        };
+        let mut rng = ChaCha8Rng::seed_from_u64(642);
+        let mut column: Vec<f32> = (0..8195).map(|_| rng.random_range(-1.0..1.0)).collect();
+        let mut weights: Vec<f32> = (0..8196).map(|_| rng.random_range(-1.0..1.0)).collect();
+        let vector: Vec<f32> = (0..8197).map(|_| rng.random_range(-1.0..1.0)).collect();
+        for exceptional in [false, true] {
+            if exceptional {
+                column[2] = f32::MAX;
+                column[32] = -f32::MAX;
+                column[64] = f32::INFINITY;
+                column[66] = -0.0;
+                weights[65] = 0.0;
+                weights[123] = f32::NAN;
+                column[131] = f32::MIN_POSITIVE;
+            }
+            for len in (0..=73).chain([127, 128, 129, 257, 8191, 8192, 8193]) {
+                let column = &column[1..1 + len];
+                let weights = &weights[2..2 + len];
+                let vector = &vector[3..3 + len];
+                let expected_dot = crate::reductions::dot(column, vector);
+                same(dot(column, vector), expected_dot);
+                for (center, scale) in [
+                    (0.375, -1.75),
+                    (-0.0, f32::MAX),
+                    (0.0, f32::MIN_POSITIVE),
+                    (f32::INFINITY, 1.0),
+                    (0.0, f32::NAN),
+                ] {
+                    for dispatch in [Dispatch::Auto, Dispatch::Portable] {
+                        use super::reductions::{ordered_dot_with_dispatch, sum_with_dispatch};
+                        same(
+                            ordered_dot_with_dispatch(column, vector, dispatch),
+                            expected_dot,
+                        );
+                        same(
+                            centered_dot_with_dispatch(column, vector, center, dispatch),
+                            crate::reductions::sum_map2(column, vector, |x, v| (x - center) * v),
+                        );
+                        same(
+                            weighted_dot_with_dispatch::<f32, false>(
+                                column, weights, vector, center, dispatch,
+                            ),
+                            crate::reductions::weighted_dot(column, weights, vector),
+                        );
+                        same(
+                            weighted_dot_with_dispatch::<f32, true>(
+                                column, weights, vector, center, dispatch,
+                            ),
+                            crate::reductions::sum_map3(column, weights, vector, |x, w, v| {
+                                (x - center) * w * v
+                            }),
+                        );
+                        same(
+                            sum_with_dispatch::<f32, false, false>(column, center, dispatch),
+                            crate::reductions::sum(column),
+                        );
+                        same(
+                            sum_with_dispatch::<f32, true, false>(column, center, dispatch),
+                            crate::reductions::sum_map(column, |x| x - center),
+                        );
+                        same(
+                            sum_with_dispatch::<f32, false, true>(column, center, dispatch),
+                            crate::reductions::sum_map(column, |x| x * x),
+                        );
+                        same(
+                            sum_with_dispatch::<f32, true, true>(column, center, dispatch),
+                            crate::reductions::centered_sum_squares(column, center),
+                        );
+                        let expected = crate::reductions::sum_pair_map2(column, weights, |x, w| {
+                            let v = (x - center) / scale;
+                            let weighted = w * v;
+                            (weighted, weighted * v)
+                        });
+                        let actual = super::weighted::weighted_summary_with_dispatch::<f32, true>(
+                            column, weights, center, scale, dispatch,
+                        );
+                        same(actual.0, expected.0);
+                        same(actual.1, expected.1);
+                        same(
+                            super::weighted::weighted_summary_with_dispatch::<f32, false>(
+                                column, weights, center, scale, dispatch,
+                            )
+                            .1,
+                            expected.1,
+                        );
+                    }
+                }
+                for dispatch in [Dispatch::Auto, Dispatch::Portable] {
+                    let mut storage = vec![17.0; len + 5];
+                    let output = &mut storage[2..2 + len];
+                    output.copy_from_slice(vector);
+                    super::updates::add_centered_with_dispatch(
+                        column, 0.375, -2.0, output, dispatch,
+                    );
+                    for ((&actual, &x), &y) in output.iter().zip(column).zip(vector) {
+                        same(actual, y - 2.0 * (x - 0.375));
+                    }
+                    output.copy_from_slice(vector);
+                    let finite = add_scaled_checked_with_dispatch(column, 2.0, output, dispatch);
+                    for ((&actual, &x), &y) in output.iter().zip(column).zip(vector) {
+                        same(actual, y + 2.0 * x);
+                    }
+                    assert_eq!(finite, output.iter().all(|x| x.is_finite()));
+                    for checked in [false, true] {
+                        output.copy_from_slice(vector);
+                        let finite = if checked {
+                            super::updates::affine_add_with_dispatch::<f32, true>(
+                                column, 2.0, -0.125, output, dispatch,
+                            )
+                        } else {
+                            super::updates::affine_add_with_dispatch::<f32, false>(
+                                column, 2.0, -0.125, output, dispatch,
+                            )
+                        };
+                        for ((&actual, &x), &y) in output.iter().zip(column).zip(vector) {
+                            same(actual, y + 2.0 * x - 0.125);
+                        }
+                        if checked {
+                            assert_eq!(finite, output.iter().all(|x| x.is_finite()));
+                        }
+                    }
+                    assert_eq!(storage[..2], [17.0; 2]);
+                    assert_eq!(storage[2 + len..], [17.0; 3]);
+                }
+            }
+        }
+        // FMA would recover a small product error in this cancellation case.
+        let delta = 2.0_f32.powi(-13);
+        let mut left = [0.0_f32; 65];
+        let mut right = [0.0_f32; 65];
+        left[0] = -1.0;
+        right[0] = 1.0;
+        left[16] = 1.0 + delta;
+        right[16] = 1.0 - delta;
+        assert_eq!(dot(&left, &right), 0.0);
     }
 
     #[test]
