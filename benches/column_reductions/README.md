@@ -54,6 +54,77 @@ multipliers of `0.03125` and `-0.03125`. In seven interleaved samples per method
 `affine_add_to` followed by a finiteness scan after each column took 59.52 ms
 (59.15–61.71 ms). Both methods produced identical output vectors.
 
+## Centered and weighted AVX2 dots
+
+Contiguous `f64` centered and weighted dots use AVX2 on x86-64 at lengths of 64
+or more when the CPU supports it. The specialized functions use the portable
+eight-accumulator reduction order. Each centered weighted term subtracts the
+center, multiplies by the weight, and then multiplies by the input vector.
+Builds that target AVX2 at compile time use the ordinary reductions with that
+target's code generation. The FMA prototypes with 16 accumulators generated
+additional lane shuffles on Rust 1.98.1, while the direct AVX2 reductions
+generate packed 256-bit instructions on Rust 1.100.1.
+
+The [dense dot probe](../dense_column_dots.rs) measures public cached-sum dots
+on borrowed column-major ndarray storage, with signed weights, centers of zero
+and 0.375, and scale -1.75. Its independent reference checks compute each
+normalized value before multiplying. The timed passes use 24 million entries per
+case, with at least three passes. The comparison uses baseline `6e48003`,
+ndarray 0.17.2, release optimization, one codegen unit, and CPU 2 of a Ryzen 7
+8700G. Each generic x86-64 build uses 12 interleaved timing pairs, and the
+native Rust 1.98.1 builds use eight. The [raw
+observations](dense_dot_dispatch_samples.csv) include both compiler versions and
+targets.
+
+Each cell below gives the baseline and AVX2 median in nanoseconds per dot.
+
+  | Rust    | Rows  | Columns | Centered dot         | Weighted dot         | Centered weighted dot |
+  | ---     | ---:  | ---:    | ---:                 | ---:                 | ---:                  |
+  | 1.98.1  |   536 |      64 |       62.57 to 60.24 |       86.05 to 85.66 |        87.37 to 86.05 |
+  | 1.98.1  | 5,000 |   1,000 | 1,646.25 to 1,562.04 | 2,362.38 to 2,130.90 |  2,444.23 to 2,271.37 |
+  | 1.100.1 |   536 |      64 |       64.18 to 44.61 |       86.37 to 64.02 |        88.18 to 63.34 |
+  | 1.100.1 |   536 |  17,322 |       74.69 to 71.53 |      102.67 to 87.04 |       106.70 to 87.02 |
+  | 1.100.1 | 5,000 |   1,000 | 1,674.55 to 1,352.36 | 2,369.96 to 1,875.99 |  2,475.40 to 1,955.49 |
+
+At 16 rows, the zero-center weighted dot takes 5.60 and 6.50 ns on Rust 1.98.1,
+and 5.77 and 6.84 ns on Rust 1.100.1. The longer inputs benefit more from the
+specialization. For lengths of at least 64 with native compilation, the paired
+median changes range from -0.7% to +2.9% across the measured dots.
+
+The [centered path probe](centered_path.rs) fits 24 decreasing Lasso strengths
+in Shrinkage at revision `d7dbe93`, with an intercept, population standard
+deviation scaling, residual coordinate descent, and an absolute KKT tolerance of
+`1e-7`. Its synthetic correlated designs use the same inputs for each build.
+Every returned fit passes independent original-scale objective and KKT checks.
+Across 15 interleaved timing pairs with Rust 1.100.1, the largest KKT violation
+is `2.2e-12`. Objective sums, coordinate sweep counts, and feature visit counts
+agree exactly. Times below are medians, with ranges in the [consumer
+samples](centered_path_samples.csv).
+
+  | Rows  | Columns | Baseline (ms) | AVX2 (ms) | Paired time change |
+  | ----: | ------: | ------------: | --------: | -----------------: |
+  |   536 |     128 |         1.685 |     1.398 |             -17.2% |
+  |   536 |   4,096 |        37.059 |    31.422 |             -15.3% |
+  | 5,000 |     256 |        27.714 |    26.352 |              -4.8% |
+
+Run the same dense dot probe against each revision, as a benchmark target or an
+isolated consumer crate with the ndarray 0.17 integration enabled. For the
+benchmark target use the following build command, then alternate the resulting
+executables under the same CPU affinity.
+
+```sh
+CARGO_PROFILE_BENCH_CODEGEN_UNITS=1 RUSTFLAGS='-C target-cpu=x86-64' \
+  cargo bench --locked --no-default-features --features ndarray_v0_17 \
+    --bench dense_column_dots --no-run
+```
+
+For standalone release builds, use `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1`.
+Build the centered path probe in a temporary Rust consumer crate with
+`shrinkage` at the recorded revision, the `ndarray_v0_17` feature, and a
+`[patch.crates-io]` LazyMatrix path to each measured checkout. The probe also
+uses ndarray 0.17.2, rand 0.10, and rand_chacha 0.10. Retain the same consumer
+lockfile and generic x86-64 compiler flags for both measurements.
+
 ## Cached column dot gap against native faer
 
 The measurements below use columns with nonzero centers. Native faer uses wider

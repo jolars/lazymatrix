@@ -61,6 +61,121 @@ unsafe fn dot_avx2<F: Scalar>(left: &[F], right: &[F]) -> F {
     sum
 }
 
+#[inline(always)]
+pub(crate) fn centered_dot<F: Scalar>(column: &[F], vector: &[F], center: F) -> F {
+    centered_dot_with_dispatch(column, vector, center, Dispatch::Auto)
+}
+
+#[inline(always)]
+fn centered_dot_with_dispatch<F: Scalar>(
+    column: &[F],
+    vector: &[F],
+    center: F,
+    dispatch: Dispatch,
+) -> F {
+    #[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
+    if column.len() >= 64 && std::mem::size_of::<F>() == std::mem::size_of::<f64>() {
+        return centered_dot_dispatch(column, vector, center, dispatch);
+    }
+    #[cfg(not(all(target_arch = "x86_64", not(target_feature = "avx2"))))]
+    let _ = dispatch;
+    crate::reductions::sum_map2(column, vector, |x, v| (x - center) * v)
+}
+
+// Outline feature detection to keep the short-column reduction compact.
+#[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
+#[inline(never)]
+fn centered_dot_dispatch<F: Scalar>(
+    column: &[F],
+    vector: &[F],
+    center: F,
+    dispatch: Dispatch,
+) -> F {
+    if dispatch.supports(InstructionSet::Avx2) {
+        // SAFETY: Runtime detection checked AVX2.
+        return unsafe { centered_dot_avx2(column, vector, center) };
+    }
+    crate::reductions::sum_map2(column, vector, |x, v| (x - center) * v)
+}
+
+#[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
+#[target_feature(enable = "avx2")]
+unsafe fn centered_dot_avx2<F: Scalar>(column: &[F], vector: &[F], center: F) -> F {
+    // Instantiate the mapped reduction here so LLVM can inline the loop into
+    // the AVX2 function.
+    crate::reductions::sum_map2(column, vector, |x, v| (x - center) * v)
+}
+
+#[inline(always)]
+pub(crate) fn weighted_dot<F: Scalar>(column: &[F], weights: &[F], vector: &[F]) -> F {
+    weighted_dot_with_dispatch::<F, false>(column, weights, vector, F::zero(), Dispatch::Auto)
+}
+
+#[inline(always)]
+pub(crate) fn centered_weighted_dot<F: Scalar>(
+    column: &[F],
+    weights: &[F],
+    vector: &[F],
+    center: F,
+) -> F {
+    weighted_dot_with_dispatch::<F, true>(column, weights, vector, center, Dispatch::Auto)
+}
+
+#[inline(always)]
+fn weighted_dot_with_dispatch<F: Scalar, const CENTERED: bool>(
+    column: &[F],
+    weights: &[F],
+    vector: &[F],
+    center: F,
+    dispatch: Dispatch,
+) -> F {
+    #[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
+    if column.len() >= 64 && std::mem::size_of::<F>() == std::mem::size_of::<f64>() {
+        return weighted_dot_dispatch::<F, CENTERED>(column, weights, vector, center, dispatch);
+    }
+    #[cfg(not(all(target_arch = "x86_64", not(target_feature = "avx2"))))]
+    let _ = dispatch;
+    if CENTERED {
+        crate::reductions::sum_map3(column, weights, vector, |x, w, v| (x - center) * w * v)
+    } else {
+        crate::reductions::weighted_dot(column, weights, vector)
+    }
+}
+
+#[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
+#[inline(never)]
+fn weighted_dot_dispatch<F: Scalar, const CENTERED: bool>(
+    column: &[F],
+    weights: &[F],
+    vector: &[F],
+    center: F,
+    dispatch: Dispatch,
+) -> F {
+    if dispatch.supports(InstructionSet::Avx2) {
+        // SAFETY: Runtime detection checked AVX2.
+        return unsafe { weighted_dot_avx2::<F, CENTERED>(column, weights, vector, center) };
+    }
+    if CENTERED {
+        crate::reductions::sum_map3(column, weights, vector, |x, w, v| (x - center) * w * v)
+    } else {
+        crate::reductions::weighted_dot(column, weights, vector)
+    }
+}
+
+#[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
+#[target_feature(enable = "avx2")]
+unsafe fn weighted_dot_avx2<F: Scalar, const CENTERED: bool>(
+    column: &[F],
+    weights: &[F],
+    vector: &[F],
+    center: F,
+) -> F {
+    crate::reductions::sum_map3(column, weights, vector, |x, w, v| {
+        let x = if CENTERED { x - center } else { x };
+        x * w * v
+    })
+}
+
 #[inline]
 pub(crate) fn add_scaled_checked<F: Scalar>(
     column: &[F],
@@ -113,7 +228,10 @@ fn update_and_check<F: Scalar>(column: &[F], multiplier: F, destination: &mut [F
 
 #[cfg(test)]
 mod tests {
-    use super::{Dispatch, add_scaled_checked_with_dispatch, dot, dot_with_dispatch};
+    use super::{
+        Dispatch, add_scaled_checked_with_dispatch, centered_dot_with_dispatch, dot,
+        dot_with_dispatch, weighted_dot_with_dispatch,
+    };
     use rand::{RngExt, SeedableRng};
     use rand_chacha::ChaCha8Rng;
 
@@ -168,6 +286,132 @@ mod tests {
                     expected,
                     epsilon = 1e-12,
                     max_relative = 1e-12
+                );
+            }
+        }
+    }
+
+    fn assert_same_reduction(actual: f64, expected: f64) {
+        if expected.is_nan() {
+            assert!(actual.is_nan());
+        } else {
+            assert_eq!(actual.to_bits(), expected.to_bits());
+        }
+    }
+
+    fn check_centered_and_weighted_dots(
+        column: &[f64],
+        weights: &[f64],
+        vector: &[f64],
+        center: f64,
+    ) {
+        for (actual, expected) in [
+            (
+                centered_dot_with_dispatch(column, vector, center, Dispatch::Auto),
+                centered_dot_with_dispatch(column, vector, center, Dispatch::Portable),
+            ),
+            (
+                weighted_dot_with_dispatch::<f64, false>(
+                    column,
+                    weights,
+                    vector,
+                    0.0,
+                    Dispatch::Auto,
+                ),
+                weighted_dot_with_dispatch::<f64, false>(
+                    column,
+                    weights,
+                    vector,
+                    0.0,
+                    Dispatch::Portable,
+                ),
+            ),
+            (
+                weighted_dot_with_dispatch::<f64, true>(
+                    column,
+                    weights,
+                    vector,
+                    center,
+                    Dispatch::Auto,
+                ),
+                weighted_dot_with_dispatch::<f64, true>(
+                    column,
+                    weights,
+                    vector,
+                    center,
+                    Dispatch::Portable,
+                ),
+            ),
+        ] {
+            assert_same_reduction(actual, expected);
+        }
+    }
+
+    #[test]
+    fn centered_and_weighted_dots_match_portable_arithmetic() {
+        let mut rng = ChaCha8Rng::seed_from_u64(7219);
+        let column: Vec<f64> = (0..259).map(|_| rng.random_range(-1.0..1.0)).collect();
+        let weights: Vec<f64> = (0..260).map(|_| rng.random_range(-1.0..1.0)).collect();
+        let vector: Vec<f64> = (0..261).map(|_| rng.random_range(-1.0..1.0)).collect();
+        for len in (0..=73).chain([127, 128, 129, 257]) {
+            check_centered_and_weighted_dots(
+                &column[1..1 + len],
+                &weights[2..2 + len],
+                &vector[3..3 + len],
+                0.375,
+            );
+        }
+
+        let mut column = [1.0; 65];
+        let mut weights = [1.0; 65];
+        let mut vector = [1.0; 65];
+        weights[32] = 0.0;
+        vector[64] = -0.0;
+        for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, f64::MAX, -0.0] {
+            column[32] = value;
+            for center in [0.375, -0.0, f64::INFINITY, f64::NAN] {
+                check_centered_and_weighted_dots(&column, &weights, &vector, center);
+            }
+        }
+    }
+
+    #[test]
+    fn weighted_dots_preserve_product_order_at_extreme_magnitudes() {
+        // The product of the weight and vector alone would overflow or underflow.
+        for (value, weight, vector_value, expected) in [
+            (
+                2.0_f64.powi(-1000),
+                2.0_f64.powi(700),
+                2.0_f64.powi(500),
+                2.0_f64.powi(200),
+            ),
+            (
+                2.0_f64.powi(900),
+                2.0_f64.powi(-600),
+                2.0_f64.powi(-600),
+                2.0_f64.powi(-300),
+            ),
+        ] {
+            let mut column = [0.0; 65];
+            let mut centered = [value; 65];
+            let mut weights = [1.0; 65];
+            let mut vector = [1.0; 65];
+            column[32] = value;
+            centered[32] = value * 2.0;
+            weights[32] = weight;
+            vector[32] = vector_value;
+            for dispatch in [Dispatch::Auto, Dispatch::Portable] {
+                assert_eq!(
+                    weighted_dot_with_dispatch::<f64, false>(
+                        &column, &weights, &vector, 0.0, dispatch,
+                    ),
+                    expected
+                );
+                assert_eq!(
+                    weighted_dot_with_dispatch::<f64, true>(
+                        &centered, &weights, &vector, value, dispatch,
+                    ),
+                    expected
                 );
             }
         }

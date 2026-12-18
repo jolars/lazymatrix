@@ -257,7 +257,7 @@ impl<C: RawColumn<F>, F: Scalar> LazyColumn<C, F> {
             if let (Some(column), Some(vector)) =
                 (self.raw.dense_values(), vector.contiguous_values())
             {
-                return crate::reductions::sum_map2(column, vector, |x, v| (x - self.center) * v)
+                return crate::dense_kernels::centered_dot(column, vector, self.center)
                     / self.scale;
             }
             let mut dot = F::zero();
@@ -349,9 +349,12 @@ impl<C: RawColumn<F>, F: Scalar> LazyColumn<C, F> {
                 weights.contiguous_values(),
                 vector.contiguous_values(),
             ) {
-                return crate::reductions::sum_map3(column, weights, vector, |x, w, v| {
-                    (x - self.center) * w * v
-                }) / self.scale;
+                return crate::dense_kernels::centered_weighted_dot(
+                    column,
+                    weights,
+                    vector,
+                    self.center,
+                ) / self.scale;
             }
             let mut dot = F::zero();
             self.raw.for_each_stored(|row, value| {
@@ -365,7 +368,7 @@ impl<C: RawColumn<F>, F: Scalar> LazyColumn<C, F> {
             weights.contiguous_values(),
             vector.contiguous_values(),
         ) {
-            return (crate::reductions::weighted_dot(column, weights, vector)
+            return (crate::dense_kernels::weighted_dot(column, weights, vector)
                 - self.center * weighted_vector_sum)
                 / self.scale;
         }

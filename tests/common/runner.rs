@@ -3328,24 +3328,30 @@ pub fn run_column_reductions_suite<F, M, V>(
     let one = F::one();
     let two = one + one;
     let center = F::epsilon().recip() * two;
-    let op =
-        LazyMatrix::from_column_parts(build(&[center, center + two]), Some(vec![center]), None);
-    let column = op.column(0);
-    let input = to_vector(&[one, one]);
-    let indexed = IndexedColumnVector {
-        values: &[one, one],
-    };
-    assert_eq!(column.sum(), two);
-    assert_eq!(column.dot(&input), two);
-    assert_eq!(column.dot_with_sum(&indexed, two), two);
-    assert_eq!(column.weighted_dot(&input, &input), two);
-    assert_eq!(column.weighted_dot_with_sum(&input, &indexed, two), two);
+    for len in [2, 65] {
+        let mut raw = vec![center; len];
+        raw[len / 2] = center + two;
+        let op = LazyMatrix::from_column_parts(build(&raw), Some(vec![center]), None);
+        let column = op.column(0);
+        let ones = vec![one; len];
+        let input = to_vector(&ones);
+        let indexed = IndexedColumnVector { values: &ones };
+        let sum = F::from_usize(len).unwrap();
+        assert_eq!(column.sum(), two);
+        assert_eq!(column.dot(&input), two);
+        assert_eq!(column.dot_with_sum(&indexed, sum), two);
+        assert_eq!(column.weighted_dot(&input, &input), two);
+        assert_eq!(column.weighted_dot_with_sum(&input, &indexed, sum), two);
+        let mut sums = [F::nan()];
+        let mut squares = [F::nan()];
+        op.weighted_column_sums_and_squared_norms_into(&input, &mut sums, &mut squares)
+            .unwrap();
+        assert_eq!(sums[0], two);
+        assert_eq!(squares[0], two * two);
+    }
+
     let mut sums = [F::nan()];
     let mut squares = [F::nan()];
-    op.weighted_column_sums_and_squared_norms_into(&input, &mut sums, &mut squares)
-        .unwrap();
-    assert_eq!(sums[0], two);
-    assert_eq!(squares[0], two * two);
 
     // Normalizing first avoids both overflow and underflow of raw squares.
     for scale in [F::max_value(), F::min_positive_value()] {
