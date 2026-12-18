@@ -284,6 +284,87 @@ assuming full API or numerical parity.
   Gram, and verify that `Execution::serial()` survives composed operators.
   See the [two-host dispatch audit](benches/parallel_dispatch.md).
 
+## SIMD acceleration
+
+Keep CPU dispatch private in [`dense_kernels`](src/dense_kernels.rs) and
+independent of `Execution`. Compare specialized kernels with the existing
+portable reductions and native backend implementations. Measure generic and
+native compiler targets, short inputs, cache-resident and streaming working
+sets, and both scalar types. Check complete Shrinkage fits and the
+normalization, norm, and product workloads used by clustlasso-cd.
+
+- [x] Add private CPU feature detection and portable fallback selection.
+  Accelerate contiguous `f64` raw dots with AVX2 and FMA, and zero-offset
+  checked updates with AVX2. See the [BRCA1 path and update
+  benchmarks](benches/column_reductions/README.md#brca1-path-and-checked-updates).
+
+- [x] Extend the dense kernels to centered, weighted, and centered weighted
+  dots. Preserve the portable accumulation and multiplication order. See the
+  [centered and weighted dot
+  benchmarks](benches/column_reductions/README.md#centered-and-weighted-avx2-dots).
+
+- [ ] Accelerate contiguous centered scaled additions and remaining affine
+  updates, including checked updates with nonzero offsets. Compare against
+  existing auto-vectorized backend loops and the zero-offset checked kernel.
+  Preserve the update order, direct subtraction of centers, the fallback for
+  zero, subnormal, and nonfinite multipliers, and complete destination updates
+  on a failed finiteness check. Measure residual updates and aggregate columns
+  in Shrinkage's coordinate and hybrid solvers.
+
+- [ ] Specialize weighted squared norms, weighted column sums, and the fused
+  sum and squared-norm reduction used by IRLS. Start with contiguous inputs in
+  `LazyColumn::weighted_norm_squared` and
+  `weighted_column_sums_and_squared_norms_into`. Normalize each entry before
+  weighting and squaring to preserve extreme-scale behavior. Share the dense
+  kernels across serial, parallel, and selected-column paths where profitable.
+  See the [weighted-column and IRLS benchmarks](benches/weighted_columns/README.md).
+
+- [ ] Evaluate SIMD for contiguous raw and centered sums, centered sums of
+  squares, and the vector dots and norms that still use portable reductions.
+  Reuse successful kernels through the existing column and vector traits.
+  Include reversed unit-stride views where memory-order reductions are valid,
+  and preserve backend norm algorithms that protect against overflow and
+  underflow. See the [vector reduction
+  benchmarks](benches/column_reductions/README.md#remaining-solver-facing-vector-reductions).
+
+- [ ] Tune dense-kernel dispatch and extend measured specializations to `f32`.
+  Use the existing short-column and native-build comparisons to select
+  operation-specific length cutoffs. Revisit the short zero-center weighted
+  dot overhead and account for compiler-dependent vectorization. Retain the
+  generic `Scalar` paths and support arbitrary slice alignment and tails.
+
+- [ ] Evaluate AArch64 NEON implementations of the profitable dense kernels.
+  Exercise the specialized and portable paths on ARM64 hardware using the
+  existing dense-kernel correctness suite. Assess wider instruction sets such
+  as AVX-512 when suitable hardware is available and the measurements justify
+  additional dispatch variants.
+
+- [ ] Evaluate SIMD inside centered dense matrix-vector and batched products.
+  Reuse suitable reductions for contiguous operand pairs and examine the
+  independent output accumulators in `dense_products` and the batched kernels.
+  Preserve per-entry normalization, alpha and beta handling including zero
+  cases, and bounded panels. Compare against native GEMV and GEMM for each
+  layout. See the [dense product benchmarks](benches/dense_products/README.md).
+
+- [ ] Assess vectorized weighted Gram panel accumulation, particularly the
+  generic tiles used by indexed and rectangular products. Compare packed
+  multiply-add loops with the existing native Gram paths and compiler-generated
+  SIMD. Preserve signed weights, direct centering, and bounded scratch per
+  worker. See the [weighted Gram benchmarks](benches/weighted_gram.md).
+
+- [ ] Profile normalization fitting and eager conversion for remaining SIMD
+  opportunities. Evaluate means, centered variance, L1 and L2 norms, extrema,
+  constant detection, and contiguous normalization passes, including row and
+  ordered-chain stages. Preserve exact finite constants, scale and nonfinite
+  semantics, and bounded workspace. Apply successful kernels to already-decoded
+  Zarr chunks where computation is a significant part of scan time.
+
+- [ ] Evaluate indirect access after contiguous kernels. Compare scalar
+  traversal, SIMD gathers, contiguous index runs, and bounded packing for
+  strided dense views, indexed rows, and sparse products. Include different
+  strides, sparsities, and index distributions. Preserve storage orientation,
+  duplicate coalescing where required, implicit zeros, and sparse update order.
+
 ## Surface ownership decisions
 
 - [ ] Revisit whole-operator logical reductions only with a concrete consumer.
