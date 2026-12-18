@@ -437,9 +437,40 @@ targets. Each build uses its revision's lockfile and the current benchmark
 source. Compare revisions with matching dependency versions to isolate kernel
 changes.
 
+### Generic and native ARM64 targets
+
+[Run 50299059330](https://github.com/jolars/lazymatrix/actions/runs/50299059330)
+compares generic and native builds of revision `2ae7761` on a GitHub-hosted
+ARM Neoverse-N2 runner using Rust 1.100.1. Both builds enable NEON. Native
+compilation also enables SVE, SVE2, and other CPU features. The dense-kernel
+and ndarray dense-column correctness tests passed on ARM64. The [raw
+samples](dense_dispatch_arm64_samples.csv) and
+[build metadata](dense_dispatch_arm64_metadata.txt) cover six interleaved pairs
+pinned to CPU 2, using the same dependency lockfile and one codegen unit.
+
+Selected median times per call in nanoseconds for 536 rows and 64 columns
+show where the native compilation helps and where it has a cost.
+
+| Scalar | Operation | Generic | Native | Median paired change | Range |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| `f32` | Weighted squared norm | 389.24 | 303.58 | -22.0% | -22.1% to -21.9% |
+| `f32` | Weighted sum | 333.20 | 270.32 | -18.8% | -19.0% to -18.8% |
+| `f32` | Paired weighted summary | 242.29 | 275.50 | +13.8% | +10.1% to +16.8% |
+| `f64` | Weighted squared norm | 813.49 | 836.26 | +2.8% | +2.5% to +5.3% |
+| `f64` | Paired weighted summary | 791.92 | 796.31 | +0.6% | +0.5% to +0.6% |
+| `f64` | Centered sum | 87.23 | 87.81 | +0.7% | -0.2% to +1.1% |
+
+The median paired changes across shapes for 30 of the 34 scalar-operation
+combinations are within 5%. Large streaming cases show more variation between
+runs than the cached cases. The native target improves single-precision
+weighted sums and norms, while the fused summary merits a separate comparison
+of the existing blocked reduction on the generic ARM64 target. The target CPU
+comparison includes scheduling and code-generation differences in addition to
+instruction-set features.
+
 ## AVX-512 target comparison
 
-The [samples](dense_dispatch_avx512_samples.csv) compare revision `99ccf58`
+The [samples](dense_dispatch_avx512_samples.csv) compare the Rust source at `55a96f0`
 compiled for `x86-64-v3` and `x86-64-v4` on the Ryzen 7 8700G, pinned to CPU 2.
 Both builds use Rust 1.100.1, ndarray 0.17.2, release optimization, one codegen
 unit, and the same benchmark source and lockfile. The v4 target enables
@@ -448,7 +479,7 @@ generates 512-bit instructions in several `f64` column operations.
 
 ```sh
 PROBE_CPU=2 PROBE_BASELINE_CPU=x86-64-v3 PROBE_CANDIDATE_CPU=x86-64-v4 \
-  bash scripts/bench-dense-dispatch.sh /tmp/avx512-dispatch 99ccf58
+  bash scripts/bench-dense-dispatch.sh /tmp/avx512-dispatch HEAD
 ```
 
 Selected median times per call in nanoseconds from six interleaved pairs

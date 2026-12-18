@@ -341,7 +341,10 @@ normalization, norm, and product workloads used by clustlasso-cd.
   Exercise the specialized and portable paths on ARM64 hardware using the
   existing dense-kernel correctness suite. Use the [ARM64 benchmark
   workflow](benches/column_reductions/README.md#arm64-benchmarks) to compare
-  compiler targets and candidate kernel implementations on the same runner.
+  candidate kernel implementations on the same runner. The [generic and native
+  ARM64 comparison](benches/column_reductions/README.md#generic-and-native-arm64-targets)
+  passed the correctness tests and identified the paired weighted summary as
+  a candidate for specialization on the generic NEON target.
 
 - [x] Assess wider instruction sets on suitable hardware. The [AVX-512
   comparison](benches/column_reductions/README.md#avx-512-target-comparison)
