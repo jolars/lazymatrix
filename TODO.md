@@ -343,8 +343,10 @@ normalization, norm, and product workloads used by clustlasso-cd.
   workflow](benches/column_reductions/README.md#arm64-benchmarks) to compare
   candidate kernel implementations on the same runner. The [generic and native
   ARM64 comparison](benches/column_reductions/README.md#generic-and-native-arm64-targets)
-  passed the correctness tests and identified the paired weighted summary as
-  a candidate for specialization on the generic NEON target.
+  passed the correctness tests. The [blocked paired summary
+  comparison](benches/column_reductions/README.md#blocked-paired-weighted-summary-on-neon)
+  favors the existing generic reduction. Evaluate the ordered weighted sum
+  and fused raw dot on the generic NEON target.
 
 - [x] Assess wider instruction sets on suitable hardware. The [AVX-512
   comparison](benches/column_reductions/README.md#avx-512-target-comparison)

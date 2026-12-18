@@ -468,6 +468,31 @@ of the existing blocked reduction on the generic ARM64 target. The target CPU
 comparison includes scheduling and code-generation differences in addition to
 instruction-set features.
 
+### Blocked paired weighted summary on NEON
+
+[Run 50301312781](https://github.com/jolars/lazymatrix/actions/runs/50301312781)
+compares the generic ARM64 target at `2ae7761` with experiment `ff844a6`,
+which enables the existing 32-entry blocked paired reduction on AArch64 with
+NEON. The specialized and portable paths produce the expected results in the
+ARM64 correctness suite. The [samples](dense_dispatch_neon_pair_samples.csv)
+and [metadata](dense_dispatch_neon_pair_metadata.txt) use the same compiler,
+dependency versions, measurement protocol, and runner CPU model as the first
+ARM64 comparison.
+
+| Scalar | Rows | Columns | Baseline (ns) | Blocked (ns) | Median paired change | Range |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `f32` | 32 | 64 | 19.27 | 20.31 | +5.4% | +4.7% to +5.7% |
+| `f32` | 48 | 64 | 26.36 | 31.66 | +19.8% | +6.0% to +22.4% |
+| `f32` | 536 | 64 | 242.19 | 267.64 | +10.5% | +10.0% to +10.8% |
+| `f32` | 5,000 | 1,000 | 2,360.80 | 2,499.35 | +6.0% | +1.5% to +46.6% |
+| `f64` | 32 | 64 | 48.92 | 49.50 | +1.2% | +1.0% to +1.3% |
+| `f64` | 536 | 64 | 791.88 | 795.30 | +0.4% | +0.2% to +0.5% |
+| `f64` | 5,000 | 1,000 | 7,529.71 | 7,617.18 | +0.7% | -0.2% to +1.7% |
+
+Every measured `f32` shape that exercises the blocked kernel takes longer,
+and the `f64` results show little difference. The existing generic paired
+summary remains the selected ARM64 implementation.
+
 ## AVX-512 target comparison
 
 The [samples](dense_dispatch_avx512_samples.csv) compare the Rust source at `55a96f0`
