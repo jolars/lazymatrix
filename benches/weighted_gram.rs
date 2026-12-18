@@ -325,23 +325,41 @@ fn benchmark_indexed_gram(c: &mut Criterion) {
     }
     let csc = SprsCsc::try_new(triplets.to_csc::<usize>()).unwrap();
     let weights = (0..n).map(|i| [-0.5, 1., 2.][i % 3]).collect::<Vec<_>>();
+    let dense_f32 = dense.mapv(|value| value as f32);
+    let weights_f32: Vec<_> = weights.iter().map(|&weight| weight as f32).collect();
     for k in [8, 32, 96] {
         let selected = (0..k).map(|j| (127 - 3 * j % p) % p).collect::<Vec<_>>();
-        indexed_gram_case(&mut group, "dense", &dense, &selected, &weights);
-        indexed_gram_case(&mut group, "csc", &csc, &selected, &weights);
+        indexed_gram_case(&mut group, "dense", &dense, &selected, &weights, 1e-10);
+        indexed_gram_case(&mut group, "csc", &csc, &selected, &weights, 1e-10);
+        indexed_gram_case(
+            &mut group,
+            "dense_f32",
+            &dense_f32,
+            &selected,
+            &weights_f32,
+            0.02,
+        );
     }
 }
 
-fn indexed_gram_case<M: lazymatrix::RawColumns<f64> + lazymatrix::MatrixErrorType>(
+fn indexed_gram_case<F, M>(
     group: &mut criterion::BenchmarkGroup<'_, criterion::measurement::WallTime>,
     storage: &str,
     matrix: &M,
     selected: &[usize],
-    weights: &[f64],
-) {
+    weights: &[F],
+    tolerance: f64,
+) where
+    F: lazymatrix::Scalar + 'static,
+    M: lazymatrix::RawColumns<F> + lazymatrix::MatrixErrorType,
+{
     use lazymatrix::{RawColumn, WeightedGramWorkspace};
-    let centers: Vec<_> = (0..matrix.ncols()).map(|j| (j % 5) as f64 / 8.0).collect();
-    let scales: Vec<_> = (0..matrix.ncols()).map(|j| [0.75, -1.5][j % 2]).collect();
+    let centers: Vec<_> = (0..matrix.ncols())
+        .map(|j| F::from_f64((j % 5) as f64 / 8.0).unwrap())
+        .collect();
+    let scales: Vec<_> = (0..matrix.ncols())
+        .map(|j| F::from_f64([0.75, -1.5][j % 2]).unwrap())
+        .collect();
     let lazy = LazyMatrix::from_column_parts(matrix, Some(centers.clone()), Some(scales.clone()));
     let view = lazy.select_columns(selected);
     let (n, k) = (matrix.nrows(), selected.len());
@@ -350,11 +368,11 @@ fn indexed_gram_case<M: lazymatrix::RawColumns<f64> + lazymatrix::MatrixErrorTyp
     let mut packed = Array2::zeros((n, k).f());
     let mut weighted = Array2::zeros((n, k).f());
     let mut packed_out = Array2::zeros((k, k));
-    let mut pack_and_multiply = |out: &mut Array2<f64>| {
+    let mut pack_and_multiply = |out: &mut Array2<F>| {
         for (j, &source) in selected.iter().enumerate() {
             let normalize = |value| (value - centers[source]) / scales[source];
             let mut column = packed.column_mut(j);
-            column.fill(normalize(0.0));
+            column.fill(normalize(F::zero()));
             // Fixture CSC columns are canonical, with unique stored cells.
             matrix
                 .raw_column(source)
@@ -365,7 +383,7 @@ fn indexed_gram_case<M: lazymatrix::RawColumns<f64> + lazymatrix::MatrixErrorTyp
                 *value = x * weight;
             }
         }
-        general_mat_mul(1.0, &weighted.t(), &packed, 0.0, out);
+        general_mat_mul(F::one(), &weighted.t(), &packed, F::zero(), out);
     };
     assert!(
         view.weighted_gram_with_workspace(weights, &mut panel_out, &mut panels)
@@ -373,7 +391,11 @@ fn indexed_gram_case<M: lazymatrix::RawColumns<f64> + lazymatrix::MatrixErrorTyp
     );
     pack_and_multiply(&mut packed_out);
     for (&left, &right) in panel_out.iter().zip(&packed_out) {
-        approx::assert_abs_diff_eq!(left, right, epsilon = 1e-10);
+        approx::assert_abs_diff_eq!(
+            left.to_f64().unwrap(),
+            right.to_f64().unwrap(),
+            epsilon = tolerance
+        );
     }
 
     let case = format!("{storage}/{k}");

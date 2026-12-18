@@ -226,3 +226,48 @@ indexed, rectangular, and CSR kernels.
 on the calling thread. The usual `WeightedGramInto` entry points use automatic
 execution. Rectangular kernels can read panels in parallel from in-memory
 backends. The default rectangular kernel reads storage on the calling thread.
+
+## Weighted Gram panel SIMD
+
+The shared indexed and rectangular kernel updates each coefficient block four
+input rows at a time. SIMD lanes span output columns, so each coefficient keeps
+its input row order and evaluates `(left * weight) * right` with separate
+multiplications and additions. The panels hold directly normalized entries,
+including sparse background values. The kernel adds one 32-entry weight buffer
+to the existing workspace, which remains bounded per worker.
+
+Measurements used Rust 1.100.1 on an AMD Ryzen 7 8700G, pinned to CPU 10. The
+baseline was `e77e324` with the same benchmark fixtures. Indexed cases use 4,096
+rows, signed weights, and column-specific centers and scales. Criterion used 12
+samples, a 100 ms warmup, and a requested 250 ms measurement window. The
+rectangular and native nalgebra cases used an 80 ms warmup.
+
+```sh
+taskset -c 10 cargo bench --locked --bench weighted_gram \
+  --features ndarray,sprs,parallel,nalgebra,faer -- \
+  '^(indexed_weighted_gram|parallel_gram/(indexed_dense|rectangle_dense|nalgebra_dense)/.*/serial)' \
+  --noplot --warm-up-time 0.1 --measurement-time 0.25 --sample-size 12
+```
+
+Times are Criterion point estimates in milliseconds for the generic compilation
+target. The portable four-row build disables the AVX2 dispatch in the shared
+kernel. The nalgebra comparison uses its native GEMM path on the full parent
+matrix (4,100 × 164).
+
+| Case | Original | Portable four-row | With AVX2 dispatch |
+| ----------------------------------- | -------: | ----------------: | -----------------: |
+| Indexed dense, 8 columns, `f64` | 0.081 | 0.066 | 0.068 |
+| Indexed dense, 96 columns, `f64` | 3.73 | 3.14 | 2.45 |
+| Indexed dense, 96 columns, `f32` | 2.90 | 2.54 | 2.31 |
+| Indexed CSC, 96 columns, `f64` | 4.90 | 4.32 | 3.66 |
+| Dense rectangle, 4,096 × 160, `f64` | 12.26 | 8.65 | 6.70 |
+
+Native nalgebra took 6.94 ms. For the 96-column indexed fixture, packing the
+entire selection and multiplying with ndarray took 1.89 ms for dense `f64` and
+1.56 ms for dense `f32`. That comparison includes preparing the two full-size
+buffers.
+
+With `RUSTFLAGS="-C target-cpu=native"`, the 96-column dense `f64` case improved
+from 3.10 to 2.65 ms. The same `f32` case took 2.37 ms originally and 2.80 ms
+with four-row grouping. Compiling for AVX-512 selects the single-row loop for
+`f32`, which took 2.36 ms.

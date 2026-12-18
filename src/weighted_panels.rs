@@ -161,6 +161,7 @@ impl<F: Scalar> WeightedGramWorkspace<F> {
         let nj = (ncols - j).min(TILE);
         let nk = (ncols - k).min(TILE);
         block.fill(F::zero());
+        let mut panel_weights = [F::zero(); TILE];
         for i in (0..nrows).step_by(TILE) {
             let nr = (nrows - i).min(TILE);
             left.read(i..i + nr, j..j + nj, read)?;
@@ -168,17 +169,17 @@ impl<F: Scalar> WeightedGramWorkspace<F> {
                 right.read(i..i + nr, k..k + nk, read)?;
             }
             let rhs = if j == k { &*left } else { &*right };
-            for r in 0..nr {
-                let weight = weights.get(i + r);
-                for a in 0..nj {
-                    let weighted = left.get(r, a) * weight;
-                    let first = if j == k { a } else { 0 };
-                    for b in first..nk {
-                        let sum = &mut block[a * TILE + b];
-                        *sum = *sum + weighted * rhs.get(r, b);
-                    }
-                }
+            for (r, weight) in panel_weights[..nr].iter_mut().enumerate() {
+                *weight = weights.get(i + r);
             }
+            crate::dense_kernels::accumulate_gram_panel(
+                &left.values,
+                &rhs.values,
+                block,
+                &panel_weights[..nr],
+                (nj, nk),
+                j == k,
+            );
         }
         Ok(())
     }

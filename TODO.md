@@ -358,11 +358,11 @@ normalization, norm, and product workloads used by clustlasso-cd.
   [SIMD centered product benchmarks](benches/dense_products/README.md#simd-centered-products)
   for comparisons against native GEMV and GEMM on each layout.
 
-- [ ] Assess vectorized weighted Gram panel accumulation, particularly the
-  generic tiles used by indexed and rectangular products. Compare packed
-  multiply-add loops with the existing native Gram paths and compiler-generated
-  SIMD. Preserve signed weights, direct centering, and bounded scratch per
-  worker. See the [weighted Gram benchmarks](benches/weighted_gram.md).
+- [x] Vectorize the shared weighted Gram panels used by indexed and rectangular
+  products. Group four rows to reuse the accumulators, and dispatch to AVX2
+  for sufficiently wide panels. Preserve signed weights, direct centering, and
+  accumulation order. See [weighted Gram panel SIMD](benches/weighted_gram.md#weighted-gram-panel-simd)
+  for portable, native, and backend GEMM comparisons.
 
 - [ ] Profile normalization fitting and eager conversion for remaining SIMD
   opportunities. Evaluate means, centered variance, L1 and L2 norms, extrema,

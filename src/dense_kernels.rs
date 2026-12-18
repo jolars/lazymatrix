@@ -3,6 +3,8 @@
 use crate::Scalar;
 
 pub(crate) mod dispatch;
+mod gram;
+pub(crate) use gram::accumulate_gram_panel;
 mod reductions;
 pub(crate) use reductions::{centered_sum, centered_sum_squares, ordered_dot, sum, sum_squares};
 mod updates;
