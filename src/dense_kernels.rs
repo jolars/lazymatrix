@@ -290,7 +290,7 @@ mod tests {
         #[cfg(target_arch = "x86_64")]
         let use_fma = Dispatch::Auto.supports(super::InstructionSet::Avx2Fma);
         #[cfg(not(target_arch = "x86_64"))]
-        let use_fma = false;
+        let use_fma = cfg!(all(target_arch = "aarch64", target_feature = "neon"));
         for len in [31, 32, 33] {
             let (left, right) = (&left[..len], &right[..len]);
             assert_eq!(dot_with_dispatch(left, right, Dispatch::Portable), 0.0);
@@ -799,6 +799,8 @@ mod tests {
             // SAFETY: Runtime detection checked both target features.
             assert!(!unsafe { super::dot_avx2(&left, &right) }.is_finite());
         }
+        #[cfg(all(target_arch = "aarch64", target_feature = "neon"))]
+        assert!(!super::dot_fused(&left, &right).is_finite());
         for dispatch in [Dispatch::Auto, Dispatch::Portable] {
             assert_eq!(dot_with_dispatch(&left, &right, dispatch), 0.0);
         }
