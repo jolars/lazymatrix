@@ -370,6 +370,10 @@ normalization, norm, and product workloads used by clustlasso-cd.
   ordered-chain stages. Preserve exact finite constants, scale and nonfinite
   semantics, and bounded workspace. Apply successful kernels to already-decoded
   Zarr chunks where computation is a significant part of scan time.
+  - [x] Profile dense ndarray fitting and eager conversion in both layouts.
+    Vectorize row-major column means and centered sums of squares, and traverse
+    large row-major rectangles by row. See the
+    [dense normalization profiles](benches/dense_normalization.md).
 
 - [ ] Evaluate indirect access after contiguous kernels. Compare scalar
   traversal, SIMD gathers, contiguous index runs, and bounded packing for

@@ -1009,6 +1009,57 @@ macro_rules! backend_suite {
                 assert_eq!(matrix.col_ranges().unwrap(), vec![f64::INFINITY; 2]);
             }
 
+            #[test]
+            fn row_major_column_statistics_match_column_order() {
+                let entry = |(i, j)| match j {
+                    0 => f64::MAX,
+                    1 => -0.0,
+                    2 => f64::INFINITY,
+                    3 if i == 2 => f64::NAN,
+                    _ => 1e12 + ((13 * i + 3 * j) % 17) as f64,
+                };
+                let row_major = Array2::from_shape_fn((37, 19), entry);
+                let column_major = Array2::from_shape_fn((37, 19).f(), entry);
+                for (actual, expected) in [
+                    (
+                        row_major.col_means().unwrap(),
+                        column_major.col_means().unwrap(),
+                    ),
+                    (
+                        row_major.col_sds(1).unwrap(),
+                        column_major.col_sds(1).unwrap(),
+                    ),
+                ] {
+                    for (actual, expected) in actual.into_iter().zip(expected) {
+                        if expected.is_nan() {
+                            assert!(actual.is_nan());
+                        } else {
+                            assert_eq!(actual.to_bits(), expected.to_bits());
+                        }
+                    }
+                }
+            }
+
+            #[test]
+            fn large_row_major_traversal_keeps_coordinates_in_reversed_views() {
+                use lazymatrix::MatrixTraversal;
+
+                let source = Array2::from_shape_fn((264, 133), |(i, j)| (i * 133 + j) as f64);
+                let source = source.slice(s![..;-1, ..;-1]);
+                let (rows, cols) = (2..262, 3..131);
+                let mut visited = 0;
+                source
+                    .for_each_entry(rows.clone(), cols.clone(), |i, j, value| {
+                        let row = rows.start + visited / cols.len();
+                        let column = cols.start + visited % cols.len();
+                        assert_eq!((i, j), (row, column));
+                        assert_eq!(value, source[(i, j)]);
+                        visited += 1;
+                    })
+                    .unwrap();
+                assert_eq!(visited, rows.len() * cols.len());
+            }
+
             $extra!();
         }
     };

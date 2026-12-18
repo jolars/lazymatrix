@@ -303,9 +303,24 @@ where
         &self,
         rows: std::ops::Range<usize>,
         columns: std::ops::Range<usize>,
-        visit: impl FnMut(usize, usize, F),
+        mut visit: impl FnMut(usize, usize, F),
     ) -> Result<(), Self::Error> {
-        self.dense_for_each_entry(rows, columns, visit)
+        // The row iterator pays off once a column-wise scan no longer fits
+        // comfortably in cache.
+        if rows.len().saturating_mul(columns.len()) < 32 * 1024
+            || self.strides()[1].unsigned_abs() > self.strides()[0].unsigned_abs()
+        {
+            return self.dense_for_each_entry(rows, columns, visit);
+        }
+        crate::traits::validate_traversal(self, &rows, &columns);
+        let (row_start, column_start) = (rows.start, columns.start);
+        let rectangle = self.slice(ndarray::s![rows, columns]);
+        for (i, row) in rectangle.rows().into_iter().enumerate() {
+            for (j, &value) in row.iter().enumerate() {
+                visit(row_start + i, column_start + j, value);
+            }
+        }
+        Ok(())
     }
 }
 
@@ -565,6 +580,34 @@ where
                 return Ok(means);
             }
         }
+        if let Some(values) = self
+            .as_slice()
+            .filter(|values| !values.is_empty() && self.ncols() >= 16)
+        {
+            let cols = self.ncols();
+            let first = &values[..cols];
+            let mut sums = vec![std::iter::empty::<F>().sum::<F>(); cols];
+            let mut constant = vec![true; cols];
+            // Independent column accumulators allow SIMD while preserving
+            // the sequence of additions within each column.
+            for row in values.chunks_exact(cols) {
+                for (sum, &value) in sums.iter_mut().zip(row) {
+                    *sum = *sum + value;
+                }
+                for ((constant, &value), &first) in constant.iter_mut().zip(row).zip(first) {
+                    *constant &= value == first;
+                }
+            }
+            let n = F::from_usize(self.nrows()).unwrap();
+            for ((sum, &first), constant) in sums.iter_mut().zip(first).zip(constant) {
+                *sum = if constant && first.is_finite() {
+                    F::zero() + first
+                } else {
+                    *sum / n
+                };
+            }
+            return Ok(sums);
+        }
         Ok(crate::backends::support::collect_columns(
             self.ncols(),
             |j| crate::column_stats::entry_mean(self.column(j).iter().copied(), self.nrows()),
@@ -574,6 +617,22 @@ where
     fn col_sds(&self, df: usize) -> Result<Vec<F>, Self::Error> {
         let centers = self.col_means()?;
         let n = crate::normalization::sd_divisor::<F>(self.nrows(), df);
+        if let Some(values) = self
+            .as_slice()
+            .filter(|values| !values.is_empty() && self.ncols() >= 16)
+        {
+            let mut sums = vec![std::iter::empty::<F>().sum::<F>(); self.ncols()];
+            for row in values.chunks_exact(self.ncols()) {
+                for ((sum, &value), &center) in sums.iter_mut().zip(row).zip(&centers) {
+                    let deviation = value - center;
+                    *sum = *sum + deviation * deviation;
+                }
+            }
+            for sum in &mut sums {
+                *sum = (*sum / n).sqrt();
+            }
+            return Ok(sums);
+        }
         let data = self.view();
         Ok(collect_dense_columns(self.nrows(), self.ncols(), |j| {
             (data

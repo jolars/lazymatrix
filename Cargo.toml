@@ -356,3 +356,8 @@ required-features = ["zarrs_all"]
 name = "bilinear_forms"
 harness = false
 required-features = ["ndarray_v0_17", "sprs_v0_11", "parallel"]
+
+[[bench]]
+name = "dense_normalization"
+harness = false
+required-features = ["ndarray_all"]

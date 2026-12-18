@@ -271,3 +271,27 @@ With `RUSTFLAGS="-C target-cpu=native"`, the 96-column dense `f64` case improved
 from 3.10 to 2.65 ms. The same `f32` case took 2.37 ms originally and 2.80 ms
 with four-row grouping. Compiling for AVX-512 selects the single-row loop for
 `f32`, which took 2.36 ms.
+
+## Complete Shrinkage fit
+
+The [consumer fixture](weighted_gram/shrinkage.rs) fits a Gaussian clustered
+lasso at Shrinkage `70cdd62`, using its native Gram opt-in, a 4,096 × 160
+column-major design, and a stopping tolerance of `1e-8`. Build the fixture as
+the main program in two isolated Cargo crates with dependencies on that
+Shrinkage checkout (feature `ndarray_v0_17`), ndarray 0.17.2, rand 0.10.5, and
+rand_chacha 0.10.0. Use a `[patch.crates-io]` entry for `lazymatrix` pointing
+to snapshots of `e77e324` and `60bf2e6`, respectively.
+
+Both release builds used Rust 1.100.1 and CPU 11 on the Ryzen 7 8700G. Four
+processes per build ran one warmup and five timed fits each. The order alternated
+between baseline first and candidate first. Baseline median time was 26.92 ms
+(range 26.54–27.75 ms), and candidate median time was 26.83 ms (range
+26.74–27.41 ms). Both builds produced the same coefficient fingerprint and
+objective, converged in 10 iterations and eight coordinate sweeps, and reported
+a stopping value of `3.55e-15`.
+
+The timing difference is within run-to-run variation. Shrinkage's native
+full-design path calls ndarray's weighted Gram kernel, which uses GEMM.
+Its restricted Gram path uses its own column pair loop. The indexed and
+rectangular panels measured above would require a change in the consumer's
+Gram assembly to affect these fits.
