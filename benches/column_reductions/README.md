@@ -224,6 +224,81 @@ rand_chacha 0.10, and `[patch.crates-io]` pointing to each LazyMatrix checkout.
 Use `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1` and the same dependency lockfile,
 compiler flags, and CPU affinity for both builds.
 
+## Vector and single-column SIMD reductions
+
+The shared dense reductions use AVX2 for contiguous `f64` vector sums, centered
+column sums, and squared norms of at least 64 elements. Arithmetic-preserving
+vector dots specialize lengths 64 through 8,192. All of these paths use the
+existing eight-accumulator tree, including separate multiplication and addition.
+The generic and native builds use the appropriate portable reduction for other
+lengths and scalar types. Faer and nalgebra use their native L2 norm algorithms;
+core and ndarray norms take the square root of the sum of squares.
+
+The `RawColumn::centered_sum` hook permits a direct centered reduction in
+memory order. Ndarray and faer use their existing reversed unit-stride column
+borrowing helpers for this hook. The ndarray vector sum and norm also use
+memory order, and two reversed unit-stride ndarray vectors can be dotted
+against one another in memory order. Logical slice borrowing and products with
+a single reversed operand still follow logical indices. The reductions avoid
+allocations and preserve direct subtraction of the column center before
+accumulating or squaring.
+
+The [dense reduction probe](../dense_reductions.rs) compares baseline `8d51866`
+with the candidate on CPU 2 of a Ryzen 7 8700G, using Rust 1.100.1, ndarray
+0.17.2, release optimization, and one codegen unit. Each sample visits about
+eight million entries per case, with a minimum of four passes and a cap of
+500,000 repetitions for vector reductions. Independent sequential references
+check every public operation before timing. The
+[raw observations](dense_reduction_dispatch_samples.csv) contain eight
+interleaved timing pairs for generic x86-64 and six for native compilation.
+
+The table reports median nanoseconds per reduction for 536-element inputs
+and cache-resident columns with the generic compiler target.
+
+| Operation | Baseline | Candidate | Paired time change |
+| --- | ---: | ---: | ---: |
+| Core vector sum | 38.07 | 27.11 | -28.7% |
+| Core vector dot | 54.14 | 37.18 | -31.3% |
+| Core vector L2 norm | 47.41 | 35.05 | -26.0% |
+| Centered column sum | 73.78 | 54.58 | -25.9% |
+| Centered column squared norm | 75.67 | 58.96 | -22.0% |
+| Reversed ndarray vector sum | 279.93 | 27.20 | -90.3% |
+| Two reversed ndarray vectors, dot | 390.21 | 38.82 | -90.0% |
+| Reversed ndarray vector L2 norm | 289.59 | 36.65 | -87.4% |
+| Reversed centered column sum | 290.32 | 54.62 | -81.2% |
+
+Across 536 × 17,322 columns, the centered sum and centered squared norm take
+11.6% and 14.5% less time. An initial trial of AVX2 raw column sums took 19.3%
+less time with cache-resident columns but 9% more time in this streaming case.
+The same trial specialized long vector dots and took 16–20% more time at
+262,144 elements. The [trial observations](dense_reduction_dispatch_trials.csv)
+record these cases. Raw column sums retain the portable kernel, and the vector
+dot cutoff favors cache-resident inputs. The final raw sums on the wide design
+and forward dots of length 262,144 are within 3% of baseline with generic
+compilation. Short ndarray slice dots add up to about
+1.6 ns of overhead. Native compilation has similar times for existing
+contiguous paths and large gains for the new reversed-view paths.
+
+The existing [clustered-lasso and IRLS consumer probe](updates_and_irls.rs)
+uses Shrinkage revision `70cdd62`. Across 15 interleaved pairs the objectives,
+iteration counts, and coordinate sweep counts agree exactly, and all fits pass
+the independent proximal-mapping and KKT checks. The median time changes for
+clustered lasso and IRLS range from -0.2% to +0.2%, within timing variability.
+The [consumer samples](vector_reduction_fit_samples.csv) retain all elapsed
+times and quality checks.
+
+Build the [dense reduction probe](../dense_reductions.rs) against each revision
+with the same benchmark source, Rust version, lockfile, and CPU affinity.
+
+```sh
+CARGO_PROFILE_BENCH_CODEGEN_UNITS=1 RUSTFLAGS='-C target-cpu=x86-64' \
+  cargo bench --locked --no-default-features --features ndarray_v0_17 \
+    --bench dense_reductions --no-run
+```
+
+For native comparisons use `-C target-cpu=native`. The consumer uses the same
+build procedure as in the preceding section.
+
 ## Cached column dot gap against native faer
 
 The measurements below use columns with nonzero centers. Native faer uses wider

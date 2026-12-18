@@ -2705,7 +2705,7 @@ fn reusable_output_parity<M, V>(
 pub fn run_vector_reductions_suite<F, V>(to_vector: impl Fn(&[F]) -> V)
 where
     F: lazymatrix::Scalar + approx::RelativeEq<Epsilon = F>,
-    V: DotProduct<F> + DotSlice<F> + L2Norm<F> + SumEntries<F>,
+    V: DotProduct<F> + DotSlice<F> + L2Norm<F> + SumEntries<F> + VectorView<F>,
 {
     let epsilon = F::epsilon() * F::from_u32(128).unwrap();
     let check = |actual: F, expected: F| {
@@ -2736,6 +2736,7 @@ where
         check(vector.dot(&other), expected_dot);
         check(vector.dot_slice(&coefficients), expected_dot);
         check(vector.sum_entries(), values.iter().copied().sum());
+        check(vector.sum(), values.iter().copied().sum());
         check(
             vector.norm_l2(),
             values.iter().map(|&v| v * v).sum::<F>().sqrt(),
@@ -3443,6 +3444,11 @@ pub fn run_reversed_column_reductions_suite<F, M, V>(
         |values| {
             let matrix = build(values);
             let column = matrix.raw_column(0);
+            assert!(
+                column.centered_sum(F::zero()).is_some(),
+                "length {}",
+                values.len()
+            );
             assert!(
                 column.centered_sum_squares(F::zero()).is_some(),
                 "length {}",

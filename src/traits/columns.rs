@@ -45,6 +45,16 @@ pub trait RawColumn<F: Scalar> {
         sum
     }
 
+    /// Optionally sum `value - center` over the complete raw column.
+    /// A specialization must subtract the center before accumulation, include
+    /// implicit zeros, and take O(nnz) time with constant workspace.
+    /// Reduction order may follow storage order. The default borrows a dense
+    /// logical slice when available and otherwise returns `None`.
+    fn centered_sum(&self, center: F) -> Option<F> {
+        self.dense_values()
+            .map(|values| crate::dense_kernels::centered_sum(values, center))
+    }
+
     /// Optionally reduce `(value - center)^2` over the complete raw column.
     ///
     /// Subtract `center` before squaring each logical value. Include implicit
@@ -57,7 +67,7 @@ pub trait RawColumn<F: Scalar> {
     /// This hook does not change the logical-order contract of borrowed slices.
     fn centered_sum_squares(&self, center: F) -> Option<F> {
         self.dense_values()
-            .map(|values| crate::reductions::centered_sum_squares(values, center))
+            .map(|values| crate::dense_kernels::centered_sum_squares(values, center))
     }
 
     /// Add `raw_multiplier * raw_column + offset` to a dense destination.

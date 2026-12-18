@@ -316,20 +316,21 @@ normalization, norm, and product workloads used by clustlasso-cd.
   See the [weighted summary and IRLS
   benchmarks](benches/column_reductions/README.md#centered-updates-and-weighted-column-statistics).
 
-- [ ] Evaluate SIMD for contiguous raw and centered sums, centered sums of
+- [x] Evaluate SIMD for contiguous raw and centered sums, centered sums of
   squares, and the vector dots and norms that still use portable reductions.
-  Reuse successful kernels through the existing column and vector traits.
-  Include reversed unit-stride views where memory-order reductions are valid,
-  and preserve backend norm algorithms that protect against overflow and
-  underflow. See the [vector reduction
-  benchmarks](benches/column_reductions/README.md#remaining-solver-facing-vector-reductions).
+  Add arithmetic-preserving AVX2 vector reductions and centered column sums
+  and squared norms. Use memory-order reductions for reversed unit-stride
+  views where valid. Raw column sums and long vector dots use the portable
+  reductions based on the streaming measurements. Preserve native scaled norms.
+  See the [vector and single-column
+  benchmarks](benches/column_reductions/README.md#vector-and-single-column-simd-reductions).
 
 - [ ] Tune dense-kernel dispatch and extend measured specializations to `f32`.
   Use the existing short-column and native-build comparisons to select
-  operation-specific length cutoffs. Revisit short weighted dots and scaled
-  sums, unchecked updates on wide streaming designs, and compiler-dependent
-  vectorization of weighted summaries. Retain the generic `Scalar` paths and
-  support arbitrary slice alignment and tails.
+  operation-specific length cutoffs. Revisit short slice dots, weighted dots,
+  and scaled sums, unchecked updates on wide streaming designs, and
+  compiler-dependent vectorization of weighted summaries. Retain the generic
+  `Scalar` paths and support arbitrary slice alignment and tails.
 
 - [ ] Evaluate AArch64 NEON implementations of the profitable dense kernels.
   Exercise the specialized and portable paths on ARM64 hardware using the

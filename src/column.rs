@@ -173,11 +173,11 @@ impl<C: RawColumn<F>, F: Scalar> LazyColumn<C, F> {
     ///
     /// This takes O(nnz) time and does not materialize the column. Dense
     /// columns subtract the center before summing and scale the result.
+    /// Reduction order can depend on the layout and CPU features.
     pub fn sum(&self) -> F {
         if self.centers_entries_directly() {
-            if let Some(column) = self.raw.dense_values() {
-                return crate::reductions::sum_map(column, |value| value - self.center)
-                    / self.scale;
+            if let Some(sum) = self.raw.centered_sum(self.center) {
+                return sum / self.scale;
             }
             let mut sum = F::zero();
             self.raw
@@ -297,7 +297,7 @@ impl<C: RawColumn<F>, F: Scalar> LazyColumn<C, F> {
     {
         self.weighted_dot_impl(vector, weights, || {
             match (vector.contiguous_values(), weights.contiguous_values()) {
-                (Some(vector), Some(weights)) => crate::reductions::dot(vector, weights),
+                (Some(vector), Some(weights)) => crate::dense_kernels::ordered_dot(vector, weights),
                 _ => (0..self.len())
                     .map(|i| vector.get(i) * weights.get(i))
                     .sum(),

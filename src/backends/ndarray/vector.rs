@@ -25,6 +25,13 @@ where
     fn contiguous_values(&self) -> Option<&[F]> {
         self.as_slice()
     }
+
+    fn sum(&self) -> F {
+        if let Some(values) = column_reduction_values(self) {
+            return crate::dense_kernels::sum(values);
+        }
+        self.iter().copied().sum()
+    }
 }
 
 impl<F, S> VectorViewMut<F> for ArrayBase<S, Ix1>
@@ -88,9 +95,14 @@ where
         self.iter().fold(F::zero(), |sum, &value| sum + value)
     }
 
+    fn centered_sum(&self, center: F) -> Option<F> {
+        column_reduction_values(self)
+            .map(|values| crate::dense_kernels::centered_sum(values, center))
+    }
+
     fn centered_sum_squares(&self, center: F) -> Option<F> {
         column_reduction_values(self)
-            .map(|values| crate::reductions::centered_sum_squares(values, center))
+            .map(|values| crate::dense_kernels::centered_sum_squares(values, center))
     }
 
     fn stored_len(&self) -> usize {
@@ -151,7 +163,15 @@ where
     fn dot(&self, other: &Self) -> F {
         assert_eq!(self.shape(), other.shape(), "dot: length mismatch");
         if let (Some(left), Some(right)) = (self.as_slice(), other.as_slice()) {
-            return crate::reductions::dot(left, right);
+            return crate::dense_kernels::ordered_dot(left, right);
+        }
+        // A pair of reversed unit-stride vectors matches in memory order.
+        if self.strides()[0] == -1 && other.strides()[0] == -1 {
+            if let (Some(left), Some(right)) =
+                (self.as_slice_memory_order(), other.as_slice_memory_order())
+            {
+                return crate::dense_kernels::ordered_dot(left, right);
+            }
         }
         self.iter().zip(other.iter()).map(|(&a, &b)| a * b).sum()
     }
@@ -163,8 +183,8 @@ where
     S: Data<Elem = F>,
 {
     fn norm_l2(&self) -> F {
-        if let Some(values) = self.as_slice() {
-            return crate::reductions::sum_map(values, |value| value * value).sqrt();
+        if let Some(values) = column_reduction_values(self) {
+            return crate::dense_kernels::sum_squares(values).sqrt();
         }
         self.iter().map(|&value| value * value).sum::<F>().sqrt()
     }
@@ -224,7 +244,7 @@ where
     fn dot_slice(&self, coeffs: &[F]) -> F {
         assert_eq!(self.shape()[0], coeffs.len(), "dot_slice: length mismatch");
         if let Some(values) = self.as_slice() {
-            return crate::reductions::dot(values, coeffs);
+            return crate::dense_kernels::ordered_dot(values, coeffs);
         }
         self.iter()
             .zip(coeffs)
@@ -251,10 +271,7 @@ where
     S: Data<Elem = F>,
 {
     fn sum_entries(&self) -> F {
-        if let Some(values) = self.as_slice() {
-            return crate::reductions::sum(values);
-        }
-        self.iter().copied().sum()
+        VectorView::sum(self)
     }
 }
 

@@ -3,6 +3,8 @@
 use crate::Scalar;
 
 mod dispatch;
+mod reductions;
+pub(crate) use reductions::{centered_sum, centered_sum_squares, ordered_dot, sum, sum_squares};
 mod updates;
 mod weighted;
 
@@ -538,6 +540,73 @@ mod tests {
                         .1;
                         assert_same_reduction(norm, expected.1);
                     }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn single_operand_reductions_preserve_portable_arithmetic() {
+        let mut rng = ChaCha8Rng::seed_from_u64(582);
+        let mut values: Vec<f64> = (0..259).map(|_| rng.random_range(-1.0..1.0)).collect();
+        for exceptional in [false, true] {
+            if exceptional {
+                values[2] = f64::MAX;
+                values[32] = -f64::MAX;
+                values[64] = f64::NAN;
+                values[66] = -0.0;
+                values[129] = f64::MIN_POSITIVE;
+            }
+            for len in (0..=73).chain([127, 128, 129, 257]) {
+                let values = &values[1..1 + len];
+                for center in [0.375, -0.0, f64::MAX, f64::INFINITY, f64::NAN] {
+                    for dispatch in [Dispatch::Auto, Dispatch::Portable] {
+                        use super::reductions::sum_with_dispatch;
+                        assert_same_reduction(
+                            sum_with_dispatch::<f64, false, false>(values, center, dispatch),
+                            crate::reductions::sum(values),
+                        );
+                        assert_same_reduction(
+                            sum_with_dispatch::<f64, true, false>(values, center, dispatch),
+                            crate::reductions::sum_map(values, |x| x - center),
+                        );
+                        assert_same_reduction(
+                            sum_with_dispatch::<f64, false, true>(values, center, dispatch),
+                            crate::reductions::sum_map(values, |x| x * x),
+                        );
+                        assert_same_reduction(
+                            sum_with_dispatch::<f64, true, true>(values, center, dispatch),
+                            crate::reductions::centered_sum_squares(values, center),
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn ordered_vector_dot_preserves_portable_products_and_tails() {
+        let mut rng = ChaCha8Rng::seed_from_u64(329);
+        let mut left: Vec<f64> = (0..8195).map(|_| rng.random_range(-1.0..1.0)).collect();
+        let mut right: Vec<f64> = (0..8196).map(|_| rng.random_range(-1.0..1.0)).collect();
+        for exceptional in [false, true] {
+            if exceptional {
+                left[2] = f64::MAX;
+                right[3] = 2.0;
+                left[31] = -f64::MAX;
+                right[32] = 2.0;
+                left[65] = f64::INFINITY;
+                right[66] = 0.0;
+            }
+            for len in (0..=73).chain([127, 128, 129, 257, 8191, 8192, 8193]) {
+                let left = &left[1..1 + len];
+                let right = &right[2..2 + len];
+                let expected = crate::reductions::dot(left, right);
+                for dispatch in [Dispatch::Auto, Dispatch::Portable] {
+                    assert_same_reduction(
+                        super::reductions::ordered_dot_with_dispatch(left, right, dispatch),
+                        expected,
+                    );
                 }
             }
         }

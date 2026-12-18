@@ -1176,6 +1176,8 @@ macro_rules! backend_suite {
                 let strided_vector = rows.row(0).transpose();
                 for input in [reversed_vector, strided_vector] {
                     assert!(input.contiguous_values().is_none());
+                    let expected: f64 = (0..input.nrows()).map(|i| input[i]).sum();
+                    assert_eq!(VectorView::sum(&input), expected);
                 }
                 for matrix in [contiguous, reversed, transposed] {
                     let raw: Vec<_> = (0..33).map(|i| matrix[(i, 0)]).collect();

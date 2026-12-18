@@ -51,6 +51,13 @@ impl<F: Scalar> VectorView<F> for ColRef<'_, F> {
     fn contiguous_values(&self) -> Option<&[F]> {
         self.try_as_col_major().map(|column| column.as_slice())
     }
+
+    fn sum(&self) -> F {
+        if let Some(values) = column_reduction_values(*self) {
+            return crate::dense_kernels::sum(values);
+        }
+        (0..self.nrows()).map(|i| self[i]).sum()
+    }
 }
 
 impl<F: Scalar> VectorView<F> for ColMut<'_, F> {
@@ -66,6 +73,10 @@ impl<F: Scalar> VectorView<F> for ColMut<'_, F> {
         self.as_ref()
             .try_as_col_major()
             .map(|column| column.as_slice())
+    }
+
+    fn sum(&self) -> F {
+        VectorView::sum(&self.as_ref())
     }
 }
 
@@ -117,9 +128,14 @@ impl<F: Scalar> RawColumn<F> for ColRef<'_, F> {
         (0..self.nrows()).fold(F::zero(), |sum, row| sum + self[row])
     }
 
+    fn centered_sum(&self, center: F) -> Option<F> {
+        column_reduction_values(*self)
+            .map(|values| crate::dense_kernels::centered_sum(values, center))
+    }
+
     fn centered_sum_squares(&self, center: F) -> Option<F> {
         column_reduction_values(*self)
-            .map(|values| crate::reductions::centered_sum_squares(values, center))
+            .map(|values| crate::dense_kernels::centered_sum_squares(values, center))
     }
 
     fn for_each_stored(&self, mut f: impl FnMut(usize, F)) {

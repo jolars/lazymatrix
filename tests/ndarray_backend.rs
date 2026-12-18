@@ -572,6 +572,14 @@ macro_rules! backend_suite {
                     common::run_vector_reductions_suite::<f32, _>(|v| strided(v, stride));
                     common::run_vector_reductions_suite::<f64, _>(|v| strided(v, stride));
                 }
+                let x = Array1::from_iter((0..129).map(|i| i as f64 / 8.0));
+                let y = Array1::from_iter((0..129).map(|i| (i % 7) as f64 / 16.0));
+                let xr = x.slice(s![..;-1]);
+                let yr = y.slice(s![..;-1]);
+                for (left, right) in [(xr, y.view()), (x.view(), yr), (xr, yr)] {
+                    let expected: f64 = left.iter().zip(right.iter()).map(|(&a, &b)| a * b).sum();
+                    assert_eq!(lazymatrix::DotProduct::dot(&left, &right), expected);
+                }
             }
 
             #[test]

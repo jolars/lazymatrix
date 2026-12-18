@@ -27,7 +27,7 @@ pub trait VectorView<F: Scalar> {
     /// overflow may differ between contiguous and indexed implementations.
     fn sum(&self) -> F {
         if let Some(values) = self.contiguous_values() {
-            return crate::reductions::sum(values);
+            return crate::dense_kernels::sum(values);
         }
         (0..self.len()).map(|i| self.get(i)).sum()
     }
@@ -233,7 +233,7 @@ impl<F: Scalar> DotProduct<F> for Vec<F> {
 
 impl<F: Scalar> L2Norm<F> for Vec<F> {
     fn norm_l2(&self) -> F {
-        crate::reductions::sum_map(self, |value| value * value).sqrt()
+        crate::dense_kernels::sum_squares(self).sqrt()
     }
 }
 
@@ -270,7 +270,7 @@ impl<F: Scalar> ElemDivAssign<F> for Vec<F> {
 impl<F: Scalar> DotSlice<F> for Vec<F> {
     fn dot_slice(&self, coeffs: &[F]) -> F {
         assert_eq!(self.len(), coeffs.len(), "dot_slice: length mismatch");
-        crate::reductions::dot(self, coeffs)
+        crate::dense_kernels::ordered_dot(self, coeffs)
     }
 }
 
@@ -284,7 +284,7 @@ impl<F: Scalar> SubScalarAssign<F> for Vec<F> {
 
 impl<F: Scalar> SumEntries<F> for Vec<F> {
     fn sum_entries(&self) -> F {
-        crate::reductions::sum(self)
+        crate::dense_kernels::sum(self)
     }
 }
 
