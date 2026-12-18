@@ -159,6 +159,7 @@ fn centered_product<F, N, S, X, Y>(
                     &data,
                     alpha,
                     || input.iter().copied(),
+                    Some(input),
                     beta,
                     Some(centers),
                     scales,
@@ -169,6 +170,7 @@ fn centered_product<F, N, S, X, Y>(
                     &data,
                     alpha,
                     || x.iter().copied(),
+                    None,
                     beta,
                     Some(centers),
                     scales,
@@ -221,6 +223,31 @@ fn centered_product<F, N, S, X, Y>(
         if parallel {
             return;
         }
+    }
+    #[cfg(target_arch = "x86_64")]
+    if transpose
+        && matrix.strides()[0] == 1
+        && crate::dense_products::try_contiguous_transpose(
+            matrix, centers, scales, alpha, x, beta, out,
+        )
+    {
+        return;
+    }
+    #[cfg(target_arch = "x86_64")]
+    if !transpose
+        && matrix.strides()[1] == 1
+        && crate::dense_products::try_contiguous_rows(
+            (rows, cols),
+            |i| matrix.row(i).to_slice().unwrap(),
+            centers,
+            scales,
+            alpha,
+            x,
+            beta,
+            out,
+        )
+    {
+        return;
     }
     if transpose {
         crate::dense_products::transpose(

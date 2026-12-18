@@ -2,7 +2,7 @@
 
 use crate::Scalar;
 
-mod dispatch;
+pub(crate) mod dispatch;
 mod reductions;
 pub(crate) use reductions::{centered_sum, centered_sum_squares, ordered_dot, sum, sum_squares};
 mod updates;

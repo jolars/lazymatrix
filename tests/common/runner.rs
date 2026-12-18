@@ -1685,6 +1685,33 @@ pub fn run_dense_centered_product_suite<M, V>(
         &[1.0; 2],
         &to_v,
     );
+
+    // Independent lane accumulators would overflow before the alternating
+    // large terms cancel in the ordered product.
+    let value = |i, j| match (i + j) % 16 {
+        0 => f64::MAX,
+        8 => -f64::MAX,
+        _ => 0.0,
+    };
+    let tm = TestMatrix {
+        nrows: 32,
+        ncols: 32,
+        dense: (0..32)
+            .map(|i| (0..32).map(|j| value(i, j)).collect())
+            .collect(),
+        triplets: (0..32)
+            .flat_map(|i| (0..32).map(move |j| (i, j, value(i, j))))
+            .collect(),
+    };
+    check_dense_centered_products(
+        &build(&tm),
+        &tm.dense,
+        vec![0.0; 32],
+        Some(vec![1.0; 32]),
+        &[1.0; 32],
+        &[1.0; 32],
+        &to_v,
+    );
 }
 
 pub fn run_dense_centered_f32_suite<M, V>(
@@ -1752,6 +1779,26 @@ pub fn run_dense_centered_f32_suite<M, V>(
             &to_v,
         );
     }
+    let dense: Vec<Vec<f32>> = (0..32)
+        .map(|i| {
+            (0..32)
+                .map(|j| match (i + j) % 16 {
+                    0 => f32::MAX,
+                    8 => -f32::MAX,
+                    _ => 0.0,
+                })
+                .collect()
+        })
+        .collect();
+    check_dense_centered_products(
+        &build(&dense),
+        &dense,
+        vec![0.0; 32],
+        Some(vec![1.0; 32]),
+        &[1.0; 32],
+        &[1.0; 32],
+        &to_v,
+    );
 }
 
 pub fn check_dense_centered_products<M, V, F>(

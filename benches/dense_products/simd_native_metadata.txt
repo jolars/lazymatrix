@@ -1,0 +1,195 @@
+baseline_revision=b9e5ab8ff776734372655ad8641f9170e22abbf5
+benchmark=dense_product_simd
+features=ndarray_v0_17
+candidate_revision=b9e5ab8ff776734372655ad8641f9170e22abbf5
+candidate_status= M Cargo.toml
+ M scripts/bench-dense-dispatch.sh
+ M src/backends/faer/dense.rs
+ M src/backends/nalgebra/dense.rs
+ M src/backends/ndarray/dense.rs
+ M src/dense_kernels.rs
+ M src/dense_kernels/dispatch.rs
+ M src/dense_products.rs
+ M src/matmat.rs
+ M tests/common/batched.rs
+ M tests/common/runner.rs
+?? benches/dense_product_simd.rs
+baseline_cpu=native
+candidate_cpu=native
+rustflags=
+codegen_units=1
+pinned_cpu=2
+blocks=4
+elements=2000000
+rayon_threads=
+rustc 1.100.1 (20ddd0171 2026-11-25)
+binary: rustc
+commit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf
+commit-date: 2026-11-25
+host: x86_64-unknown-linux-gnu
+release: 1.100.1
+LLVM version: 23.1.5
+cargo 1.100.1 (3acc79c0c 2026-11-05)
+Baseline target features:
+debug_assertions
+panic="unwind"
+target_abi=""
+target_arch="x86_64"
+target_endian="little"
+target_env="gnu"
+target_family="unix"
+target_feature="adx"
+target_feature="aes"
+target_feature="avx"
+target_feature="avx2"
+target_feature="avx512bf16"
+target_feature="avx512bitalg"
+target_feature="avx512bw"
+target_feature="avx512cd"
+target_feature="avx512dq"
+target_feature="avx512f"
+target_feature="avx512ifma"
+target_feature="avx512vbmi"
+target_feature="avx512vbmi2"
+target_feature="avx512vl"
+target_feature="avx512vnni"
+target_feature="avx512vpopcntdq"
+target_feature="bmi1"
+target_feature="bmi2"
+target_feature="cmpxchg16b"
+target_feature="f16c"
+target_feature="fma"
+target_feature="fxsr"
+target_feature="gfni"
+target_feature="lzcnt"
+target_feature="movbe"
+target_feature="pclmulqdq"
+target_feature="popcnt"
+target_feature="rdrand"
+target_feature="rdseed"
+target_feature="sha"
+target_feature="sse"
+target_feature="sse2"
+target_feature="sse3"
+target_feature="sse4.1"
+target_feature="sse4.2"
+target_feature="sse4a"
+target_feature="ssse3"
+target_feature="vaes"
+target_feature="vpclmulqdq"
+target_feature="xsave"
+target_feature="xsavec"
+target_feature="xsaveopt"
+target_feature="xsaves"
+target_has_atomic="16"
+target_has_atomic="32"
+target_has_atomic="64"
+target_has_atomic="8"
+target_has_atomic="ptr"
+target_has_atomic_primitive_alignment="16"
+target_has_atomic_primitive_alignment="32"
+target_has_atomic_primitive_alignment="64"
+target_has_atomic_primitive_alignment="8"
+target_has_atomic_primitive_alignment="ptr"
+target_os="linux"
+target_pointer_width="64"
+target_vendor="unknown"
+unix
+Candidate target features:
+debug_assertions
+panic="unwind"
+target_abi=""
+target_arch="x86_64"
+target_endian="little"
+target_env="gnu"
+target_family="unix"
+target_feature="adx"
+target_feature="aes"
+target_feature="avx"
+target_feature="avx2"
+target_feature="avx512bf16"
+target_feature="avx512bitalg"
+target_feature="avx512bw"
+target_feature="avx512cd"
+target_feature="avx512dq"
+target_feature="avx512f"
+target_feature="avx512ifma"
+target_feature="avx512vbmi"
+target_feature="avx512vbmi2"
+target_feature="avx512vl"
+target_feature="avx512vnni"
+target_feature="avx512vpopcntdq"
+target_feature="bmi1"
+target_feature="bmi2"
+target_feature="cmpxchg16b"
+target_feature="f16c"
+target_feature="fma"
+target_feature="fxsr"
+target_feature="gfni"
+target_feature="lzcnt"
+target_feature="movbe"
+target_feature="pclmulqdq"
+target_feature="popcnt"
+target_feature="rdrand"
+target_feature="rdseed"
+target_feature="sha"
+target_feature="sse"
+target_feature="sse2"
+target_feature="sse3"
+target_feature="sse4.1"
+target_feature="sse4.2"
+target_feature="sse4a"
+target_feature="ssse3"
+target_feature="vaes"
+target_feature="vpclmulqdq"
+target_feature="xsave"
+target_feature="xsavec"
+target_feature="xsaveopt"
+target_feature="xsaves"
+target_has_atomic="16"
+target_has_atomic="32"
+target_has_atomic="64"
+target_has_atomic="8"
+target_has_atomic="ptr"
+target_has_atomic_primitive_alignment="16"
+target_has_atomic_primitive_alignment="32"
+target_has_atomic_primitive_alignment="64"
+target_has_atomic_primitive_alignment="8"
+target_has_atomic_primitive_alignment="ptr"
+target_os="linux"
+target_pointer_width="64"
+target_vendor="unknown"
+unix
+processor	: 0
+vendor_id	: AuthenticAMD
+cpu family	: 25
+model		: 117
+model name	: AMD Ryzen 7 8700G w/ Radeon 780M Graphics
+stepping	: 2
+microcode	: 0xa70520a
+cpu MHz		: 2403.774
+cache size	: 1024 KB
+physical id	: 0
+siblings	: 16
+core id		: 0
+cpu cores	: 8
+apicid		: 0
+initial apicid	: 0
+fpu		: yes
+fpu_exception	: yes
+cpuid level	: 16
+wp		: yes
+flags		: fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush mmx fxsr sse sse2 ht syscall nx mmxext fxsr_opt pdpe1gb rdtscp lm constant_tsc rep_good amd_lbr_v2 nopl xtopology nonstop_tsc cpuid extd_apicid aperfmperf rapl pni pclmulqdq monitor ssse3 fma cx16 sse4_1 sse4_2 movbe popcnt aes xsave avx f16c rdrand lahf_lm cmp_legacy svm extapic cr8_legacy abm sse4a misalignsse 3dnowprefetch osvw ibs skinit wdt tce topoext perfctr_core perfctr_nb bpext perfctr_llc mwaitx cpuid_fault cpb cat_l3 cdp_l3 hw_pstate ssbd mba perfmon_v2 ibrs ibpb stibp ibrs_enhanced vmmcall fsgsbase bmi1 avx2 smep bmi2 erms invpcid cqm rdt_a avx512f avx512dq rdseed adx smap avx512ifma clflushopt clwb avx512cd sha_ni avx512bw avx512vl xsaveopt xsavec xgetbv1 xsaves cqm_llc cqm_occup_llc cqm_mbm_total cqm_mbm_local user_shstk avx512_bf16 clzero irperf xsaveerptr rdpru wbnoinvd cppc arat npt lbrv svm_lock nrip_save tsc_scale vmcb_clean flushbyasid decodeassists pausefilter pfthreshold avic vgif x2avic v_spec_ctrl vnmi avx512vbmi umip pku ospke avx512_vbmi2 gfni vaes vpclmulqdq avx512_vnni avx512_bitalg avx512_vpopcntdq rdpid overflow_recov succor smca fsrm flush_l1d amd_lbr_pmc_freeze
+bugs		: sysret_ss_attrs spectre_v1 spectre_v2 spec_store_bypass srso spectre_v2_user tsa vmscape
+bogomips	: 8400.37
+TLB size	: 3584 4K pages
+clflush size	: 64
+cache_alignment	: 64
+address sizes	: 48 bits physical, 48 bits virtual
+power management: ts ttp tm hwpstate cpb eff_freq_ro [13] [14] [15]
+
+7c9b650b86a2a125abc644ba505e4966a9da42e12c0baf8081e3d23966e4d346  Cargo.lock
+7c9b650b86a2a125abc644ba505e4966a9da42e12c0baf8081e3d23966e4d346  /tmp/tmp.f3j5xPnK8H/baseline-source/Cargo.lock
+298c5001961d0395031c5019cea3ec41e8ead2c6e17be92d6364b26579b172f7  benches/dense_product_simd.rs
+a97cf33b1a165d11832a19b9e66abb9c5c4b52d42555f248f565793e81410f57  /tmp/tmp.f3j5xPnK8H/baseline
+705ccf4e606957c755aed248d6254311f1446342d46ccd56a30c3f16fb8bfedf  /tmp/tmp.f3j5xPnK8H/candidate

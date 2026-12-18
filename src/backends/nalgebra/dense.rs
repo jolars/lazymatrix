@@ -505,6 +505,36 @@ fn centered_product<F, N, R, C, S>(
             return;
         }
     }
+    #[cfg(target_arch = "x86_64")]
+    if transpose
+        && row_stride == 1
+        && crate::dense_products::try_contiguous_transpose(
+            matrix, centers, scales, alpha, x, beta, out,
+        )
+    {
+        return;
+    }
+    #[cfg(target_arch = "x86_64")]
+    if !transpose
+        && col_stride == 1
+        && crate::dense_products::try_contiguous_rows(
+            shape,
+            |i| {
+                let row = matrix.row(i);
+                // SAFETY: Unit column stride guarantees that the borrowed row
+                // contains shape.1 consecutive initialized entries.
+                unsafe { std::slice::from_raw_parts(row.as_ptr(), shape.1) }
+            },
+            centers,
+            scales,
+            alpha,
+            x,
+            beta,
+            out,
+        )
+    {
+        return;
+    }
     if transpose {
         crate::dense_products::transpose(
             shape,
@@ -554,6 +584,7 @@ where
             &matrix.columns(0, matrix.ncols()),
             alpha,
             || x.as_slice().iter().copied(),
+            Some(x.as_slice()),
             beta,
             centers,
             scales,

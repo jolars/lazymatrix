@@ -129,7 +129,7 @@ where
     M: MatMatInto<f64> + MatTransposeMatInto<f64>,
 {
     let (n, p) = (matrix.nrows(), matrix.ncols());
-    for k in [0, 1, 3, 17, 33] {
+    for k in [0, 1, 3, 4, 16, 17, 33] {
         let mut rhs = MaterializeOutput::zeros(p, k);
         let mut u = MaterializeOutput::zeros(n, k);
         for (index, value) in rhs.values.iter_mut().enumerate() {

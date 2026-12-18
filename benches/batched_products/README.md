@@ -97,6 +97,10 @@ larger-than-RAM results. Batching can reduce vector allocations and storage scan
 while still being slower for small batches or particular layouts. The CSV keeps
 those cases visible.
 
+The [SIMD centered product benchmarks](../dense_products/README.md#simd-centered-products)
+measure the later packed RHS and fixed-width accumulation kernels against
+native GEMM across row, column, and strided designs.
+
 ## Parallel centered dense products
 
 The [parallel benchmark](../parallel_batched_products.rs) measures forward and

@@ -6,6 +6,8 @@ repository=$(git rev-parse --show-toplevel)
 cd "$repository"
 output=${1:?Specify an output directory.}
 baseline_revision=$(git rev-parse --verify --end-of-options "${2:-HEAD}^{commit}")
+benchmark=${PROBE_BENCH:-dense_dispatch}
+features=${PROBE_FEATURES:-ndarray_v0_17}
 baseline_cpu=${PROBE_BASELINE_CPU:-generic}
 candidate_cpu=${PROBE_CANDIDATE_CPU:-native}
 cpu=${PROBE_CPU:-$(python3 -c 'import os; print(min(os.sched_getaffinity(0)))')}
@@ -20,12 +22,12 @@ trap 'rm -rf -- "$scratch"' EXIT
 baseline="$scratch/baseline-source"
 mkdir -p "$baseline"
 git archive "$baseline_revision" | tar -x -C "$baseline"
-cp benches/dense_dispatch.rs "$baseline/benches/"
-if ! grep -q '^name = "dense_dispatch"$' "$baseline/Cargo.toml"; then
-    cat >>"$baseline/Cargo.toml" <<'TOML'
+cp "benches/$benchmark.rs" "$baseline/benches/"
+if ! grep -Fxq "name = \"$benchmark\"" "$baseline/Cargo.toml"; then
+    cat >>"$baseline/Cargo.toml" <<TOML
 
 [[bench]]
-name = "dense_dispatch"
+name = "$benchmark"
 harness = false
 required-features = ["ndarray_all"]
 TOML
@@ -33,6 +35,8 @@ fi
 
 {
     echo "baseline_revision=$baseline_revision"
+    echo "benchmark=$benchmark"
+    echo "features=$features"
     echo "candidate_revision=$(git rev-parse HEAD)"
     echo "candidate_status=$(git status --porcelain)"
     echo "baseline_cpu=$baseline_cpu"
@@ -42,6 +46,7 @@ fi
     echo "pinned_cpu=$cpu"
     echo "blocks=$blocks"
     echo "elements=$PROBE_ELEMENTS"
+    echo "rayon_threads=${RAYON_NUM_THREADS:-}"
     rustc -Vv
     cargo -V
     echo "Baseline target features:"
@@ -49,7 +54,7 @@ fi
     echo "Candidate target features:"
     rustc --print cfg -C "target-cpu=$candidate_cpu"
     lscpu || sed -n '1,/^$/p' /proc/cpuinfo
-    sha256sum Cargo.lock "$baseline/Cargo.lock" benches/dense_dispatch.rs
+    sha256sum Cargo.lock "$baseline/Cargo.lock" "benches/$benchmark.rs"
 } >"$output/metadata.txt"
 
 for label in baseline candidate; do
@@ -63,15 +68,15 @@ for label in baseline candidate; do
     RUSTFLAGS="${RUSTFLAGS:-} -C target-cpu=$target_cpu" \
         cargo build --manifest-path "$source_dir/Cargo.toml" --release --locked \
             --target-dir "$scratch/$label-build" --no-default-features \
-            --features ndarray_v0_17 --bench dense_dispatch --message-format=json \
+            --features "$features" --bench "$benchmark" --message-format=json \
             >"$scratch/$label-build.json" 2>"$output/$label-build.log"
-    executable=$(python3 - "$scratch/$label-build.json" <<'PY'
+    executable=$(python3 - "$scratch/$label-build.json" "$benchmark" <<'PY'
 import json
 import sys
 
 for line in open(sys.argv[1]):
     item = json.loads(line)
-    if item.get("executable") and item.get("target", {}).get("name") == "dense_dispatch":
+    if item.get("executable") and item.get("target", {}).get("name") == sys.argv[2]:
         print(item["executable"])
 PY
     )

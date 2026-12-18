@@ -1,5 +1,7 @@
 //! Layout-aware dense vector products with bounded workspace.
 
+#[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
+use crate::dense_kernels::dispatch::{Dispatch, InstructionSet, meets_minimum};
 use crate::{Scalar, VectorView, VectorViewMut};
 
 #[cfg(feature = "parallel")]
@@ -104,6 +106,7 @@ pub(crate) fn raw_panels<F: Scalar>(
     );
 }
 
+#[inline(always)]
 fn forward_panels<F, Y, Terms>(
     (rows, columns): (usize, usize),
     initial: F,
@@ -294,8 +297,214 @@ fn panel_normalized<F: Scalar, const SCALED: bool>(value: F, (center, scale): (F
     if SCALED { centered / scale } else { centered }
 }
 
+#[cfg(target_arch = "x86_64")]
+#[inline]
+fn scaled_slice_supported<F: Scalar>(len: usize) -> bool {
+    let minimum = match std::mem::size_of::<F>() {
+        4 => 32,
+        8 => 16,
+        _ => return false,
+    };
+    if len < minimum {
+        return false;
+    }
+    #[cfg(not(target_feature = "avx2"))]
+    if !Dispatch::Auto.supports(InstructionSet::Avx2) {
+        return false;
+    }
+    true
+}
+
+#[cfg(target_arch = "x86_64")]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn try_contiguous_transpose<F, N, X, Y>(
+    matrix: &impl crate::RawColumns<F>,
+    centers: &[N],
+    scales: Option<&[N]>,
+    alpha: F,
+    x: &X,
+    beta: F,
+    out: &mut Y,
+) -> bool
+where
+    F: Scalar,
+    N: Scalar,
+    X: VectorView<F> + ?Sized,
+    Y: VectorViewMut<F> + ?Sized,
+{
+    use crate::RawColumn;
+
+    let (rows, cols) = (matrix.nrows(), matrix.ncols());
+    let (Some(scales), Some(input)) = (scales, x.contiguous_values()) else {
+        return false;
+    };
+    if alpha == F::zero()
+        || input.len() != rows
+        || out.len() != cols
+        || !scaled_slice_supported::<F>(rows)
+    {
+        return false;
+    }
+    crate::gram::validate_normalization(cols, Some(centers), Some(scales));
+    for j in 0..cols {
+        let column = matrix.raw_column(j);
+        // The dense adapters select this path only for unit-stride columns.
+        let values = column.dense_values().expect("contiguous column expected");
+        let (center, scale) = panel_parameters::<F, N, true>(j, centers, scales);
+        // SAFETY: The target features or runtime detection checked AVX2.
+        let sum = unsafe { scaled_dot_avx2(values, input, center, scale) };
+        write(out, j, sum, alpha, beta);
+    }
+    true
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn scaled_dot_avx2<F: Scalar>(column: &[F], input: &[F], center: F, scale: F) -> F {
+    ordered_slice_terms(column, input, |_| (center, scale))
+}
+
+#[cfg(target_arch = "x86_64")]
+#[inline(always)]
+fn ordered_slice_terms<F: Scalar>(
+    values: &[F],
+    input: &[F],
+    parameters: impl Fn(usize) -> (F, F),
+) -> F {
+    // Compute independent terms together, then retain the ordered sum and
+    // entry-wise division, including underflow and nonfinite arithmetic.
+    let mut sum = std::iter::empty::<F>().sum();
+    let mut values = values.chunks_exact(8);
+    let mut input = input.chunks_exact(8);
+    let end = values.len() * 8;
+    for (block, (x, y)) in values.by_ref().zip(input.by_ref()).enumerate() {
+        let terms: [F; 8] = std::array::from_fn(|i| {
+            let (center, scale) = parameters(block * 8 + i);
+            ((x[i] - center) / scale) * y[i]
+        });
+        for value in terms {
+            sum = sum + value;
+        }
+    }
+    for (i, (&x, &y)) in values.remainder().iter().zip(input.remainder()).enumerate() {
+        let (center, scale) = parameters(end + i);
+        sum = sum + ((x - center) / scale) * y;
+    }
+    sum
+}
+
+#[cfg(target_arch = "x86_64")]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn try_contiguous_rows<'a, F, N, X, Y>(
+    (rows, cols): (usize, usize),
+    row: impl Fn(usize) -> &'a [F],
+    centers: &[N],
+    scales: Option<&[N]>,
+    alpha: F,
+    x: &X,
+    beta: F,
+    out: &mut Y,
+) -> bool
+where
+    F: Scalar + 'a,
+    N: Scalar,
+    X: VectorView<F> + ?Sized,
+    Y: VectorViewMut<F> + ?Sized,
+{
+    let (Some(scales), Some(input)) = (scales, x.contiguous_values()) else {
+        return false;
+    };
+    if alpha == F::zero()
+        || input.len() != cols
+        || out.len() != rows
+        || std::mem::size_of::<F>() != 8
+        || !scaled_slice_supported::<F>(cols)
+    {
+        return false;
+    }
+    crate::gram::validate_normalization(cols, Some(centers), Some(scales));
+    for i in 0..rows {
+        // SAFETY: The target features or runtime detection checked AVX2.
+        let sum = unsafe { scaled_row_dot_avx2(row(i), input, centers, scales) };
+        write(out, i, sum, alpha, beta);
+    }
+    true
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+unsafe fn scaled_row_dot_avx2<F: Scalar, N: Scalar>(
+    row: &[F],
+    input: &[F],
+    centers: &[N],
+    scales: &[N],
+) -> F {
+    ordered_slice_terms(row, input, |j| {
+        panel_parameters::<F, N, true>(j, centers, scales)
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn panel_product<F, N, X, Y, At, const SCALED: bool, const TRANSPOSE: bool>(
+    shape: (usize, usize),
+    at: At,
+    centers: &[N],
+    scales: &[N],
+    alpha: F,
+    x: &X,
+    beta: F,
+    out: &mut Y,
+) where
+    F: Scalar,
+    N: Scalar,
+    X: VectorView<F> + ?Sized,
+    Y: VectorViewMut<F> + ?Sized,
+    At: Fn(usize, usize) -> F,
+{
+    #[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
+    if (SCALED || TRANSPOSE)
+        && meets_minimum::<F>(out.len(), 32, 16)
+        && Dispatch::Auto.supports(InstructionSet::Avx2)
+    {
+        // SAFETY: Runtime detection checked AVX2.
+        return unsafe {
+            panel_product_avx2::<_, _, _, _, _, SCALED, TRANSPOSE>(
+                shape, at, centers, scales, alpha, x, beta, out,
+            )
+        };
+    }
+    panel_product_impl::<_, _, _, _, _, SCALED, TRANSPOSE>(
+        shape, at, centers, scales, alpha, x, beta, out,
+    );
+}
+
+#[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
+#[allow(clippy::too_many_arguments)]
+#[target_feature(enable = "avx2")]
+unsafe fn panel_product_avx2<F, N, X, Y, At, const SCALED: bool, const TRANSPOSE: bool>(
+    shape: (usize, usize),
+    at: At,
+    centers: &[N],
+    scales: &[N],
+    alpha: F,
+    x: &X,
+    beta: F,
+    out: &mut Y,
+) where
+    F: Scalar,
+    N: Scalar,
+    X: VectorView<F> + ?Sized,
+    Y: VectorViewMut<F> + ?Sized,
+    At: Fn(usize, usize) -> F,
+{
+    panel_product_impl::<_, _, _, _, _, SCALED, TRANSPOSE>(
+        shape, at, centers, scales, alpha, x, beta, out,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline(always)]
+fn panel_product_impl<F, N, X, Y, At, const SCALED: bool, const TRANSPOSE: bool>(
     (rows, columns): (usize, usize),
     at: At,
     centers: &[N],
@@ -359,10 +568,12 @@ fn panel_product<F, N, X, Y, At, const SCALED: bool, const TRANSPOSE: bool>(
         feature = "ndarray_all"
     )
 ))]
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn try_parallel_transpose<F, N, X, Y>(
     matrix: &(impl crate::RawColumns<F> + Sync),
     alpha: F,
     input: impl Fn() -> X + Sync,
+    input_values: Option<&[F]>,
     beta: F,
     centers: Option<&[N]>,
     scales: Option<&[N]>,
@@ -389,11 +600,25 @@ where
             .map(|j| parameters(j, centers, scales))
             .collect::<Vec<_>>()
     });
+    #[cfg(target_arch = "x86_64")]
+    let slice_input = input_values
+        .filter(|_| centers.is_some() && scales.is_some() && scaled_slice_supported::<F>(rows));
+    #[cfg(not(target_arch = "x86_64"))]
+    let _ = input_values;
     parallel::for_each_output_range(out, 0, workers, &|start, out| {
         for i in 0..out.len() {
             let j = start + i;
             let column = matrix.raw_column(j);
-            let pairs = column.dense_values().unwrap().iter().zip(input());
+            let values = column.dense_values().unwrap();
+            #[cfg(target_arch = "x86_64")]
+            if let (Some(input), Some(params)) = (slice_input, &params) {
+                let (center, scale) = params[j];
+                // SAFETY: The target features or runtime detection checked AVX2.
+                let sum = unsafe { scaled_dot_avx2(values, input, center, scale.unwrap()) };
+                write(out, i, sum, alpha, beta);
+                continue;
+            }
+            let pairs = values.iter().zip(input());
             let sum = match &params {
                 Some(params) => pairs
                     .map(|(&value, x)| normalized(value, params[j]) * x)

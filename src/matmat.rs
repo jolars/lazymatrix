@@ -57,6 +57,8 @@ pub(crate) fn zero<F: Scalar, O: MatrixWrite<F> + ?Sized>(out: &mut O) {
 ))]
 pub(crate) mod dense {
     use super::*;
+    #[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
+    use crate::dense_kernels::dispatch::{Dispatch, InstructionSet, meets_minimum};
 
     const ROWS: usize = 16;
     const RESPONSES: usize = 16;
@@ -100,6 +102,24 @@ pub(crate) mod dense {
             rhs: impl Fn(usize, usize) -> F,
             sums: &mut TileSums<F>,
         ) {
+            if tile.responses.len() == 1 {
+                for j in depth {
+                    let coefficients = [rhs(j, tile.responses.start)];
+                    self.accumulate_fixed_row(tile, j, &coefficients, sums);
+                }
+                return;
+            }
+            if tile.responses.len() >= 4 {
+                #[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
+                if meets_minimum::<F>(tile.responses.len(), 8, 4)
+                    && Dispatch::Auto.supports(InstructionSet::Avx2)
+                {
+                    // SAFETY: Runtime detection checked AVX2.
+                    return unsafe { self.accumulate_avx2(tile, depth, rhs, sums) };
+                }
+                self.accumulate_rows(tile, depth, rhs, sums);
+                return;
+            }
             for j in depth {
                 for (i, index) in tile.rows.clone().enumerate() {
                     let value = self.entry(j, index);
@@ -111,6 +131,75 @@ pub(crate) mod dense {
             }
         }
 
+        #[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
+        #[target_feature(enable = "avx2")]
+        unsafe fn accumulate_avx2(
+            &self,
+            tile: &Tile,
+            depth: std::ops::Range<usize>,
+            rhs: impl Fn(usize, usize) -> F,
+            sums: &mut TileSums<F>,
+        ) {
+            self.accumulate_rows(tile, depth, rhs, sums);
+        }
+
+        #[inline(always)]
+        fn accumulate_rows(
+            &self,
+            tile: &Tile,
+            depth: std::ops::Range<usize>,
+            rhs: impl Fn(usize, usize) -> F,
+            sums: &mut TileSums<F>,
+        ) {
+            let mut coefficients = [F::zero(); RESPONSES];
+            let coefficients = &mut coefficients[..tile.responses.len()];
+            for j in depth {
+                for (value, response) in coefficients.iter_mut().zip(tile.responses.clone()) {
+                    *value = rhs(j, response);
+                }
+                self.accumulate_row(tile, j, coefficients, sums);
+            }
+        }
+
+        #[inline(always)]
+        fn accumulate_row(
+            &self,
+            tile: &Tile,
+            depth: usize,
+            coefficients: &[F],
+            sums: &mut TileSums<F>,
+        ) {
+            if let Ok(coefficients) = <&[F; RESPONSES]>::try_from(coefficients) {
+                return self.accumulate_fixed_row(tile, depth, coefficients, sums);
+            }
+            if let Ok(coefficients) = <&[F; 4]>::try_from(coefficients) {
+                return self.accumulate_fixed_row(tile, depth, coefficients, sums);
+            }
+            for (index, sums) in tile.rows.clone().zip(sums.chunks_exact_mut(RESPONSES)) {
+                let value = self.entry(depth, index);
+                for (sum, &coefficient) in sums.iter_mut().zip(coefficients) {
+                    *sum = *sum + value * coefficient;
+                }
+            }
+        }
+
+        #[inline(always)]
+        fn accumulate_fixed_row<const WIDTH: usize>(
+            &self,
+            tile: &Tile,
+            depth: usize,
+            coefficients: &[F; WIDTH],
+            sums: &mut TileSums<F>,
+        ) {
+            for (index, sums) in tile.rows.clone().zip(sums.chunks_exact_mut(RESPONSES)) {
+                let value = self.entry(depth, index);
+                for k in 0..WIDTH {
+                    sums[k] = sums[k] + value * coefficients[k];
+                }
+            }
+        }
+
+        #[inline(always)]
         fn entry(&self, depth: usize, index: usize) -> F {
             let (row, column) = if self.transpose {
                 (depth, index)
@@ -127,14 +216,43 @@ pub(crate) mod dense {
 
         #[cfg(feature = "parallel")]
         fn accumulate_packed(&self, tile: &Tile, start: usize, rhs: &[F], sums: &mut TileSums<F>) {
+            #[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
+            if meets_minimum::<F>(tile.responses.len(), 8, 4)
+                && Dispatch::Auto.supports(InstructionSet::Avx2)
+            {
+                // SAFETY: Runtime detection checked AVX2.
+                return unsafe { self.accumulate_packed_avx2(tile, start, rhs, sums) };
+            }
+            self.accumulate_packed_impl(tile, start, rhs, sums);
+        }
+
+        #[cfg(all(
+            feature = "parallel",
+            target_arch = "x86_64",
+            not(target_feature = "avx2")
+        ))]
+        #[target_feature(enable = "avx2")]
+        unsafe fn accumulate_packed_avx2(
+            &self,
+            tile: &Tile,
+            start: usize,
+            rhs: &[F],
+            sums: &mut TileSums<F>,
+        ) {
+            self.accumulate_packed_impl(tile, start, rhs, sums);
+        }
+
+        #[cfg(feature = "parallel")]
+        #[inline(always)]
+        fn accumulate_packed_impl(
+            &self,
+            tile: &Tile,
+            start: usize,
+            rhs: &[F],
+            sums: &mut TileSums<F>,
+        ) {
             for (offset, row) in rhs.chunks_exact(RESPONSES).enumerate() {
-                let coefficients = &row[..tile.responses.len()];
-                for (index, sums) in tile.rows.clone().zip(sums.chunks_exact_mut(RESPONSES)) {
-                    let value = self.entry(start + offset, index);
-                    for (sum, &coefficient) in sums.iter_mut().zip(coefficients) {
-                        *sum = *sum + value * coefficient;
-                    }
-                }
+                self.accumulate_row(tile, start + offset, &row[..tile.responses.len()], sums);
             }
         }
     }

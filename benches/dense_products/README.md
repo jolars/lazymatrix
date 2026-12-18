@@ -7,12 +7,12 @@ made one direction unfavorable for each storage order. Optional scaling also
 left a branch in the inner loop, and the ordered reductions used scalar
 arithmetic.
 
-The selected optimization uses 128-output stack panels for column-major forward
+The initial optimization used 128-output stack panels for column-major forward
 products and row-major transpose products. Backend strides select traversal,
 including negative and stepped views. Each output retains its original reduction
 order. Scaled and unscaled panel kernels compile separately, so the optional
-scale branch stays outside the inner loop. The existing scalar kernels remain
-for directions that already follow storage. No normalized design copy, heap
+scale branch stays outside the inner loop. The initial optimization retained scalar
+kernels for directions that already follow storage. No normalized design copy, heap
 scratch, reciprocal multiplication, or algebraic centering correction is added.
 The forward panel holds 128 sums; the transpose panel also caches 128 center and
 scale pairs. For `f64`, the arrays occupy 1 KiB and 3 KiB, respectively.
@@ -145,6 +145,98 @@ paths. Tiny expected values use relative comparisons so an absolute tolerance
 cannot hide underflow. Signed-zero checks caught the need to initialize panel
 sums with `Sum`'s identity rather than positive zero. Zero `alpha` bypasses matrix
 and normalization arithmetic, and zero `beta` never reads the previous output.
+
+## SIMD centered products
+
+The [dense product SIMD probe](../dense_product_simd.rs) measures `f32` and
+`f64` centered and standardized designs with dimensions 129 × 33, 536 × 128,
+2,048 × 257, and 129 × 1,024. For each shape, the probe uses contiguous row and
+column storage and a view stepped by two on both axes. It measures fused vector
+products with alpha 0.75 and beta -0.25, and reusable batch products with 1, 4,
+16, and 17 responses. The sixteen-response case also uses column-major RHS
+storage. The native controls call ndarray's GEMV and GEMM on a pre-materialized
+normalized matrix with the same layout. Materialization and independent
+ordered-result checks are outside timing.
+
+The selected kernels use AVX2 for scaled vector panels and centered transpose
+panels, and compute blocks of eight normalized products for contiguous scaled
+columns and `f64` rows before adding the terms in their original order.
+Batched products load each RHS coefficient once per output tile and use fixed
+four- and sixteen-response accumulation loops. The parallel packed batches
+share the accumulation kernels. The single-response path also loads each
+coefficient once per tile. The new serial scratch consists of at most sixteen
+coefficients or eight terms, in addition to the existing bounded accumulators.
+Disassembly of the generic build confirms packed 256-bit subtraction,
+division, and multiplication in the scaled reductions and packed multiplication
+and addition in the output panels and batched accumulators.
+
+Exploratory timings favored the original centered-only forward panels and
+`f32` scaled row reductions. The contiguous-column path improves the scaled
+transpose while retaining the ordered arithmetic, including cancellation of
+large alternating terms. Generic strided vector reductions continue to use the
+indexed traversal.
+
+The [generic samples](simd_generic_samples.csv) and
+[metadata](simd_generic_metadata.txt) compare the production source at
+`bb868ea` with the selected implementation using Rust 1.100.1, ndarray
+0.17.2, release optimization, one codegen unit, and four interleaved pairs
+pinned to CPU 2 of the Ryzen 7 8700G. Each timed case targets at least two
+million multiply terms, with at least two complete products. The native
+controls use the same build and runtime settings as each lazy operator.
+
+```sh
+PROBE_BENCH=dense_product_simd PROBE_CPU=2 \
+  PROBE_BASELINE_CPU=x86-64 PROBE_CANDIDATE_CPU=x86-64 \
+  PROBE_ELEMENTS=2000000 PROBE_BLOCKS=4 \
+  bash scripts/bench-dense-dispatch.sh /tmp/dense-product-simd bb868ea
+```
+
+Times in microseconds for the standardized `f64` 536 × 128 design compare
+the original and selected lazy operators with the native controls.
+
+| Layout | Direction | Vector before | Vector after | Native GEMV | Batch16 before | Batch16 after | Native GEMM |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Row | Forward | 61.40 | 46.11 | 8.37 | 358.27 | 137.28 | 43.06 |
+| Row | Transpose | 33.21 | 17.58 | 48.11 | 358.89 | 132.17 | 42.85 |
+| Column | Forward | 33.22 | 18.26 | 29.97 | 366.80 | 135.11 | 38.82 |
+| Column | Transpose | 61.87 | 37.45 | 7.48 | 354.07 | 131.40 | 43.82 |
+| Strided | Forward | 62.35 | 62.54 | 31.87 | 385.21 | 153.61 | 46.77 |
+| Strided | Transpose | 66.12 | 66.57 | 341.55 | 393.81 | 160.66 | 53.91 |
+
+The corresponding paired time reductions for scaled `f64` vectors in the
+four contiguous directions range from 25% to 47%. The sixteen-response
+`f32` batches take 73–75% less time across the scaled layouts of this fixture.
+The medians across all shapes, layouts, and normalization modes are below.
+
+| Scalar | One response | Four responses | Sixteen responses | Seventeen responses |
+| --- | ---: | ---: | ---: | ---: |
+| `f32` | -54.8% | -56.0% | -77.3% | -68.8% |
+| `f64` | -51.2% | -61.4% | -69.4% | -58.5% |
+
+Every generic-build case passes the independent arithmetic check. No lazy case
+regresses by more than 3% in all four paired measurements.
+
+The [native-target samples](simd_native_samples.csv) and
+[metadata](simd_native_metadata.txt) repeat the comparison with
+`PROBE_BASELINE_CPU=native PROBE_CANDIDATE_CPU=native`. Median batch time
+reductions across all cases are 53%, 41%, 75%, and 70% for `f32` and 51%,
+54%, 68%, and 64% for `f64` with one, four, sixteen, and seventeen responses,
+respectively. On the 536 × 128 standardized fixture, the row-major `f64`
+forward vector product decreases from 61.08 to 40.40 µs, and the column-major
+transpose decreases from 62.31 to 38.32 µs. One small centered-only `f32`
+row-major transpose case (129 × 33) has variable native-target timings from
+1.06 to 1.69 µs versus 0.97 to 1.01 µs at baseline.
+
+The [four-thread samples](simd_parallel_samples.csv) and
+[metadata](simd_parallel_metadata.txt) use `PROBE_FEATURES=ndarray_v0_17,parallel`,
+`RAYON_NUM_THREADS=4`, `PROBE_CPU=2-5`, and `PROBE_ELEMENTS=1000000` with the
+generic compiler target. On the standardized `f64` 2,048 × 257 design with
+sixteen row-major responses, the median paired time reductions are 23–35%
+across the six layout-direction combinations. Smaller products can still
+select serial execution, and parallel timings vary more with scheduling.
+The 536 × 128 column-major `f32` scaled transpose with sixteen column-major
+responses is the one case that regresses by more than 3% in all four pairs
+(52.35 to 55.43 µs median times).
 
 ## Reproduce
 

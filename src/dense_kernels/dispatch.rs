@@ -2,7 +2,7 @@
 
 // Test overrides apply to individual calls, so tests can run concurrently.
 #[derive(Clone, Copy)]
-pub(super) enum Dispatch {
+pub(crate) enum Dispatch {
     Auto,
     #[cfg(test)]
     Portable,
@@ -10,7 +10,7 @@ pub(super) enum Dispatch {
 
 #[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
 #[inline(always)]
-pub(super) fn meets_minimum<F>(len: usize, f32_min: usize, f64_min: usize) -> bool {
+pub(crate) fn meets_minimum<F>(len: usize, f32_min: usize, f64_min: usize) -> bool {
     match std::mem::size_of::<F>() {
         4 => len >= f32_min,
         8 => len >= f64_min,
@@ -20,7 +20,7 @@ pub(super) fn meets_minimum<F>(len: usize, f32_min: usize, f64_min: usize) -> bo
 
 #[cfg(target_arch = "x86_64")]
 #[derive(Clone, Copy)]
-pub(super) enum InstructionSet {
+pub(crate) enum InstructionSet {
     #[cfg(any(not(target_feature = "avx2"), test))]
     Avx2,
     Avx2Fma,
@@ -59,7 +59,7 @@ static X86_FEATURES: std::sync::LazyLock<X86Features> =
 impl Dispatch {
     /// Check the requirements of one kernel against the actual CPU.
     #[inline]
-    pub(super) fn supports(self, instructions: InstructionSet) -> bool {
+    pub(crate) fn supports(self, instructions: InstructionSet) -> bool {
         match self {
             Self::Auto => X86_FEATURES.supports(instructions),
             #[cfg(test)]

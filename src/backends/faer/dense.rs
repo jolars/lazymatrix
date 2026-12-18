@@ -522,6 +522,31 @@ fn centered_product<F: Scalar + crate::execution::ParallelData, N: Scalar>(
             return;
         }
     }
+    #[cfg(target_arch = "x86_64")]
+    if transpose
+        && matrix.row_stride() == 1
+        && crate::dense_products::try_contiguous_transpose(
+            &matrix, centers, scales, alpha, x, beta, out,
+        )
+    {
+        return;
+    }
+    #[cfg(target_arch = "x86_64")]
+    if !transpose
+        && matrix.col_stride() == 1
+        && crate::dense_products::try_contiguous_rows(
+            shape,
+            |i| matrix.row(i).try_as_row_major().unwrap().as_slice(),
+            centers,
+            scales,
+            alpha,
+            x,
+            beta,
+            out,
+        )
+    {
+        return;
+    }
     if transpose {
         crate::dense_products::transpose(
             shape,
@@ -565,6 +590,7 @@ fn try_parallel_transpose<F: Scalar + Send + Sync, N: Scalar>(
             &matrix,
             alpha,
             || input.iter().copied(),
+            Some(input),
             beta,
             centers,
             scales,

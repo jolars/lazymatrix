@@ -351,12 +351,12 @@ normalization, norm, and product workloads used by clustlasso-cd.
   the minimum supported Rust version permits it and consumer measurements
   justify the additional variants.
 
-- [ ] Evaluate SIMD inside centered dense matrix-vector and batched products.
-  Reuse suitable reductions for contiguous operand pairs and examine the
-  independent output accumulators in `dense_products` and the batched kernels.
-  Preserve per-entry normalization, alpha and beta handling including zero
-  cases, and bounded panels. Compare against native GEMV and GEMM for each
-  layout. See the [dense product benchmarks](benches/dense_products/README.md).
+- [x] Accelerate centered dense vector and batched products using ordered
+  contiguous scaled reductions, AVX2 output panels, packed RHS coefficients,
+  and fixed response-width accumulators. Preserve entry-wise normalization,
+  alpha and beta handling, reduction order, and bounded panels. See the
+  [SIMD centered product benchmarks](benches/dense_products/README.md#simd-centered-products)
+  for comparisons against native GEMV and GEMM on each layout.
 
 - [ ] Assess vectorized weighted Gram panel accumulation, particularly the
   generic tiles used by indexed and rectangular products. Compare packed
