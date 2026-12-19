@@ -1,0 +1,220 @@
+diff --git a/src/backends/ndarray/dense.rs b/src/backends/ndarray/dense.rs
+index e55646c..826a426 100644
+--- a/src/backends/ndarray/dense.rs
++++ b/src/backends/ndarray/dense.rs
+@@ -567,0 +568,22 @@ fn row_major_norm<F: Scalar, S: Data<Elem = F>>(
++) -> Option<Vec<F>> {
++    use crate::dense_kernels::dispatch::{Dispatch, InstructionSet};
++    if Dispatch::Auto.supports(InstructionSet::Avx2) {
++        return unsafe { row_major_norm_avx2(matrix, centers, initial, update) };
++    }
++    row_major_norm_inner(matrix, centers, initial, update)
++}
++
++#[target_feature(enable = "avx2")]
++unsafe fn row_major_norm_avx2<F: Scalar, S: Data<Elem = F>>(
++    matrix: &ArrayBase<S, Ix2>,
++    centers: Option<&[F]>,
++    initial: F,
++    update: impl Fn(F, F) -> F,
++) -> Option<Vec<F>> { row_major_norm_inner(matrix, centers, initial, update) }
++
++#[inline(always)]
++fn row_major_norm_inner<F: Scalar, S: Data<Elem = F>>(
++    matrix: &ArrayBase<S, Ix2>,
++    centers: Option<&[F]>,
++    initial: F,
++    update: impl Fn(F, F) -> F,
+@@ -596,0 +619,18 @@ fn row_major_extrema<F: Scalar, S: Data<Elem = F>>(
++) -> Option<Vec<F>> {
++    use crate::dense_kernels::dispatch::{Dispatch, InstructionSet};
++    if Dispatch::Auto.supports(InstructionSet::Avx2) {
++        return unsafe { row_major_extrema_avx2(matrix, range) };
++    }
++    row_major_extrema_inner(matrix, range)
++}
++
++#[target_feature(enable = "avx2")]
++unsafe fn row_major_extrema_avx2<F: Scalar, S: Data<Elem = F>>(
++    matrix: &ArrayBase<S, Ix2>,
++    range: bool,
++) -> Option<Vec<F>> { row_major_extrema_inner(matrix, range) }
++
++#[inline(always)]
++fn row_major_extrema_inner<F: Scalar, S: Data<Elem = F>>(
++    matrix: &ArrayBase<S, Ix2>,
++    range: bool,
+@@ -658,11 +698 @@ where
+-            let cols = self.ncols();
+-            let first = &values[..cols];
+-            let mut sums = vec![std::iter::empty::<F>().sum::<F>(); cols];
+-            let mut constant = vec![true; cols];
+-            // Independent column accumulators allow SIMD while preserving
+-            // the sequence of additions within each column.
+-            for row in values.chunks_exact(cols) {
+-                crate::column_stats::accumulate_lane_means(&mut sums, &mut constant, first, row);
+-            }
+-            crate::column_stats::finish_lane_means(&mut sums, &constant, first, self.nrows());
+-            return Ok(sums);
++            return Ok(row_means(values, self.ncols()));
+@@ -680,8 +710 @@ where
+-            let mut sums = vec![std::iter::empty::<F>().sum::<F>(); self.ncols()];
+-            for row in values.chunks_exact(self.ncols()) {
+-                crate::column_stats::accumulate_lane_squares(&mut sums, &centers, row);
+-            }
+-            for sum in &mut sums {
+-                *sum = (*sum / n).sqrt();
+-            }
+-            return Ok(sums);
++            return Ok(row_sd(values, &centers, n));
+@@ -1051,0 +1075,49 @@ impl<F: Scalar + 'static, S: Data<Elem = F>> crate::IndexedRowSource<F> for Arra
++
++fn row_means<F: Scalar>(values: &[F], cols: usize) -> Vec<F> {
++    use crate::dense_kernels::dispatch::{Dispatch, InstructionSet};
++    if Dispatch::Auto.supports(InstructionSet::Avx2) {
++        return unsafe { row_means_avx2(values, cols) };
++    }
++    row_means_inner(values, cols)
++}
++
++#[target_feature(enable = "avx2")]
++unsafe fn row_means_avx2<F: Scalar>(values: &[F], cols: usize) -> Vec<F> { row_means_inner(values, cols) }
++
++#[inline(always)]
++fn row_means_inner<F: Scalar>(values: &[F], cols: usize) -> Vec<F> {
++
++            let first = &values[..cols];
++            let mut sums = vec![std::iter::empty::<F>().sum::<F>(); cols];
++            let mut constant = vec![true; cols];
++            // Independent column accumulators allow SIMD while preserving
++            // the sequence of additions within each column.
++            for row in values.chunks_exact(cols) {
++                crate::column_stats::accumulate_lane_means(&mut sums, &mut constant, first, row);
++            }
++            crate::column_stats::finish_lane_means(&mut sums, &constant, first, values.len()/cols);
++            sums
++}
++
++fn row_sd<F: Scalar>(values: &[F], centers: &[F], n: F) -> Vec<F> {
++    use crate::dense_kernels::dispatch::{Dispatch, InstructionSet};
++    if Dispatch::Auto.supports(InstructionSet::Avx2) {
++        return unsafe { row_sd_avx2(values, centers, n) };
++    }
++    row_sd_inner(values, centers, n)
++}
++
++#[target_feature(enable = "avx2")]
++unsafe fn row_sd_avx2<F: Scalar>(values: &[F], centers: &[F], n: F) -> Vec<F> { row_sd_inner(values, centers, n) }
++
++#[inline(always)]
++fn row_sd_inner<F: Scalar>(values: &[F], centers: &[F], n: F) -> Vec<F> {
++let mut sums = vec![std::iter::empty::<F>().sum::<F>(); centers.len()];
++            for row in values.chunks_exact(centers.len()) {
++                crate::column_stats::accumulate_lane_squares(&mut sums, centers, row);
++            }
++            for sum in &mut sums {
++                *sum = (*sum / n).sqrt();
++            }
++            sums
++}
+diff --git a/src/materialize.rs b/src/materialize.rs
+index 424f99c..477072d 100644
+--- a/src/materialize.rs
++++ b/src/materialize.rs
+@@ -42,0 +43,24 @@ pub(crate) fn normalize_lane<F: Scalar>(
++) {
++    use crate::dense_kernels::dispatch::{Dispatch, InstructionSet};
++    if Dispatch::Auto.supports(InstructionSet::Avx2) {
++        return unsafe { normalize_lane_avx2(lane, source, fixed, centers, scales) };
++    }
++    normalize_lane_inner(lane, source, fixed, centers, scales)
++}
++
++#[target_feature(enable = "avx2")]
++unsafe fn normalize_lane_avx2<F: Scalar>(
++    lane: &mut [F],
++    source: Option<&[F]>,
++    fixed: Option<usize>,
++    centers: Option<&[F]>,
++    scales: Option<&[F]>,
++) { normalize_lane_inner(lane, source, fixed, centers, scales) }
++
++#[inline(always)]
++fn normalize_lane_inner<F: Scalar>(
++    lane: &mut [F],
++    source: Option<&[F]>,
++    fixed: Option<usize>,
++    centers: Option<&[F]>,
++    scales: Option<&[F]>,
+diff --git a/src/normalization/pipeline/dense.rs b/src/normalization/pipeline/dense.rs
+index 4e75cba..ce3c183 100644
+--- a/src/normalization/pipeline/dense.rs
++++ b/src/normalization/pipeline/dense.rs
+@@ -129,0 +130,22 @@ fn fit_mean_sd<F: Scalar>(
++) -> ColumnNormalizationStats<F> {
++    use crate::dense_kernels::dispatch::{Dispatch, InstructionSet};
++    if Dispatch::Auto.supports(InstructionSet::Avx2) {
++        return unsafe { fit_mean_sd_avx2(data, spec, entry, columns) };
++    }
++    fit_mean_sd_inner(data, spec, entry, columns)
++}
++
++#[target_feature(enable = "avx2")]
++unsafe fn fit_mean_sd_avx2<F: Scalar>(
++    data: &(impl MatrixRead<F> + ?Sized),
++    spec: ColumnNormalization,
++    entry: impl Fn(F, usize, usize) -> F,
++    columns: std::ops::Range<usize>,
++) -> ColumnNormalizationStats<F> { fit_mean_sd_inner(data, spec, entry, columns) }
++
++#[inline(always)]
++fn fit_mean_sd_inner<F: Scalar>(
++    data: &(impl MatrixRead<F> + ?Sized),
++    spec: ColumnNormalization,
++    entry: impl Fn(F, usize, usize) -> F,
++    columns: std::ops::Range<usize>,
+diff --git a/src/normalization/row.rs b/src/normalization/row.rs
+index c00d76f..0277334 100644
+--- a/src/normalization/row.rs
++++ b/src/normalization/row.rs
+@@ -143,0 +144,40 @@ fn fit_contiguous_range<F, C>(
++where
++    C: crate::RawColumn<F>,
++    F: Scalar,
++{
++    use crate::dense_kernels::dispatch::{Dispatch, InstructionSet};
++    if Dispatch::Auto.supports(InstructionSet::Avx2) {
++        return unsafe { fit_contiguous_range_avx2(rows, cols, spec, column) };
++    }
++    fit_contiguous_range_inner(rows, cols, spec, column)
++}
++
++#[cfg(any(
++    feature = "faer_all",
++    feature = "nalgebra_all",
++    feature = "ndarray_all"
++))]
++#[target_feature(enable = "avx2")]
++unsafe fn fit_contiguous_range_avx2<F, C>(
++    rows: std::ops::Range<usize>,
++    cols: usize,
++    spec: RowNormalization,
++    column: &impl Fn(usize) -> C,
++) -> RowNormalizationStats<F>
++where
++    C: crate::RawColumn<F>,
++    F: Scalar,
++{ fit_contiguous_range_inner(rows, cols, spec, column) }
++
++#[cfg(any(
++    feature = "faer_all",
++    feature = "nalgebra_all",
++    feature = "ndarray_all"
++))]
++#[inline(always)]
++fn fit_contiguous_range_inner<F, C>(
++    rows: std::ops::Range<usize>,
++    cols: usize,
++    spec: RowNormalization,
++    column: &impl Fn(usize) -> C,
++) -> RowNormalizationStats<F>

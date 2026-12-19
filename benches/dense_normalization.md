@@ -279,3 +279,54 @@ Standalone row fitting already used the panel kernel. Its medians varied
 by up to 4% across the two runs. Column-only in-place conversion on
 nalgebra improved from 1.24 to 0.31 ms for `f32` and from 1.92 to 1.02 ms
 for `f64`. The corresponding faer timings were stable.
+
+## Runtime AVX2 experiment
+
+The [72 measurements](dense_normalization_avx2.csv) compare commit `a934209`
+with an [experimental patch](dense_normalization_avx2.patch) on an AMD Ryzen 7
+8700G, pinned to logical CPU 10. Both builds used Rust 1.100.1, ndarray 0.17.2,
+and the generic x86-64 target. The patch checks AVX2 support at runtime and
+lets LLVM vectorize the same loops with `#[target_feature(enable = "avx2")]`.
+The timings include dispatch. Disassembly showed YMM instructions in all seven
+specialized function families.
+
+Speedups below divide baseline median time by AVX2 median time for 8,192 × 256
+row-major matrices. Values below one indicate a slowdown.
+
+| Operation | f32 | f64 |
+| --- | ---: | ---: |
+| Column means | 1.58× | 1.72× |
+| Standard deviation fit | 1.49× | 1.59× |
+| Mean-centered L1 fit | 1.51× | 1.57× |
+| Mean-centered L2 fit | 1.50× | 1.58× |
+| Mean-centered maximum absolute deviation | 0.62× | 1.11× |
+| Minimum and range fit | 0.89× | 1.38× |
+| Eager row conversion | 1.34× | 1.52× |
+| In-place row conversion | 1.83× | 1.77× |
+| Eager chain conversion | 1.57× | 2.00× |
+| In-place chain conversion | 1.88× | 1.99× |
+
+Conversion improved across both layouts and sizes. Fitting the full chain on
+large column-major inputs gained only 1.07× for f32 and 1.19× for f64.
+Combined fits include earlier stages, so these timings cannot isolate the
+benefit of each stage. Both f32 extrema cases regressed at both sizes.
+Uncentered f32 L1 and L2 on large inputs reversed direction between a quick
+screening run and the full run. Repeat those measurements before choosing a
+dispatch policy.
+
+To reproduce in a disposable checkout of `a934209`, save the patch outside
+the checkout and set `PATCH` to its absolute path. The patch targets generic
+x86-64 builds only. Run with default compiler flags. Criterion uses 12 samples,
+a 100 ms warmup, and a requested 250 ms measurement window per case.
+
+```sh
+filter='row/[0-9]+x[0-9]+/(fit_mean|fit_sd|raw_l1|raw_l2|maxabs|fit_l1|fit_l2|fit_range|eager_rows|in_place_rows|eager_chain|in_place_chain)$|column/[0-9]+x[0-9]+/(fit_rows|fit_chain|eager_rows|in_place_rows|eager_chain|in_place_chain)$'
+run_normalization_bench() {
+  taskset -c 10 cargo bench --locked --features ndarray_v0_17 \
+    --bench dense_normalization -- "$filter" --noplot --output-format bencher
+}
+git apply --unidiff-zero "$PATCH"
+run_normalization_bench > avx2.txt
+git apply --unidiff-zero --reverse "$PATCH"
+run_normalization_bench > baseline.txt
+```
