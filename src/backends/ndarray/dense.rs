@@ -547,6 +547,75 @@ where
     }
 }
 
+// Accumulate independent columns in storage order. Keep the first row as
+// the initial value so extrema use the same tie rules as column scans.
+fn row_major_values<F: Scalar, S: Data<Elem = F>>(matrix: &ArrayBase<S, Ix2>) -> Option<&[F]> {
+    matrix
+        .as_slice()
+        .filter(|values| !values.is_empty() && matrix.ncols() >= 16)
+}
+
+fn row_major_norm<F: Scalar, S: Data<Elem = F>>(
+    matrix: &ArrayBase<S, Ix2>,
+    centers: Option<&[F]>,
+    initial: F,
+    update: impl Fn(F, F) -> F,
+) -> Option<Vec<F>> {
+    let values = row_major_values(matrix)?;
+    let mut result = vec![initial; matrix.ncols()];
+    for row in values.chunks_exact(matrix.ncols()) {
+        if let Some(centers) = centers {
+            for ((acc, &value), &center) in result.iter_mut().zip(row).zip(centers) {
+                *acc = update(*acc, value - center);
+            }
+        } else {
+            for (acc, &value) in result.iter_mut().zip(row) {
+                *acc = update(*acc, value);
+            }
+        }
+    }
+    Some(result)
+}
+
+fn maximum_abs<F: Scalar>(maximum: F, value: F) -> F {
+    let abs = value.abs();
+    if abs.is_nan() || abs > maximum {
+        abs
+    } else {
+        maximum
+    }
+}
+
+fn row_major_extrema<F: Scalar, S: Data<Elem = F>>(
+    matrix: &ArrayBase<S, Ix2>,
+    range: bool,
+) -> Option<Vec<F>> {
+    let values = row_major_values(matrix)?;
+    let (first, rest) = values.split_at(matrix.ncols());
+    let mut minima = first.to_vec();
+    let mut maxima = range.then(|| first.to_vec());
+    for row in rest.chunks_exact(matrix.ncols()) {
+        for (min, &value) in minima.iter_mut().zip(row) {
+            *min = if min.is_nan() || value.is_nan() {
+                F::nan()
+            } else {
+                min.min(value)
+            };
+        }
+        if let Some(maxima) = &mut maxima {
+            for (max, &value) in maxima.iter_mut().zip(row) {
+                *max = max.max(value);
+            }
+        }
+    }
+    if let Some(maxima) = maxima {
+        for (min, max) in minima.iter_mut().zip(maxima) {
+            *min = max - *min;
+        }
+    }
+    Some(minima)
+}
+
 impl<F, S> ColumnStats<F> for ArrayBase<S, Ix2>
 where
     F: Scalar + crate::execution::ParallelData,
@@ -580,10 +649,7 @@ where
                 return Ok(means);
             }
         }
-        if let Some(values) = self
-            .as_slice()
-            .filter(|values| !values.is_empty() && self.ncols() >= 16)
-        {
+        if let Some(values) = row_major_values(self) {
             let cols = self.ncols();
             let first = &values[..cols];
             let mut sums = vec![std::iter::empty::<F>().sum::<F>(); cols];
@@ -605,10 +671,7 @@ where
     fn col_sds(&self, df: usize) -> Result<Vec<F>, Self::Error> {
         let centers = self.col_means()?;
         let n = crate::normalization::sd_divisor::<F>(self.nrows(), df);
-        if let Some(values) = self
-            .as_slice()
-            .filter(|values| !values.is_empty() && self.ncols() >= 16)
-        {
+        if let Some(values) = row_major_values(self) {
             let mut sums = vec![std::iter::empty::<F>().sum::<F>(); self.ncols()];
             for row in values.chunks_exact(self.ncols()) {
                 crate::column_stats::accumulate_lane_squares(&mut sums, &centers, row);
@@ -634,6 +697,9 @@ where
     }
 
     fn col_mins(&self) -> Result<Vec<F>, Self::Error> {
+        if let Some(result) = row_major_extrema(self, false) {
+            return Ok(result);
+        }
         let data = self.view();
         Ok(collect_dense_columns(self.nrows(), self.ncols(), |j| {
             min_or_nan(data.column(j).iter().copied())
@@ -641,6 +707,9 @@ where
     }
 
     fn col_ranges(&self) -> Result<Vec<F>, Self::Error> {
+        if let Some(result) = row_major_extrema(self, true) {
+            return Ok(result);
+        }
         let data = self.view();
         Ok(collect_dense_columns(self.nrows(), self.ncols(), |j| {
             range_or_nan(data.column(j).iter().copied())
@@ -648,6 +717,9 @@ where
     }
 
     fn col_maxabs(&self) -> Result<Vec<F>, Self::Error> {
+        if let Some(result) = row_major_norm(self, None, F::zero(), maximum_abs) {
+            return Ok(result);
+        }
         let data = self.view();
         Ok(collect_dense_columns(self.nrows(), self.ncols(), |j| {
             max_or_nan(data.column(j).iter().map(|x| x.abs()))
@@ -655,6 +727,13 @@ where
     }
 
     fn col_l1(&self) -> Result<Vec<F>, Self::Error> {
+        if let Some(result) =
+            row_major_norm(self, None, std::iter::empty::<F>().sum(), |sum, value| {
+                sum + value.abs()
+            })
+        {
+            return Ok(result);
+        }
         let data = self.view();
         Ok(collect_dense_columns(self.nrows(), self.ncols(), |j| {
             data.column(j).iter().map(|x| x.abs()).sum()
@@ -662,6 +741,16 @@ where
     }
 
     fn col_l2(&self) -> Result<Vec<F>, Self::Error> {
+        if let Some(mut result) =
+            row_major_norm(self, None, std::iter::empty::<F>().sum(), |sum, value| {
+                sum + value * value
+            })
+        {
+            for value in &mut result {
+                *value = value.sqrt();
+            }
+            return Ok(result);
+        }
         let data = self.view();
         Ok(collect_dense_columns(self.nrows(), self.ncols(), |j| {
             data.column(j).iter().map(|&x| x * x).sum::<F>().sqrt()
@@ -674,6 +763,17 @@ where
             self.ncols(),
             "col_l2_centered: length mismatch"
         );
+        if let Some(mut result) = row_major_norm(
+            self,
+            Some(centers),
+            std::iter::empty::<F>().sum(),
+            |sum, value| sum + value * value,
+        ) {
+            for value in &mut result {
+                *value = value.sqrt();
+            }
+            return Ok(result);
+        }
         let data = self.view();
         Ok(collect_dense_columns(self.nrows(), self.ncols(), |j| {
             data.column(j)
@@ -693,6 +793,14 @@ where
             self.ncols(),
             "col_l1_centered: length mismatch"
         );
+        if let Some(result) = row_major_norm(
+            self,
+            Some(centers),
+            std::iter::empty::<F>().sum(),
+            |sum, value| sum + value.abs(),
+        ) {
+            return Ok(result);
+        }
         let data = self.view();
         Ok(collect_dense_columns(self.nrows(), self.ncols(), |j| {
             data.column(j)
@@ -708,6 +816,9 @@ where
             self.ncols(),
             "col_maxabs_centered: length mismatch"
         );
+        if let Some(result) = row_major_norm(self, Some(centers), F::zero(), maximum_abs) {
+            return Ok(result);
+        }
         let data = self.view();
         Ok(collect_dense_columns(self.nrows(), self.ncols(), |j| {
             max_or_nan(

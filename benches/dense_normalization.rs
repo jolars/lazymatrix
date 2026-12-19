@@ -43,6 +43,18 @@ fn benchmark_layout<F: Scalar + Send + Sync + 'static>(
         ),
         ("fit_sd", column_standard),
         (
+            "raw_l1",
+            ColumnNormalization::new(Centering::None, Scaling::L1),
+        ),
+        (
+            "raw_l2",
+            ColumnNormalization::new(Centering::None, Scaling::L2),
+        ),
+        (
+            "maxabs",
+            ColumnNormalization::new(Centering::Mean, Scaling::MaxAbs),
+        ),
+        (
             "fit_l1",
             ColumnNormalization::new(Centering::Mean, Scaling::L1),
         ),
@@ -88,6 +100,11 @@ fn benchmark_layout<F: Scalar + Send + Sync + 'static>(
     eager!("eager_columns", column_standard);
     eager!("eager_rows", row_standard);
     eager!("eager_chain", chain);
+    let constant = Array2::from_elem(shape, F::from_f64(0.1).unwrap());
+    group.bench_function("constant_mean", |b| {
+        let recipe = ColumnNormalization::new(Centering::Mean, Scaling::None);
+        b.iter(|| black_box(LazyMatrix::new(black_box(&constant), recipe).unwrap()))
+    });
     group.finish();
 }
 

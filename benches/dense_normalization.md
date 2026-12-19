@@ -69,9 +69,6 @@ With native compilation, large row-major standardization dropped from
 8.75 to 0.50 ms for `f32` and from 27.03 to 1.15 ms for `f64` in a separate
 run pinned to CPU 11. The native build vectorizes the same reduction loops.
 
-The column-major column reductions, L1 and L2 fitting, extrema, and in-place
-conversion remain candidates for profiling and optimization.
-
 ## Row fitting in column-major storage
 
 The dense adapters now fit mean-only rows, standard deviations, and row
@@ -167,3 +164,46 @@ Row stages within mixed chains still use generic indexed fitting, which
 can require strided scans of column-major storage. This limits the
 end-to-end gain for those layouts. The remaining column recipes continue
 to use the existing logical statistics implementation.
+
+## Dense column reductions
+
+For contiguous row-major ndarray inputs with at least 16 columns, the
+norm and extrema kernels scan each row and update independent column
+accumulators. Each column keeps its original addition order. The generic
+x86-64 build emits packed arithmetic, comparisons, minima, and maxima
+for both scalar types. The range kernel propagates NaNs through the
+minimum and uses the same signed-zero tie rules as the column scan.
+
+Column-major storage already provides contiguous column scans. The
+ordered L1 and L2 sums have a dependency between consecutive entries.
+The benchmark includes these scans as controls, along with ordinary
+means, standardization, and means of columns filled with 0.1. The existing
+column-major constant check can stop comparing at the first mismatch
+and skip summation for finite constants. Row-major means check all
+columns for constancy during the sum.
+
+The [measurements](dense_normalization_reductions.csv) compare the
+same benchmark harness on the optimized build and baseline `8fe7e1f`
+in that order. Each entry reports the Criterion median and standard
+deviation for 12 samples using the generic build and CPU 10 described
+above. Centered fits include estimation of the column means.
+
+```sh
+taskset -c 10 cargo bench --locked --bench dense_normalization --features ndarray_v0_17 \
+  -- '/8192x256/(fit_mean|fit_sd|fit_l1|fit_l2|fit_range|raw_l1|raw_l2|maxabs|constant_mean)$' \
+  --noplot --output-format bencher
+```
+
+| Row-major fit at 8,192 × 256 | Baseline f32 (ms) | Optimized f32 (ms) | Baseline f64 (ms) | Optimized f64 (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| Raw L1 | 1.906 | 0.123 | 6.235 | 0.339 |
+| Raw L2 | 1.904 | 0.122 | 6.213 | 0.334 |
+| Mean and L1 | 2.257 | 0.491 | 6.990 | 1.196 |
+| Mean and L2 | 2.234 | 0.492 | 6.886 | 1.196 |
+| Mean and maximum absolute deviation | 2.519 | 0.592 | 9.299 | 1.341 |
+| Minimum and range | 6.656 | 0.762 | 19.957 | 1.575 |
+
+Column-major medians differed by less than 1% between builds. Constant
+columns took about 0.82 ms to fit in column-major storage, compared with
+1.22 ms for varying columns. Row-major constant and varying columns took
+about the same time within each scalar type.

@@ -386,8 +386,9 @@ normalization, norm, and product workloads used by clustlasso-cd.
     of mixed row and column normalization chains. Reuse bounded traversal
     buffers and preserve the fitted stage order. See [mixed-chain column
     fitting](benches/dense_normalization.md#mixed-chain-column-fitting).
-  - [ ] Profile column-major column reductions and evaluate L1 and L2 norms,
-    extrema, and constant detection in both dense storage layouts.
+  - [x] Measure column reductions and constant detection in both ndarray
+    layouts. Vectorize row-major L1 and L2 norms, minima, ranges, and
+    maximum absolute values. See [dense column reductions](benches/dense_normalization.md#dense-column-reductions).
   - [ ] Profile contiguous eager and in-place normalization passes, including
     row and ordered-chain stages.
   - [ ] Evaluate fitting and conversion improvements on faer and nalgebra and

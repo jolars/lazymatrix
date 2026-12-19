@@ -1058,10 +1058,13 @@ macro_rules! backend_suite {
                     1 => -0.0,
                     2 => f64::INFINITY,
                     3 if i == 2 => f64::NAN,
+                    4 if i == 0 => -0.0,
+                    4 => 0.0,
                     _ => 1e12 + ((13 * i + 3 * j) % 17) as f64,
                 };
                 let row_major = Array2::from_shape_fn((37, 19), entry);
                 let column_major = Array2::from_shape_fn((37, 19).f(), entry);
+                let centers = row_major.col_means().unwrap();
                 for (actual, expected) in [
                     (
                         row_major.col_means().unwrap(),
@@ -1071,6 +1074,14 @@ macro_rules! backend_suite {
                         row_major.col_sds(1).unwrap(),
                         column_major.col_sds(1).unwrap(),
                     ),
+                    (row_major.col_mins().unwrap(), column_major.col_mins().unwrap()),
+                    (row_major.col_ranges().unwrap(), column_major.col_ranges().unwrap()),
+                    (row_major.col_maxabs().unwrap(), column_major.col_maxabs().unwrap()),
+                    (row_major.col_l1().unwrap(), column_major.col_l1().unwrap()),
+                    (row_major.col_l2().unwrap(), column_major.col_l2().unwrap()),
+                    (row_major.col_maxabs_centered(&centers).unwrap(), column_major.col_maxabs_centered(&centers).unwrap()),
+                    (row_major.col_l1_centered(&centers).unwrap(), column_major.col_l1_centered(&centers).unwrap()),
+                    (row_major.col_l2_centered(&centers).unwrap(), column_major.col_l2_centered(&centers).unwrap()),
                 ] {
                     for (actual, expected) in actual.into_iter().zip(expected) {
                         if expected.is_nan() {
