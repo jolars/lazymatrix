@@ -297,6 +297,39 @@ native compiler targets, short inputs, cache-resident and streaming working
 sets, and both scalar types. Check complete Shrinkage fits and the
 normalization, norm, and product workloads used by clustlasso-cd.
 
+### Runtime dispatch roadmap
+
+- [x] Expose `Simd::Auto` and `Simd::Portable` through
+  [`Execution`](src/execution.rs). Preserve restrictions across composed
+  operators, borrowed logical columns, and Rayon workers.
+- [ ] Consolidate private kernel selection. Share CPU capability checks and
+  scalar-width cutoffs while keeping layout and size decisions specific to
+  each operation. Measure the cost of checking once per operation or panel.
+  Reduce the [automatic policy overhead](benches/column_reductions/README.md#simd-policy-overhead)
+  on short column dots.
+- [x] Compare runtime AVX2 with generic builds across both scalar types,
+  layouts, and 17 matrix shapes. See the [normalization sweep](benches/dense_normalization.md#runtime-avx2-across-shapes-and-layouts).
+- [ ] Add selective AVX2 dispatch for eager and in-place row and chain
+  conversion. Base selection on contiguous slice length. Measure the crossover
+  between 32 and 64 elements on multiple CPUs before settling on cutoffs.
+  Keep short slices and column-only conversion on the portable path.
+- [ ] Isolate the slowdown for constant columns in column-major storage.
+  Evaluate row-major column means and standard deviations and column-major
+  row fits separately. Recheck raw and centered L1 and L2 norms, and retain
+  portable extrema where AVX2 regresses, especially for `f32`.
+- [ ] Compare `Auto` and `Portable` on complete Shrinkage fits, regularization
+  paths, and cross-validation, plus clustlasso-cd normalization, norms, and
+  products. Hold threading fixed within each comparison. Test serial and
+  parallel execution and check solver results as well as elapsed time.
+- [ ] If solver benchmarks show conflicting preferences for reductions and
+  updates, evaluate separate policies for those operations. Keep instruction
+  set selection private.
+- [ ] If distributed Python or R packages need performance diagnostics,
+  evaluate a read-only report of compiled and runtime CPU capabilities.
+  Distinguish available features from the kernel selected for a given input.
+
+### Kernel work
+
 - [x] Add private CPU feature detection and portable fallback selection.
   Accelerate contiguous `f64` raw dots with AVX2 and FMA, and zero-offset
   checked updates with AVX2. See the [BRCA1 path and update
