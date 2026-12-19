@@ -330,3 +330,76 @@ run_normalization_bench > avx2.txt
 git apply --unidiff-zero --reverse "$PATCH"
 run_normalization_bench > baseline.txt
 ```
+
+## Runtime AVX2 across shapes and layouts
+
+The [shape sweep](dense_normalization_shapes.csv) covers 17 shapes, both
+ndarray layouts, both scalar types, and all 19 operations. Transposed pairs
+keep element counts constant while changing the length of contiguous slices.
+For row-major matrices that length is the column count. For column-major
+matrices it is the row count. The sweep includes short slices, uneven lengths,
+and square matrices.
+
+The host, compiler, patch, and CPU affinity match the experiment above.
+The four passes ran in baseline, AVX2, AVX2, baseline order. Each CSV row
+contains four Criterion medians in nanoseconds. Speedup is the geometric
+mean of the two paired baseline-to-AVX2 ratios. A repeatable gain here means
+both ratios exceeded 1.10. A repeatable regression means both fell below
+0.90. These cutoffs summarize the sweep and do not establish significance.
+
+To repeat the sweep, use a clean disposable checkout containing this benchmark
+and run the following commands with generic x86-64 compiler flags.
+
+```sh
+export LAZYMATRIX_SHAPE_SWEEP=1
+run_sweep() {
+  taskset -c 10 cargo bench --locked --features ndarray_v0_17 \
+    --bench dense_normalization -- --noplot --output-format bencher
+}
+run_sweep > baseline1.txt
+git apply --unidiff-zero benches/dense_normalization_avx2.patch
+run_sweep > avx2_1.txt
+run_sweep > avx2_2.txt
+git apply --reverse --unidiff-zero benches/dense_normalization_avx2.patch
+run_sweep > baseline2.txt
+```
+
+The sweep requests a 5 ms warmup and 15 ms measurement window for 12 samples.
+The recorded runs used 1,000 bootstrap resamples. The harness now uses 2,000
+to avoid a Criterion warning. Resampling affects confidence intervals, while
+the CSV uses the observed medians. Use longer runs to confirm individual cases
+before setting dispatch thresholds.
+
+### Findings
+
+For eager and in-place conversion of rows and chains, contiguous length
+predicted the direction of the effect. Each entry below is the median speedup
+across the indicated cases, pooling both scalar types and both layouts.
+
+| Contiguous elements | Row conversion | Chain conversion | Column conversion |
+| --- | ---: | ---: | ---: |
+| 3 or 8 | 0.67× | 0.64× | 0.97× |
+| 17, 31, or 33 | 0.98× | 0.95× | 0.96× |
+| 64 | 1.50× | 1.51× | 0.97× |
+| 256 and above | 1.82× | 1.79× | 0.98× |
+
+For example, in-place chain conversion of a 4,096 × 8 f32 matrix measured
+0.60× in row-major storage and 1.96× in column-major storage. Transposing
+the shape to 8 × 4,096 reversed the pattern at 1.73× and 0.48× respectively.
+All 48 row and chain conversion cases with at most eight contiguous elements
+regressed in both comparisons. At 64 or more, 164 of 192 showed repeatable
+gains and none showed repeatable regressions. A cutoff of 64 is a candidate
+for further testing. The sweep leaves the interval from 34 to 63 unmeasured.
+
+Fitting also depended on which axis the kernel traversed. With at least 64
+contiguous elements, row-major column means and standardization had median
+speedups of 1.43× and 1.34×. Column-major row means and standardization reached
+1.55× and 1.46×. Full chain fitting stayed close to parity overall.
+For row-major f32 with at least 64 columns, centered maximum absolute deviation
+regressed in all 12 cases (median 0.51×), and range fitting had a median of
+0.70×. The corresponding f64 medians were 0.99× and 1.07×.
+
+Column-major constant-column means regressed in 32 of 34 cases (median 0.50×).
+This path falls back to the existing column iterator. The comparison measures
+the entire patched binary, so it cannot identify the cause of this slowdown.
+Isolate the wrapper and compiler effects before adopting the fitting changes.

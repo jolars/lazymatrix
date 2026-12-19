@@ -31,11 +31,15 @@ fn benchmark_matrix<F, M>(
 {
     let dtype = std::any::type_name::<F>();
     let mut group = criterion.benchmark_group(format!("dense_norm/{dtype}/{name}/{rows}x{cols}"));
+    let sweep = std::env::var_os("LAZYMATRIX_SHAPE_SWEEP").is_some();
     group
         .throughput(Throughput::Elements((rows * cols) as u64))
-        .warm_up_time(Duration::from_millis(100))
-        .measurement_time(Duration::from_millis(250))
+        .warm_up_time(Duration::from_millis(if sweep { 5 } else { 100 }))
+        .measurement_time(Duration::from_millis(if sweep { 15 } else { 250 }))
         .sample_size(12);
+    if sweep {
+        group.nresamples(2_000);
+    }
 
     let column_standard = ColumnNormalization::new(Centering::Mean, Scaling::Sd { df: 0 });
     let row_standard = RowNormalization::new(Centering::Mean, Scaling::Sd { df: 0 });
@@ -123,7 +127,30 @@ fn benchmark_matrix<F, M>(
 }
 
 fn benchmark(criterion: &mut Criterion) {
-    for (rows, cols) in [(256, 64), (8192, 256)] {
+    let shapes: &[(usize, usize)] = if std::env::var_os("LAZYMATRIX_SHAPE_SWEEP").is_some() {
+        &[
+            (8, 8),
+            (31, 33),
+            (64, 64),
+            (256, 64),
+            (64, 256),
+            (4096, 3),
+            (4096, 8),
+            (4096, 17),
+            (4096, 64),
+            (3, 4096),
+            (8, 4096),
+            (17, 4096),
+            (64, 4096),
+            (511, 513),
+            (512, 512),
+            (8192, 256),
+            (256, 8192),
+        ]
+    } else {
+        &[(256, 64), (8192, 256)]
+    };
+    for &(rows, cols) in shapes {
         macro_rules! compare {
             ($ty:ty) => {{
                 let mut rng = ChaCha8Rng::seed_from_u64(0x5ca1e);
