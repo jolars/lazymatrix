@@ -1,0 +1,12 @@
+[package]
+name="dispatch-probe"
+version="0.0.0"
+edition="2024"
+[dependencies]
+lazymatrix={path="lm",features=["ndarray_v0_17"]}
+shrinkage={path="shrinkage",features=["ndarray_v0_17"]}
+ndarray="0.17.2"
+rand="0.10"
+rand_chacha="0.10"
+[patch.crates-io]
+lazymatrix={path="lm"}

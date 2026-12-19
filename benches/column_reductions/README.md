@@ -31,6 +31,10 @@ storage. The probe checked each result against explicit normalization.
 
 ## SIMD policy overhead
 
+See [dispatch across centered column sweeps](dispatch/README.md) for a
+comparison of per-call checks, cached flags, function pointers, and dispatch
+outside the column loop in complete Shrinkage paths.
+
 The [policy measurements](simd_policy.csv) compare the default automatic
 path with `69ab1ec`, before logical columns carried a SIMD policy. The
 [dense column dot benchmark](../dense_column_dots.rs) borrows each column

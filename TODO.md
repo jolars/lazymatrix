@@ -304,9 +304,12 @@ normalization, norm, and product workloads used by clustlasso-cd.
   operators, borrowed logical columns, and Rayon workers.
 - [ ] Consolidate private kernel selection. Share CPU capability checks and
   scalar-width cutoffs while keeping layout and size decisions specific to
-  each operation. Measure the cost of checking once per operation or panel.
+  each operation. Evaluate dispatch outside panel loops for matrix products.
   Reduce the [automatic policy overhead](benches/column_reductions/README.md#simd-policy-overhead)
   on short column dots.
+- [x] Compare cached flags, function pointers, and dispatch once per column
+  sweep against current kernels and complete Shrinkage paths. See the
+  [dispatch comparison](benches/column_reductions/dispatch/README.md).
 - [x] Compare runtime AVX2 with generic builds across both scalar types,
   layouts, and 17 matrix shapes. See the [normalization sweep](benches/dense_normalization.md#runtime-avx2-across-shapes-and-layouts).
 - [ ] Add selective AVX2 dispatch for eager and in-place row and chain
