@@ -67,22 +67,25 @@ impl<M: MaterializeDense<F>, F: Scalar, S: AsRef<[F]>> Materialize<M>
     }
 }
 
-fn normalize_contiguous<P: NormalizationParams>(
+fn normalize_contiguous<'a, P: NormalizationParams>(
     params: &P,
     out: &mut (impl MatrixWrite<P::Scalar> + ?Sized),
-    source: Option<&[P::Scalar]>,
+    source: impl Fn(usize) -> Option<&'a [P::Scalar]>,
     rows_first: bool,
-) -> bool {
-    let width = if rows_first { out.ncols() } else { out.nrows() };
-    if width == 0 {
+) -> bool
+where
+    P::Scalar: 'a,
+{
+    if out.nrows() == 0 || out.ncols() == 0 {
         return true;
     }
-    let Some(values) = out.contiguous_entries_mut(rows_first) else {
-        return false;
-    };
-    for (outer, lane) in values.chunks_exact_mut(width).enumerate() {
-        let input = source.map(|s| &s[outer * width..][..width]);
-        params.normalize_lane(lane, input, rows_first, outer);
+    let count = if rows_first { out.nrows() } else { out.ncols() };
+    for outer in 0..count {
+        let Some(lane) = out.contiguous_entries_mut(rows_first, outer) else {
+            assert_eq!(outer, 0, "inconsistent writable lane support");
+            return false;
+        };
+        params.normalize_lane(lane, source(outer), rows_first, outer);
     }
     true
 }
@@ -92,7 +95,7 @@ fn normalize_in_place<P: NormalizationParams>(
     data: &mut (impl MatrixRead<P::Scalar> + MatrixWrite<P::Scalar>),
 ) {
     let rows_first = data.write_rows_first().unwrap_or(false);
-    if !normalize_contiguous(params, data, None, rows_first) {
+    if !normalize_contiguous(params, data, |_| None, rows_first) {
         crate::materialize::map_dense(data, |v, i, j| params.logical_entry(v, i, j));
     }
 }
@@ -107,10 +110,16 @@ where
         return Ok(());
     }
     if let Some(rows_first) = out.write_rows_first() {
-        if let Some(source) = data.contiguous_entries(rows_first) {
-            if normalize_contiguous(params, out, Some(source), rows_first) {
-                return Ok(());
-            }
+        let source = |outer| data.contiguous_entries(rows_first, outer);
+        if source(0).is_some()
+            && normalize_contiguous(
+                params,
+                out,
+                |outer| Some(source(outer).expect("inconsistent source lane support")),
+                rows_first,
+            )
+        {
+            return Ok(());
         }
     }
     if data.traversal_layout() != TraversalLayout::Full {

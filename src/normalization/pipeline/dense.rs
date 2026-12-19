@@ -258,6 +258,11 @@ impl<M: MatrixRead<F> + MatrixErrorType, F: Scalar + ParallelData> FitDense<M, F
         data: &M,
         prefix: &P,
     ) -> Result<Self::Params, M::Error> {
+        if prefix.is_identity() {
+            if let Some(params) = data.try_fit_rows(self) {
+                return Ok(FittedRowNormalization::from_parts(self, params));
+            }
+        }
         Ok(FittedRowNormalization::from_parts(
             self,
             self.fit(&Logical { data, prefix })?,

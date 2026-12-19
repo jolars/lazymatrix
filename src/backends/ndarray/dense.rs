@@ -297,14 +297,9 @@ where
     fn traversal_layout(&self) -> crate::TraversalLayout {
         crate::TraversalLayout::Full
     }
-    fn contiguous_entries(&self, rows_first: bool) -> Option<&[F]> {
-        if rows_first {
-            self.as_slice()
-        } else if self.t().is_standard_layout() {
-            self.as_slice_memory_order()
-        } else {
-            None
-        }
+    fn contiguous_entries(&self, rows_first: bool, outer: usize) -> Option<&[F]> {
+        let axis = ndarray::Axis(usize::from(!rows_first));
+        self.index_axis(axis, outer).to_slice()
     }
 
     #[cfg(feature = "parallel")]

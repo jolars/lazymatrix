@@ -194,8 +194,8 @@ impl<M: MatrixWrite<F> + ?Sized, F: Scalar> MatrixWrite<F> for WithExecution<M> 
         self.inner.write_rows_first()
     }
 
-    fn contiguous_entries_mut(&mut self, rows_first: bool) -> Option<&mut [F]> {
-        self.inner.contiguous_entries_mut(rows_first)
+    fn contiguous_entries_mut(&mut self, rows_first: bool, outer: usize) -> Option<&mut [F]> {
+        self.inner.contiguous_entries_mut(rows_first, outer)
     }
 
     #[cfg(feature = "parallel")]
@@ -236,6 +236,16 @@ impl<M: ReadBlock<F> + ?Sized, F: Scalar> ReadBlock<F> for WithExecution<M> {
 impl<M: MatrixRead<F> + ?Sized, F: Scalar> MatrixRead<F> for WithExecution<M> {
     fn get(&self, row: usize, column: usize) -> F {
         self.inner.get(row, column)
+    }
+
+    fn try_fit_rows(
+        &self,
+        spec: crate::RowNormalization,
+    ) -> Option<crate::RowNormalizationParams<F>>
+    where
+        F: crate::execution::ParallelData,
+    {
+        self.inner.try_fit_rows(spec)
     }
 
     #[cfg(feature = "parallel")]

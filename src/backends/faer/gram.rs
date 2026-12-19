@@ -24,6 +24,17 @@ impl<F> MatrixShape for MatMut<'_, F> {
         MatMut::ncols(self)
     }
 }
+fn writable_lane<F>(view: MatMut<'_, F>, rows_first: bool, outer: usize) -> Option<&mut [F]> {
+    let view = if rows_first {
+        view.transpose_mut()
+    } else {
+        view
+    };
+    view.col_mut(outer)
+        .try_as_col_major_mut()
+        .map(|col| col.as_slice_mut())
+}
+
 impl<F: Scalar> MatrixWrite<F> for Mat<F> {
     fn set(&mut self, row: usize, column: usize, value: F) {
         self[(row, column)] = value;
@@ -31,6 +42,10 @@ impl<F: Scalar> MatrixWrite<F> for Mat<F> {
 
     fn write_rows_first(&self) -> Option<bool> {
         Some(false)
+    }
+
+    fn contiguous_entries_mut(&mut self, rows_first: bool, outer: usize) -> Option<&mut [F]> {
+        writable_lane(self.as_mut().as_dyn_stride_mut(), rows_first, outer)
     }
 
     #[cfg(feature = "parallel")]
@@ -52,6 +67,10 @@ impl<F: Scalar> MatrixWrite<F> for MatMut<'_, F> {
 
     fn write_rows_first(&self) -> Option<bool> {
         Some(self.col_stride().unsigned_abs() < self.row_stride().unsigned_abs())
+    }
+
+    fn contiguous_entries_mut(&mut self, rows_first: bool, outer: usize) -> Option<&mut [F]> {
+        writable_lane(self.as_mut().as_dyn_stride_mut(), rows_first, outer)
     }
 
     #[cfg(feature = "parallel")]

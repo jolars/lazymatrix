@@ -11,22 +11,26 @@ use rand_chacha::ChaCha8Rng;
 mod backend_aliases;
 use backend_aliases::ndarray::{Array2, ShapeBuilder};
 
-fn benchmark_layout<F: Scalar + Send + Sync + 'static>(
+fn benchmark_matrix<F, M>(
     criterion: &mut Criterion,
-    dtype: &str,
+    name: &str,
     (rows, cols): (usize, usize),
-    column_major: bool,
-) {
-    let layout = if column_major { "column" } else { "row" };
-    let shape = (rows, cols).set_f(column_major);
-    let mut rng = ChaCha8Rng::seed_from_u64(0x5ca1e);
-    let row_major: Vec<_> = (0..rows * cols)
-        .map(|_| F::from_f64(100.0 + rng.random_range(-1.0..1.0)).unwrap())
-        .collect();
-    let data = Array2::from_shape_fn(shape, |(i, j)| row_major[i * cols + j]);
-    drop(row_major);
-    let mut out = Array2::zeros(shape);
-    let mut group = criterion.benchmark_group(format!("dense_norm/{dtype}/{layout}/{rows}x{cols}"));
+    data: M,
+    mut out: M,
+    constant: impl FnOnce() -> M,
+) where
+    F: Scalar + Send + Sync + 'static,
+    M: Clone
+        + lazymatrix::MatrixRead<F>
+        + lazymatrix::MatrixTraversal<F>
+        + lazymatrix::RowStats<F>
+        + lazymatrix::ColumnStats<F>
+        + lazymatrix::MaterializeDense<F>
+        + lazymatrix::DenseNormalize<F>,
+    M::Error: std::fmt::Debug,
+{
+    let dtype = std::any::type_name::<F>();
+    let mut group = criterion.benchmark_group(format!("dense_norm/{dtype}/{name}/{rows}x{cols}"));
     group
         .throughput(Throughput::Elements((rows * cols) as u64))
         .warm_up_time(Duration::from_millis(100))
@@ -110,7 +114,7 @@ fn benchmark_layout<F: Scalar + Send + Sync + 'static>(
     eager!("eager_columns", "in_place_columns", column_standard);
     eager!("eager_rows", "in_place_rows", row_standard);
     eager!("eager_chain", "in_place_chain", chain);
-    let constant = Array2::from_elem(shape, F::from_f64(0.1).unwrap());
+    let constant = constant();
     group.bench_function("constant_mean", |b| {
         let recipe = ColumnNormalization::new(Centering::Mean, Scaling::None);
         b.iter(|| black_box(LazyMatrix::new(black_box(&constant), recipe).unwrap()))
@@ -119,11 +123,53 @@ fn benchmark_layout<F: Scalar + Send + Sync + 'static>(
 }
 
 fn benchmark(criterion: &mut Criterion) {
-    for shape in [(256, 64), (8192, 256)] {
-        for column_major in [false, true] {
-            benchmark_layout::<f32>(criterion, "f32", shape, column_major);
-            benchmark_layout::<f64>(criterion, "f64", shape, column_major);
+    for (rows, cols) in [(256, 64), (8192, 256)] {
+        macro_rules! compare {
+            ($ty:ty) => {{
+                let mut rng = ChaCha8Rng::seed_from_u64(0x5ca1e);
+                let values: Vec<_> = (0..rows * cols)
+                    .map(|_| (100.0 + rng.random_range(-1.0..1.0)) as $ty)
+                    .collect();
+                let entry = |i: usize, j: usize| values[i * cols + j];
+                for (name, fortran) in [("row", false), ("column", true)] {
+                    let shape = (rows, cols).set_f(fortran);
+                    benchmark_matrix::<$ty, _>(
+                        criterion,
+                        name,
+                        (rows, cols),
+                        Array2::from_shape_fn(shape, |(i, j)| entry(i, j)),
+                        Array2::zeros(shape),
+                        || Array2::from_elem(shape, 0.1),
+                    );
+                }
+                #[cfg(feature = "faer_all")]
+                {
+                    use backend_aliases::faer::Mat;
+                    benchmark_matrix::<$ty, _>(
+                        criterion,
+                        "faer",
+                        (rows, cols),
+                        Mat::from_fn(rows, cols, entry),
+                        Mat::zeros(rows, cols),
+                        || Mat::from_fn(rows, cols, |_, _| 0.1),
+                    );
+                }
+                #[cfg(feature = "nalgebra_all")]
+                {
+                    use backend_aliases::nalgebra::DMatrix;
+                    benchmark_matrix::<$ty, _>(
+                        criterion,
+                        "nalgebra",
+                        (rows, cols),
+                        DMatrix::from_fn(rows, cols, entry),
+                        DMatrix::zeros(rows, cols),
+                        || DMatrix::from_element(rows, cols, 0.1),
+                    );
+                }
+            }};
         }
+        compare!(f32);
+        compare!(f64);
     }
 }
 

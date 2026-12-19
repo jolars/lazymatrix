@@ -160,9 +160,10 @@ taskset -c 10 cargo bench --locked --bench dense_normalization --features ndarra
 | Column-major | `f64` | 39.37–39.53 | 24.74–24.86 |
 
 At 256 × 64, complete mixed-chain fitting was 2.3–4.2 times faster.
-Row stages within mixed chains still use generic indexed fitting, which
-can require strided scans of column-major storage. This limits the
-end-to-end gain for those layouts. The remaining column recipes continue
+At this revision, row stages within mixed chains used generic indexed
+fitting, which required strided scans of column-major storage. The
+[backend comparison](#faer-and-nalgebra) measures the subsequent change
+to the leading row stage. The remaining column recipes continue
 to use the existing logical statistics implementation.
 
 ## Dense column reductions
@@ -240,3 +241,41 @@ taskset -c 10 cargo bench --locked --bench dense_normalization --features ndarra
 Row-only in-place conversion was 1.6–5.4 times faster. Row-only eager
 conversion improved on row-major inputs and took 1–3% longer on
 column-major inputs. The column-only controls varied by up to 3%.
+
+## Faer and nalgebra
+
+A leading row stage now uses the same fitter as standalone row
+normalization on faer, nalgebra, and ndarray. Subsequent stages still
+fit the logical output of their predecessors. The conversion kernels
+borrow one contiguous row or column at a time, so gaps between columns
+and alignment padding stay outside the slices. Strided lanes use the
+indexed fallback. In-place column normalization also uses the shared
+lane kernel for contiguous faer and nalgebra columns.
+
+The [backend measurements](dense_normalization_backends.csv) compare
+baseline `6f99b03` with the optimized kernels on column-major faer 0.24.4
+and nalgebra 0.34.2 matrices. The two builds used the same seeded inputs
+and 12-sample Criterion settings above, with one Rayon worker on CPU 10.
+The table reports median times in milliseconds for row standardization
+followed by column standardization. The CSV includes standard deviations
+and separate fitting and conversion controls.
+
+```sh
+RAYON_NUM_THREADS=1 taskset -c 10 cargo bench --locked --bench dense_normalization \
+  --features ndarray_v0_17,faer_v0_24,nalgebra_v0_34,sprs_v0_11,parallel \
+  -- '/(faer|nalgebra)/8192x256/' --noplot --output-format bencher
+```
+
+| Backend | Phase at 8,192 × 256 | Baseline f32 | Optimized f32 | Baseline f64 | Optimized f64 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| faer | Fit chain | 20.393 | 4.225 | 21.965 | 6.929 |
+| faer | Eager chain | 2.651 | 0.790 | 4.027 | 2.444 |
+| faer | In-place chain | 2.898 | 0.641 | 3.993 | 2.259 |
+| nalgebra | Fit chain | 20.708 | 4.336 | 23.774 | 6.959 |
+| nalgebra | Eager chain | 2.487 | 0.800 | 3.998 | 2.479 |
+| nalgebra | In-place chain | 2.671 | 0.674 | 4.051 | 2.453 |
+
+Standalone row fitting already used the panel kernel. Its medians varied
+by up to 4% across the two runs. Column-only in-place conversion on
+nalgebra improved from 1.24 to 0.31 ms for `f32` and from 1.92 to 1.02 ms
+for `f64`. The corresponding faer timings were stable.

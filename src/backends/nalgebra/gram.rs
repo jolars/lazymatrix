@@ -24,6 +24,19 @@ where
         Some(false)
     }
 
+    fn contiguous_entries_mut(&mut self, rows_first: bool, outer: usize) -> Option<&mut [F]> {
+        if rows_first || self.strides().0 != 1 {
+            return None;
+        }
+        let rows = self.nrows();
+        if rows == 0 {
+            return Some(&mut []);
+        }
+        // SAFETY: The selected column has unit stride and exactly rows
+        // initialized elements. Its borrow is tied to the matrix borrow.
+        Some(unsafe { std::slice::from_raw_parts_mut(self.column_mut(outer).as_mut_ptr(), rows) })
+    }
+
     #[cfg(feature = "parallel")]
     fn try_parallel_lanes(
         &mut self,

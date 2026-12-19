@@ -48,6 +48,19 @@ where
     fn traversal_layout(&self) -> crate::TraversalLayout {
         crate::TraversalLayout::Full
     }
+    fn contiguous_entries(&self, rows_first: bool, outer: usize) -> Option<&[F]> {
+        if rows_first || self.strides().0 != 1 {
+            return None;
+        }
+        let rows = self.nrows();
+        if rows == 0 {
+            return Some(&[]);
+        }
+        // SAFETY: The selected column has unit stride and exactly rows
+        // initialized elements. Its borrow is tied to the matrix borrow.
+        Some(unsafe { std::slice::from_raw_parts(self.column(outer).as_ptr(), rows) })
+    }
+
     #[cfg(feature = "parallel")]
     crate::normalization::pipeline::source::shared_dense!(self, self.columns(0, self.ncols()));
     fn for_each_entry(

@@ -142,6 +142,13 @@ pub(crate) fn normalize_dense<F: Scalar + ParallelData>(
     if parallel::map(data, |v, _, j| normalized(v, j, centers, scales)) {
         return;
     }
+    if data.ncols() != 0 && data.contiguous_entries_mut(false, 0).is_some() {
+        for j in 0..data.ncols() {
+            let column = data.contiguous_entries_mut(false, j).unwrap();
+            normalize_lane(column, None, Some(j), centers, scales);
+        }
+        return;
+    }
     map_dense(data, |v, _, j| normalized(v, j, centers, scales));
 }
 

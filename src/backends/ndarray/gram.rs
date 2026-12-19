@@ -21,14 +21,9 @@ where
         Some(self.strides()[1].unsigned_abs() <= self.strides()[0].unsigned_abs())
     }
 
-    fn contiguous_entries_mut(&mut self, rows_first: bool) -> Option<&mut [F]> {
-        if rows_first {
-            self.as_slice_mut()
-        } else if self.t().is_standard_layout() {
-            self.as_slice_memory_order_mut()
-        } else {
-            None
-        }
+    fn contiguous_entries_mut(&mut self, rows_first: bool, outer: usize) -> Option<&mut [F]> {
+        let axis = ndarray::Axis(usize::from(!rows_first));
+        self.index_axis_mut(axis, outer).into_slice()
     }
 
     #[cfg(feature = "parallel")]

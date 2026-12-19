@@ -8,6 +8,19 @@ pub trait MatrixRead<F: Scalar>: MatrixShape {
     /// Read the entry at `(row, column)`.
     fn get(&self, row: usize, column: usize) -> F;
 
+    /// Fit a leading row stage directly when the dense adapter has a
+    /// specialized infallible fitter. Later stages depend on logical entries.
+    #[doc(hidden)]
+    fn try_fit_rows(
+        &self,
+        _spec: crate::RowNormalization,
+    ) -> Option<crate::RowNormalizationParams<F>>
+    where
+        F: crate::execution::ParallelData,
+    {
+        None
+    }
+
     /// Call the visitor with a thread-safe indexed view, when one is available.
     /// The view must retain shape and coordinates and agree with `get`. Call
     /// the visitor at most once and keep the view alive until it returns.
@@ -25,6 +38,16 @@ impl<M: MatrixRead<F> + ?Sized, F: Scalar> MatrixRead<F> for &M {
         (**self).get(row, column)
     }
 
+    fn try_fit_rows(
+        &self,
+        spec: crate::RowNormalization,
+    ) -> Option<crate::RowNormalizationParams<F>>
+    where
+        F: crate::execution::ParallelData,
+    {
+        (**self).try_fit_rows(spec)
+    }
+
     #[cfg(feature = "parallel")]
     fn with_shared_read(&self, visit: &mut dyn FnMut(&(dyn MatrixRead<F> + Sync)))
     where
@@ -36,6 +59,16 @@ impl<M: MatrixRead<F> + ?Sized, F: Scalar> MatrixRead<F> for &M {
 impl<M: MatrixRead<F> + ?Sized, F: Scalar> MatrixRead<F> for &mut M {
     fn get(&self, row: usize, column: usize) -> F {
         (**self).get(row, column)
+    }
+
+    fn try_fit_rows(
+        &self,
+        spec: crate::RowNormalization,
+    ) -> Option<crate::RowNormalizationParams<F>>
+    where
+        F: crate::execution::ParallelData,
+    {
+        (**self).try_fit_rows(spec)
     }
 
     #[cfg(feature = "parallel")]

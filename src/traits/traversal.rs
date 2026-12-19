@@ -34,10 +34,10 @@ pub trait MatrixTraversal<F: Scalar>: MatrixShape + MatrixErrorType {
     /// Describe which entries are visited and their native ordering.
     fn traversal_layout(&self) -> TraversalLayout;
 
-    /// Borrow all entries in forward row-major (true) or column-major
-    /// (false) order when the full scan is contiguous and infallible.
+    /// Borrow a forward row (true) or column (false) for infallible scans.
+    /// Support must be uniform across all lanes of the requested orientation.
     #[doc(hidden)]
-    fn contiguous_entries(&self, _rows_first: bool) -> Option<&[F]> {
+    fn contiguous_entries(&self, _rows_first: bool, _outer: usize) -> Option<&[F]> {
         None
     }
 
@@ -183,8 +183,8 @@ macro_rules! forward {
             fn traversal_layout(&$this) -> TraversalLayout {
                 $inner.traversal_layout()
             }
-            fn contiguous_entries(&$this, rows_first: bool) -> Option<&[F]> {
-                $inner.contiguous_entries(rows_first)
+            fn contiguous_entries(&$this, rows_first: bool, outer: usize) -> Option<&[F]> {
+                $inner.contiguous_entries(rows_first, outer)
             }
             #[cfg(feature = "parallel")]
             fn shared_traversal<'a>(

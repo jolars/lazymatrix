@@ -14,10 +14,10 @@ pub trait MatrixWrite<F: Scalar>: MatrixShape {
         None
     }
 
-    /// Borrow all writable entries in forward row-major (true) or
-    /// column-major (false) order when contiguous.
+    /// Borrow a forward writable row (true) or column (false). Support
+    /// must be uniform across all lanes of the requested orientation.
     #[doc(hidden)]
-    fn contiguous_entries_mut(&mut self, _rows_first: bool) -> Option<&mut [F]> {
+    fn contiguous_entries_mut(&mut self, _rows_first: bool, _outer: usize) -> Option<&mut [F]> {
         None
     }
 

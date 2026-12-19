@@ -392,8 +392,9 @@ normalization, norm, and product workloads used by clustlasso-cd.
   - [x] Profile contiguous eager and in-place normalization passes. Vectorize
     row and ordered-chain stages on contiguous ndarray storage. See
     [eager conversion measurements](benches/dense_normalization.md#contiguous-eager-conversion).
-  - [ ] Evaluate fitting and conversion improvements on faer and nalgebra and
-    share measured profitable kernels across dense backends.
+  - [x] Benchmark faer and nalgebra fitting and conversion. Share the
+    leading row fitter and contiguous conversion kernels across dense
+    backends. See [dense backend measurements](benches/dense_normalization.md#faer-and-nalgebra).
   - [ ] Profile computation on decoded Zarr chunks relative to decoding and
     storage reads. Reuse profitable kernels over valid chunk entries where
     computation accounts for a significant part of scan time.

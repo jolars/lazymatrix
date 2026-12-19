@@ -90,6 +90,11 @@ macro_rules! dense_source {
             fn traversal_layout(&self) -> crate::TraversalLayout {
                 crate::TraversalLayout::Full
             }
+            fn contiguous_entries(&self, rows_first: bool, outer: usize) -> Option<&[F]> {
+                let view = self.as_ref().as_dyn_stride();
+                let view = if rows_first { view.transpose() } else { view };
+                view.col(outer).try_as_col_major().map(|col| col.as_slice())
+            }
             #[cfg(feature = "parallel")]
             crate::normalization::pipeline::source::shared_dense!(
                 self,

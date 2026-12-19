@@ -13,6 +13,16 @@ macro_rules! dense {
                 self[(row, column)]
             }
 
+            fn try_fit_rows(
+                &self,
+                spec: crate::RowNormalization,
+            ) -> Option<crate::RowNormalizationParams<F>>
+            where
+                F: crate::execution::ParallelData,
+            {
+                Some(spec.fit(self).unwrap())
+            }
+
             #[cfg(feature = "parallel")]
             fn with_shared_read(&self, visit: &mut dyn FnMut(&(dyn MatrixRead<F> + Sync)))
             where
