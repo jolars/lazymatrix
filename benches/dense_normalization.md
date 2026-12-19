@@ -207,3 +207,36 @@ Column-major medians differed by less than 1% between builds. Constant
 columns took about 0.82 ms to fit in column-major storage, compared with
 1.22 ms for varying columns. Row-major constant and varying columns took
 about the same time within each scalar type.
+
+## Contiguous eager conversion
+
+Row and chain conversion process one contiguous row or column at a time
+when ndarray input and output share the same forward layout. The first
+standardization stage combines the copy, subtraction, and division.
+Later stages operate on the destination in fitted order. In-place
+conversion applies all stages directly to each lane. The generic x86-64
+build emits packed subtraction and division for both scalar types.
+Strided views and mismatched layouts use the indexed or traversal paths.
+
+The [serial measurements](dense_normalization_eager.csv) compare baseline
+`bfceb38` and the optimized build with the same benchmark harness on CPU 10.
+Each case uses 12 Criterion samples and the generic build settings above.
+Fitting takes place outside the timer. Eager conversion reuses an output
+buffer and copies the fitted metadata. Each in-place iteration starts
+with a fresh clone prepared outside the timer and borrows the parameters.
+
+```sh
+taskset -c 10 cargo bench --locked --bench dense_normalization --features ndarray_v0_17 \
+  -- '/8192x256/(eager|in_place)_' --noplot --output-format bencher
+```
+
+| Chain at 8,192 × 256 | Layout | Baseline f32 (ms) | Optimized f32 (ms) | Baseline f64 (ms) | Optimized f64 (ms) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Eager | Row-major | 4.060 | 0.628 | 4.155 | 2.053 |
+| In-place | Row-major | 2.957 | 0.619 | 3.876 | 2.032 |
+| Eager | Column-major | 2.727 | 0.805 | 4.014 | 2.470 |
+| In-place | Column-major | 2.923 | 0.680 | 4.004 | 2.435 |
+
+Row-only in-place conversion was 1.6–5.4 times faster. Row-only eager
+conversion improved on row-major inputs and took 1–3% longer on
+column-major inputs. The column-only controls varied by up to 3%.

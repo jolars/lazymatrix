@@ -67,6 +67,36 @@ impl<M: MaterializeDense<F>, F: Scalar, S: AsRef<[F]>> Materialize<M>
     }
 }
 
+fn normalize_contiguous<P: NormalizationParams>(
+    params: &P,
+    out: &mut (impl MatrixWrite<P::Scalar> + ?Sized),
+    source: Option<&[P::Scalar]>,
+    rows_first: bool,
+) -> bool {
+    let width = if rows_first { out.ncols() } else { out.nrows() };
+    if width == 0 {
+        return true;
+    }
+    let Some(values) = out.contiguous_entries_mut(rows_first) else {
+        return false;
+    };
+    for (outer, lane) in values.chunks_exact_mut(width).enumerate() {
+        let input = source.map(|s| &s[outer * width..][..width]);
+        params.normalize_lane(lane, input, rows_first, outer);
+    }
+    true
+}
+
+fn normalize_in_place<P: NormalizationParams>(
+    params: &P,
+    data: &mut (impl MatrixRead<P::Scalar> + MatrixWrite<P::Scalar>),
+) {
+    let rows_first = data.write_rows_first().unwrap_or(false);
+    if !normalize_contiguous(params, data, None, rows_first) {
+        crate::materialize::map_dense(data, |v, i, j| params.logical_entry(v, i, j));
+    }
+}
+
 fn traverse<M, P, O>(data: &M, params: &P, out: &mut O) -> Result<(), M::Error>
 where
     P: NormalizationParams,
@@ -75,6 +105,13 @@ where
 {
     if data.nrows() == 0 || data.ncols() == 0 {
         return Ok(());
+    }
+    if let Some(rows_first) = out.write_rows_first() {
+        if let Some(source) = data.contiguous_entries(rows_first) {
+            if normalize_contiguous(params, out, Some(source), rows_first) {
+                return Ok(());
+            }
+        }
     }
     if data.traversal_layout() != TraversalLayout::Full {
         // Implicit zeros undergo every stage. Replacing stored cells afterward
@@ -160,12 +197,13 @@ where
         if centers.is_none() && scales.is_none() {
             return;
         }
-        let entry = |v, i, _| crate::materialize::normalized(v, i, centers, scales);
         #[cfg(feature = "parallel")]
-        if crate::materialize::parallel::map(data, entry) {
+        if crate::materialize::parallel::map(data, |v, i, _| {
+            crate::materialize::normalized(v, i, centers, scales)
+        }) {
             return;
         }
-        crate::materialize::map_dense(data, entry);
+        normalize_in_place(self, data);
     }
 }
 
@@ -180,6 +218,6 @@ where
         if crate::materialize::parallel::map(data, self.shared_entry()) {
             return;
         }
-        crate::materialize::map_dense(data, |v, i, j| self.entry(v, i, j));
+        normalize_in_place(self, data);
     }
 }

@@ -87,7 +87,7 @@ fn benchmark_layout<F: Scalar + Send + Sync + 'static>(
     });
 
     macro_rules! eager {
-        ($name:literal, $recipe:expr) => {{
+        ($name:literal, $in_place:literal, $recipe:expr) => {{
             let lazy = LazyMatrix::new(&data, $recipe).unwrap();
             group.bench_function($name, |b| {
                 b.iter(|| {
@@ -95,11 +95,21 @@ fn benchmark_layout<F: Scalar + Send + Sync + 'static>(
                     black_box(eager);
                 })
             });
+            group.bench_function($in_place, |b| {
+                b.iter_batched_ref(
+                    || data.clone(),
+                    |buffer| {
+                        let op = LazyMatrix::from_parts(buffer, lazy.normalization().view());
+                        black_box(op.into_eager());
+                    },
+                    criterion::BatchSize::PerIteration,
+                )
+            });
         }};
     }
-    eager!("eager_columns", column_standard);
-    eager!("eager_rows", row_standard);
-    eager!("eager_chain", chain);
+    eager!("eager_columns", "in_place_columns", column_standard);
+    eager!("eager_rows", "in_place_rows", row_standard);
+    eager!("eager_chain", "in_place_chain", chain);
     let constant = Array2::from_elem(shape, F::from_f64(0.1).unwrap());
     group.bench_function("constant_mean", |b| {
         let recipe = ColumnNormalization::new(Centering::Mean, Scaling::None);

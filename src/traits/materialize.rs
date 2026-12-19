@@ -78,6 +78,10 @@ impl<M: MatrixWrite<F> + ?Sized, F: Scalar> MatrixWrite<F> for &mut M {
         (**self).write_rows_first()
     }
 
+    fn contiguous_entries_mut(&mut self, rows_first: bool) -> Option<&mut [F]> {
+        (**self).contiguous_entries_mut(rows_first)
+    }
+
     #[cfg(feature = "parallel")]
     fn try_parallel_lanes(
         &mut self,

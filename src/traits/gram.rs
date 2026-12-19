@@ -14,6 +14,13 @@ pub trait MatrixWrite<F: Scalar>: MatrixShape {
         None
     }
 
+    /// Borrow all writable entries in forward row-major (true) or
+    /// column-major (false) order when contiguous.
+    #[doc(hidden)]
+    fn contiguous_entries_mut(&mut self, _rows_first: bool) -> Option<&mut [F]> {
+        None
+    }
+
     /// Run a visitor on disjoint mutable rows or columns, once per lane.
     /// Return false without writing when parallel access is unavailable.
     #[doc(hidden)]

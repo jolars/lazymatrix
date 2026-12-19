@@ -389,8 +389,9 @@ normalization, norm, and product workloads used by clustlasso-cd.
   - [x] Measure column reductions and constant detection in both ndarray
     layouts. Vectorize row-major L1 and L2 norms, minima, ranges, and
     maximum absolute values. See [dense column reductions](benches/dense_normalization.md#dense-column-reductions).
-  - [ ] Profile contiguous eager and in-place normalization passes, including
-    row and ordered-chain stages.
+  - [x] Profile contiguous eager and in-place normalization passes. Vectorize
+    row and ordered-chain stages on contiguous ndarray storage. See
+    [eager conversion measurements](benches/dense_normalization.md#contiguous-eager-conversion).
   - [ ] Evaluate fitting and conversion improvements on faer and nalgebra and
     share measured profitable kernels across dense backends.
   - [ ] Profile computation on decoded Zarr chunks relative to decoding and

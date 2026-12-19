@@ -22,6 +22,25 @@ mod private {
         fn assert_shape(&self, nrows: usize, ncols: usize);
         fn logical_entry(&self, value: F, row: usize, column: usize) -> F;
 
+        // Each stage sees a complete contiguous row or column. A chain
+        // reads the original source only for its first stage.
+        fn normalize_lane(
+            &self,
+            lane: &mut [F],
+            source: Option<&[F]>,
+            rows_first: bool,
+            outer: usize,
+        ) {
+            for (inner, value) in lane.iter_mut().enumerate() {
+                let raw = source.map_or(*value, |s| s[inner]);
+                *value = if rows_first {
+                    self.logical_entry(raw, outer, inner)
+                } else {
+                    self.logical_entry(raw, inner, outer)
+                };
+            }
+        }
+
         // Corrections apply scales directly, avoiding cancellation and
         // nonfinite centers in differences of normalized values.
         fn scaled_correction(&self, value: F, row: usize, column: usize) -> F;
@@ -975,6 +994,16 @@ impl<F: crate::Scalar, S: AsRef<[F]>> NormalizationParams for ColumnNormalizatio
 }
 
 impl<F: crate::Scalar, S: AsRef<[F]>> private::Params<F> for ColumnNormalizationParams<F, S> {
+    fn normalize_lane(&self, lane: &mut [F], source: Option<&[F]>, rows_first: bool, outer: usize) {
+        crate::materialize::normalize_lane(
+            lane,
+            source,
+            (!rows_first).then_some(outer),
+            self.centers(),
+            self.scales(),
+        );
+    }
+
     fn logical_entry(&self, value: F, _row: usize, column: usize) -> F {
         crate::materialize::normalized(value, column, self.centers(), self.scales())
     }
@@ -1003,6 +1032,16 @@ impl<F: crate::Scalar, S: AsRef<[F]>> NormalizationParams for RowNormalizationPa
 }
 
 impl<F: crate::Scalar, S: AsRef<[F]>> private::Params<F> for RowNormalizationParams<F, S> {
+    fn normalize_lane(&self, lane: &mut [F], source: Option<&[F]>, rows_first: bool, outer: usize) {
+        crate::materialize::normalize_lane(
+            lane,
+            source,
+            rows_first.then_some(outer),
+            self.centers(),
+            self.scales(),
+        );
+    }
+
     fn logical_entry(&self, value: F, row: usize, _column: usize) -> F {
         crate::materialize::normalized(value, row, self.centers(), self.scales())
     }

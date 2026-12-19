@@ -508,6 +508,11 @@ impl<F: Scalar, S: AsRef<[F]>> NormalizationParams
 impl<F: Scalar, S: AsRef<[F]>> private::Params<F>
     for FittedRowNormalization<RowNormalizationParams<F, S>>
 {
+    fn normalize_lane(&self, lane: &mut [F], source: Option<&[F]>, rows_first: bool, outer: usize) {
+        self.parameters
+            .normalize_lane(lane, source, rows_first, outer);
+    }
+
     fn logical_entry(&self, value: F, row: usize, column: usize) -> F {
         self.parameters.logical_entry(value, row, column)
     }
@@ -589,6 +594,17 @@ where
     fn logical_entry(&self, value: A::Scalar, row: usize, column: usize) -> A::Scalar {
         self.entry(value, row, column)
     }
+    fn normalize_lane(
+        &self,
+        lane: &mut [A::Scalar],
+        source: Option<&[A::Scalar]>,
+        rows_first: bool,
+        outer: usize,
+    ) {
+        self.first.normalize_lane(lane, source, rows_first, outer);
+        self.next.normalize_lane(lane, None, rows_first, outer);
+    }
+
     fn scaled_correction(&self, value: A::Scalar, row: usize, column: usize) -> A::Scalar {
         self.next.scaled_correction(
             self.first.scaled_correction(value, row, column),

@@ -297,6 +297,16 @@ where
     fn traversal_layout(&self) -> crate::TraversalLayout {
         crate::TraversalLayout::Full
     }
+    fn contiguous_entries(&self, rows_first: bool) -> Option<&[F]> {
+        if rows_first {
+            self.as_slice()
+        } else if self.t().is_standard_layout() {
+            self.as_slice_memory_order()
+        } else {
+            None
+        }
+    }
+
     #[cfg(feature = "parallel")]
     crate::normalization::pipeline::source::shared_dense!(self, self.view());
     fn for_each_entry(

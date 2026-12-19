@@ -34,6 +34,63 @@ pub(crate) fn validate_output<F: Scalar>(
     crate::gram::validate_normalization(source.ncols(), centers, scales);
 }
 
+pub(crate) fn normalize_lane<F: Scalar>(
+    lane: &mut [F],
+    source: Option<&[F]>,
+    fixed: Option<usize>,
+    centers: Option<&[F]>,
+    scales: Option<&[F]>,
+) {
+    if let Some(input) = source {
+        // Fuse the copy with the first standardization stage.
+        if let (Some(c), Some(s)) = (centers, scales) {
+            if let Some(index) = fixed {
+                let (center, scale) = (c[index], s[index]);
+                for (value, &raw) in lane.iter_mut().zip(input) {
+                    *value = (raw - center) / scale;
+                }
+            } else {
+                for (((value, &raw), &center), &scale) in lane.iter_mut().zip(input).zip(c).zip(s) {
+                    *value = (raw - center) / scale;
+                }
+            }
+            return;
+        }
+        lane.copy_from_slice(input);
+    }
+    if let Some(index) = fixed {
+        let center = centers.map(|c| c[index]);
+        let scale = scales.map(|s| s[index]);
+        for value in lane {
+            if let Some(center) = center {
+                *value = *value - center;
+            }
+            if let Some(scale) = scale {
+                *value = *value / scale;
+            }
+        }
+    } else {
+        match (centers, scales) {
+            (Some(c), Some(s)) => {
+                for ((value, &center), &scale) in lane.iter_mut().zip(c).zip(s) {
+                    *value = (*value - center) / scale;
+                }
+            }
+            (Some(c), None) => {
+                for (value, &center) in lane.iter_mut().zip(c) {
+                    *value = *value - center;
+                }
+            }
+            (None, Some(s)) => {
+                for (value, &scale) in lane.iter_mut().zip(s) {
+                    *value = *value / scale;
+                }
+            }
+            (None, None) => {}
+        }
+    }
+}
+
 pub(crate) fn normalized<F: Scalar>(
     mut value: F,
     column: usize,
