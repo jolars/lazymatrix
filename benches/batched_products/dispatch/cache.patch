@@ -1,0 +1,106 @@
+diff --git a/src/dense_kernels/gram.rs b/src/dense_kernels/gram.rs
+index 5ee07d5..3d084e6 100644
+--- a/src/dense_kernels/gram.rs
++++ b/src/dense_kernels/gram.rs
+@@ -6,9 +6 @@ use super::dispatch::{Dispatch, InstructionSet, meets_minimum};
+-#[inline(always)]
+-pub(crate) fn accumulate_gram_panel<F: Scalar>(
+-    left: &[F; TILE * TILE],
+-    right: &[F; TILE * TILE],
+-    block: &mut [F; TILE * TILE],
+-    weights: &[F],
+-    columns: (usize, usize),
+-    diagonal: bool,
+-) {
++pub(crate) struct GramKernel {
+@@ -16,7 +8,30 @@ pub(crate) fn accumulate_gram_panel<F: Scalar>(
+-    if weights.len() >= 4
+-        && meets_minimum::<F>(columns.1, 16, 8)
+-        && Dispatch::Auto.supports(InstructionSet::Avx2)
+-    {
+-        // SAFETY: Runtime detection checked AVX2.
+-        unsafe { accumulate_avx2(left, right, block, weights, columns, diagonal) };
+-        return;
++    avx2: bool,
++}
++
++impl GramKernel {
++    pub(crate) fn select<F: Scalar>(_rows: usize, _width: usize) -> Self {
++        Self {
++            #[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
++            avx2: _rows >= 4
++                && meets_minimum::<F>(_width, 16, 8)
++                && Dispatch::Auto.supports(InstructionSet::Avx2),
++        }
++    }
++
++    #[inline(always)]
++    pub(crate) fn accumulate<F: Scalar>(
++        &self,
++        left: &[F; TILE * TILE],
++        right: &[F; TILE * TILE],
++        block: &mut [F; TILE * TILE],
++        weights: &[F],
++        columns: (usize, usize),
++        diagonal: bool,
++    ) {
++        #[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
++        if weights.len() >= 4 && self.avx2 {
++            // SAFETY: Runtime detection checked AVX2.
++            unsafe { accumulate_avx2(left, right, block, weights, columns, diagonal) };
++            return;
++        }
++        accumulate(left, right, block, weights, columns, diagonal);
+@@ -24 +38,0 @@ pub(crate) fn accumulate_gram_panel<F: Scalar>(
+-    accumulate(left, right, block, weights, columns, diagonal);
+@@ -107 +121,8 @@ mod tests {
+-            accumulate_gram_panel(&left, rhs, &mut actual, &weights, columns, diagonal);
++            GramKernel::select::<F>(weights.len(), columns.1).accumulate(
++                &left,
++                rhs,
++                &mut actual,
++                &weights,
++                columns,
++                diagonal,
++            );
+diff --git a/src/dense_kernels.rs b/src/dense_kernels.rs
+index fa65283..6a5ed63 100644
+--- a/src/dense_kernels.rs
++++ b/src/dense_kernels.rs
+@@ -7 +7 @@ mod gram;
+-pub(crate) use gram::accumulate_gram_panel;
++pub(crate) use gram::GramKernel;
+diff --git a/src/matmat.rs b/src/matmat.rs
+index 50ea3c3..e966ab3 100644
+--- a/src/matmat.rs
++++ b/src/matmat.rs
+@@ -93,0 +94,2 @@ pub(crate) mod dense {
++        #[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
++        avx2: bool,
+@@ -114,3 +116 @@ pub(crate) mod dense {
+-                if meets_minimum::<F>(tile.responses.len(), 8, 4)
+-                    && Dispatch::Auto.supports(InstructionSet::Avx2)
+-                {
++                if meets_minimum::<F>(tile.responses.len(), 8, 4) && self.avx2 {
+@@ -220,3 +220 @@ pub(crate) mod dense {
+-            if meets_minimum::<F>(tile.responses.len(), 8, 4)
+-                && Dispatch::Auto.supports(InstructionSet::Avx2)
+-            {
++            if meets_minimum::<F>(tile.responses.len(), 8, 4) && self.avx2 {
+@@ -280,0 +279,3 @@ pub(crate) mod dense {
++                #[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
++                avx2: meets_minimum::<F>(rhs.ncols(), 8, 4)
++                    && Dispatch::Auto.supports(InstructionSet::Avx2),
+@@ -324,0 +326,3 @@ pub(crate) mod dense {
++            #[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
++            avx2: meets_minimum::<F>(rhs.ncols(), 8, 4)
++                && Dispatch::Auto.supports(InstructionSet::Avx2),
+diff --git a/src/weighted_panels.rs b/src/weighted_panels.rs
+index 8e3ec2e..3ff049f 100644
+--- a/src/weighted_panels.rs
++++ b/src/weighted_panels.rs
+@@ -163,0 +164 @@ impl<F: Scalar> WeightedGramWorkspace<F> {
++        let kernel = crate::dense_kernels::GramKernel::select::<F>(nrows, nk);
+@@ -175 +176 @@ impl<F: Scalar> WeightedGramWorkspace<F> {
+-            crate::dense_kernels::accumulate_gram_panel(
++            kernel.accumulate(
