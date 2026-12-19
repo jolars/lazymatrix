@@ -119,57 +119,67 @@ stats!(
     col_maxabs_centered(centers: &[P::Scalar]),
 );
 
-// Keep the logical row and the independent column accumulators in cache even
-// for wide or strided matrices. Each column still reduces rows in index order.
-const COLUMN_PANEL: usize = 64;
+const COLUMN_PANEL: usize = 32;
+const ROW_PANEL: usize = 32;
 
-fn fit_moments<F: Scalar>(
-    nrows: usize,
-    columns: std::ops::Range<usize>,
+fn fit_mean_sd<F: Scalar>(
+    data: &(impl MatrixRead<F> + ?Sized),
     spec: ColumnNormalization,
-    get: impl Fn(usize, usize) -> F,
+    entry: impl Fn(F, usize, usize) -> F,
+    columns: std::ops::Range<usize>,
 ) -> ColumnNormalizationStats<F> {
     use crate::column_stats::{accumulate_lane_means, accumulate_lane_squares, finish_lane_means};
 
+    let rows = data.nrows();
+    let mut centers = (spec.center == Centering::Mean).then(|| Vec::with_capacity(columns.len()));
     let divisor = match spec.scale {
-        Scaling::Sd { df } => Some(super::super::sd_divisor::<F>(nrows, df)),
+        Scaling::Sd { df } => Some(super::super::sd_divisor::<F>(rows, df)),
         _ => None,
     };
-    let mut centers = (spec.center == Centering::Mean).then(|| Vec::with_capacity(columns.len()));
     let mut scales = divisor.map(|_| Vec::with_capacity(columns.len()));
-    let width = COLUMN_PANEL.min(columns.len());
-    let mut values = vec![F::zero(); width];
-    let mut first = values.clone();
-    let mut means = values.clone();
-    let mut constant = vec![true; width];
-    let mut squares = values.clone();
+    let mut values = [F::zero(); COLUMN_PANEL * ROW_PANEL];
+    let mut first = [F::zero(); COLUMN_PANEL];
+    let mut means = [F::zero(); COLUMN_PANEL];
+    let mut constant = [true; COLUMN_PANEL];
+    let mut squares = [F::zero(); COLUMN_PANEL];
+    // Keep neighboring columns together even when the indexed input is
+    // strided. Accumulate each column in increasing row order.
     for start in columns.clone().step_by(COLUMN_PANEL) {
-        let len = COLUMN_PANEL.min(columns.end - start);
-        let (values, first) = (&mut values[..len], &mut first[..len]);
-        let (means, constant) = (&mut means[..len], &mut constant[..len]);
-        means.fill(F::zero());
-        constant.fill(true);
-        let read = |row, buffer: &mut [F]| {
-            for (j, value) in buffer.iter_mut().enumerate() {
-                *value = get(row, start + j);
+        let width = COLUMN_PANEL.min(columns.end - start);
+        let first = &mut first[..width];
+        let (means, constant) = (&mut means[..width], &mut constant[..width]);
+        let read = |i, out: &mut [F]| {
+            for (offset, j) in (start..start + width).enumerate() {
+                for (r, row) in out.chunks_exact_mut(width).enumerate() {
+                    row[offset] = entry(data.get(i + r, j), i + r, j);
+                }
             }
         };
-        read(0, first);
-        accumulate_lane_means(means, constant, first, first);
-        for i in 1..nrows {
+        means.fill(F::zero());
+        constant.fill(true);
+        for i in (0..rows).step_by(ROW_PANEL) {
+            let values = &mut values[..ROW_PANEL.min(rows - i) * width];
             read(i, values);
-            accumulate_lane_means(means, constant, first, values);
+            if i == 0 {
+                first.copy_from_slice(&values[..width]);
+            }
+            for row in values.chunks_exact(width) {
+                accumulate_lane_means(means, constant, first, row);
+            }
         }
-        finish_lane_means(means, constant, first, nrows);
+        finish_lane_means(means, constant, first, rows);
         if let Some(centers) = &mut centers {
             centers.extend_from_slice(means);
         }
         if let (Some(divisor), Some(scales)) = (divisor, &mut scales) {
-            let squares = &mut squares[..len];
+            let squares = &mut squares[..width];
             squares.fill(F::zero());
-            for i in 0..nrows {
+            for i in (0..rows).step_by(ROW_PANEL) {
+                let values = &mut values[..ROW_PANEL.min(rows - i) * width];
                 read(i, values);
-                accumulate_lane_squares(squares, means, values);
+                for row in values.chunks_exact(width) {
+                    accumulate_lane_squares(squares, means, row);
+                }
             }
             scales.extend(squares.iter().map(|&sum| (sum / divisor).sqrt()));
         }
@@ -192,49 +202,10 @@ impl<M: MatrixRead<F> + MatrixErrorType, F: Scalar + ParallelData> FitDense<M, F
         data: &M,
         prefix: &P,
     ) -> Result<Self::Params, M::Error> {
-        let (nrows, ncols) = (data.nrows(), data.ncols());
-        let moments = (self.center == Centering::Mean && self.scale == Scaling::None)
-            || (matches!(self.center, Centering::None | Centering::Mean)
-                && matches!(self.scale, Scaling::Sd { .. }));
-        if moments && nrows != 0 && ncols != 0 {
-            #[cfg(feature = "parallel")]
-            if super::parallel::ready(
-                nrows.saturating_mul(ncols),
-                crate::normalization::parallel::fit_minimum(self),
-            ) {
-                use crate::normalization::parallel::{Work, fit_minimum, fit_parts};
-                let mut stats = None;
-                let entry = prefix.shared_entry();
-                data.with_shared_read(&mut |data| {
-                    stats = fit_parts(
-                        ncols,
-                        self,
-                        Work {
-                            entries: nrows.saturating_mul(ncols),
-                            minimum: fit_minimum(self),
-                            scratch_per_worker: COLUMN_PANEL
-                                * (4 * std::mem::size_of::<F>() + std::mem::size_of::<bool>()),
-                        },
-                        |end| end.saturating_mul(nrows),
-                        |columns| {
-                            Ok::<_, std::convert::Infallible>(fit_moments(
-                                nrows,
-                                columns,
-                                self,
-                                |i, j| entry(data.get(i, j), i, j),
-                            ))
-                        },
-                    );
-                });
-                if let Some(stats) = stats {
-                    return Ok(Self::params_from_stats(ncols, stats.unwrap()));
-                }
-            }
-            let stats = fit_moments(nrows, 0..ncols, self, |i, j| {
-                prefix.entry(data.get(i, j), i, j)
-            });
-            return Ok(Self::params_from_stats(ncols, stats));
-        }
+        let mean_sd = data.nrows() != 0
+            && ((self.center == Centering::Mean && self.scale == Scaling::None)
+                || (matches!(self.scale, Scaling::Sd { .. })
+                    && matches!(self.center, Centering::Mean | Centering::None)));
         #[cfg(feature = "parallel")]
         if super::parallel::ready(
             data.nrows().saturating_mul(data.ncols()),
@@ -243,11 +214,38 @@ impl<M: MatrixRead<F> + MatrixErrorType, F: Scalar + ParallelData> FitDense<M, F
             let mut stats = None;
             let entry = prefix.shared_entry();
             data.with_shared_read(&mut |data| {
-                stats = super::stats::try_fit(&source::DenseTraversal(data), self, &entry);
+                if mean_sd {
+                    use crate::normalization::parallel::{Work, fit_minimum, fit_parts};
+                    let (rows, cols) = (data.nrows(), data.ncols());
+                    stats = fit_parts(
+                        cols,
+                        self,
+                        Work {
+                            entries: rows.saturating_mul(cols),
+                            minimum: fit_minimum(self),
+                            scratch_per_worker: COLUMN_PANEL
+                                * ((ROW_PANEL + 3) * std::mem::size_of::<F>()
+                                    + std::mem::size_of::<bool>()),
+                        },
+                        |end| end.saturating_mul(rows),
+                        |columns| {
+                            Ok::<_, std::convert::Infallible>(fit_mean_sd(
+                                data, self, &entry, columns,
+                            ))
+                        },
+                    )
+                    .map(Result::unwrap);
+                } else {
+                    stats = super::stats::try_fit(&source::DenseTraversal(data), self, &entry);
+                }
             });
             if let Some(stats) = stats {
                 return Ok(Self::params_from_stats(data.ncols(), stats));
             }
+        }
+        if mean_sd {
+            let stats = fit_mean_sd(data, self, |v, i, j| prefix.entry(v, i, j), 0..data.ncols());
+            return Ok(Self::params_from_stats(data.ncols(), stats));
         }
         self.fit(&Logical { data, prefix })
     }

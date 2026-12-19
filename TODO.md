@@ -382,11 +382,10 @@ normalization, norm, and product workloads used by clustlasso-cd.
     bounded row panels, ordered means and centered sums of squares, and exact
     finite constant detection. See [row fitting in column-major
     storage](benches/dense_normalization.md#row-fitting-in-column-major-storage).
-  - [x] Optimize column mean and standard deviation fitting on the logical
-    intermediate of mixed row and column normalization chains with bounded
-    traversal buffers and ordered stages. See [column fitting in mixed
-    normalization
-    chains](benches/dense_normalization.md#column-fitting-in-mixed-normalization-chains).
+  - [x] Optimize mean and standard deviation fitting on the logical intermediate
+    of mixed row and column normalization chains. Reuse bounded traversal
+    buffers and preserve the fitted stage order. See [mixed-chain column
+    fitting](benches/dense_normalization.md#mixed-chain-column-fitting).
   - [ ] Profile column-major column reductions and evaluate L1 and L2 norms,
     extrema, and constant detection in both dense storage layouts.
   - [ ] Profile contiguous eager and in-place normalization passes, including

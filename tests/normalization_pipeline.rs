@@ -375,6 +375,81 @@ fn constructors_and_arbitrary_tree_shapes_agree() {
 
 #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
 #[test]
+fn mixed_column_panels_preserve_order_and_nonfinite_values() {
+    fn check<F: lazymatrix::Scalar + Send + Sync>(rows: usize, cols: usize) {
+        let data = Dense::new(
+            rows,
+            cols,
+            (0..rows * cols)
+                .map(|index| {
+                    let (i, j) = (index / cols, index % cols);
+                    match j % 9 {
+                        0 => F::from_f64(0.1).unwrap(),
+                        1 => F::max_value(),
+                        2 => -F::zero(),
+                        3 if i == 17 => F::nan(),
+                        4 if i == 32 => F::infinity(),
+                        5 if i % 2 == 0 => F::neg_infinity(),
+                        6 => F::from_f64([1e16, 1., -1e16][i % 3]).unwrap(),
+                        7 => F::from_f64(1e12 + i as f64 / 4.).unwrap(),
+                        _ => F::from_usize((i * 3 + j * 7) % 17).unwrap(),
+                    }
+                })
+                .collect(),
+        );
+        let row = RowNormalization::new(Centering::None, Scaling::None);
+        let equal = |actual: F, expected: F| {
+            if expected.is_nan() {
+                assert!(actual.is_nan());
+            } else {
+                assert_eq!(actual, expected);
+                assert_eq!(actual.is_sign_negative(), expected.is_sign_negative());
+            }
+        };
+        for column in [
+            ColumnNormalization::new(Centering::Mean, Scaling::None),
+            ColumnNormalization::new(Centering::None, Scaling::Sd { df: 0 }),
+            ColumnNormalization::new(Centering::Mean, Scaling::Sd { df: 1 }),
+            ColumnNormalization::new(Centering::Mean, Scaling::Sd { df: rows }),
+        ] {
+            let fitted = row.then(column).fit(&data).unwrap();
+            let params = fitted.next();
+            assert_eq!(params.centers().is_some(), column.center != Centering::None);
+            assert_eq!(params.scales().is_some(), column.scale != Scaling::None);
+            for j in 0..cols {
+                let values = (0..rows).map(|i| data.get(i, j));
+                let first = data.get(0, j);
+                let mean = if first.is_finite() && values.clone().all(|v| v == first) {
+                    F::zero() + first
+                } else {
+                    values.clone().fold(F::zero(), |sum, v| sum + v) / F::from_usize(rows).unwrap()
+                };
+                if let Some(centers) = params.centers() {
+                    equal(centers[j], mean);
+                }
+                if let (Scaling::Sd { df }, Some(scales)) = (column.scale, params.scales()) {
+                    let divisor = if df < rows {
+                        F::from_usize(rows - df).unwrap()
+                    } else {
+                        F::nan()
+                    };
+                    let squares = values.fold(F::zero(), |sum, v| {
+                        let deviation = v - mean;
+                        sum + deviation * deviation
+                    });
+                    let scale = (squares / divisor).sqrt();
+                    equal(scales[j], if scale == F::zero() { F::one() } else { scale });
+                }
+            }
+        }
+    }
+    check::<f32>(37, 65);
+    check::<f64>(37, 65);
+    check::<f64>(7, 137);
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+#[test]
 fn explicit_stages_preserve_ieee_values_and_ownership() {
     let row =
         RowNormalizationParams::from_parts(2, Some(vec![-0., -2.]), Some(vec![-2., f64::INFINITY]));
@@ -457,66 +532,6 @@ fn empty_and_repeated_row_chains_need_no_design_workspace() {
             .unwrap();
         assert_eq!(transpose, vec![0.; ncols]);
         assert_eq!(data.reads.get(), 0);
-    }
-}
-
-#[test]
-fn mixed_chain_column_moments_preserve_constants_and_nonfinite_values() {
-    let (nrows, ncols) = (7, 137);
-    let values = (0..nrows)
-        .flat_map(|i| {
-            (0..ncols).map(move |j| match j % 7 {
-                0 => f64::MAX,
-                1 => f64::NEG_INFINITY,
-                2 if i == 3 => f64::NAN,
-                3 if i == 3 => f64::INFINITY,
-                4 => -0.,
-                5 => 1e12 + i as f64 / 4.,
-                _ => j as f64 - i as f64,
-            })
-        })
-        .collect();
-    let data = Dense::new(nrows, ncols, values);
-    let equal = |actual: f64, expected: f64| {
-        if expected.is_nan() {
-            assert!(actual.is_nan());
-        } else {
-            assert_eq!(actual.to_bits(), expected.to_bits());
-        }
-    };
-    for spec in [
-        ColumnNormalization::new(Centering::Mean, Scaling::None),
-        ColumnNormalization::new(Centering::Mean, Scaling::Sd { df: 1 }),
-        ColumnNormalization::new(Centering::None, Scaling::Sd { df: 0 }),
-        ColumnNormalization::new(Centering::Mean, Scaling::Sd { df: nrows }),
-    ] {
-        let fit = RowNormalization::default().then(spec).fit(&data).unwrap();
-        let params = fit.next();
-        for j in 0..ncols {
-            let values = || (0..nrows).map(|i| data.get(i, j));
-            let first = data.get(0, j);
-            let mean = if first.is_finite() && values().all(|v| v == first) {
-                0. + first
-            } else {
-                values().sum::<f64>() / nrows as f64
-            };
-            if let Some(centers) = params.centers() {
-                equal(centers[j], mean);
-            } else {
-                assert_eq!(spec.center, Centering::None);
-            }
-            if let Scaling::Sd { df } = spec.scale {
-                let divisor = if df < nrows {
-                    (nrows - df) as f64
-                } else {
-                    f64::NAN
-                };
-                let sd = (values().map(|v| (v - mean) * (v - mean)).sum::<f64>() / divisor).sqrt();
-                equal(params.scales().unwrap()[j], if sd == 0. { 1. } else { sd });
-            } else {
-                assert!(params.scales().is_none());
-            }
-        }
     }
 }
 
@@ -673,18 +688,7 @@ fn large_pipelines_preserve_fitting_products_and_view_coordinates() {
             let serial = recipe
                 .fit(&source.view().with_execution(Execution::serial()))
                 .unwrap();
-            for (a, b) in [
-                (
-                    automatic.first().next().centers().unwrap(),
-                    serial.first().next().centers().unwrap(),
-                ),
-                (
-                    automatic.first().next().scales().unwrap(),
-                    serial.first().next().scales().unwrap(),
-                ),
-            ] {
-                close(a.iter().copied(), b.iter().copied());
-            }
+            assert_eq!(automatic.first().next(), serial.first().next());
             close(
                 automatic
                     .next()
