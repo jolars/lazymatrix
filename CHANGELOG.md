@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.15.1](https://github.com/jolars/lazymatrix/compare/v0.15.0...v0.15.1) (2026-12-19)
+
+### Performance Improvements
+
+- vectorize column fitting in mixed normalization chains ([`6e79461`](https://github.com/jolars/lazymatrix/commit/6e79461d856d111bd49ae3273ee1ed9bfc2a9a68))
+- vectorize column-major row normalization fitting ([`f527abe`](https://github.com/jolars/lazymatrix/commit/f527abe57b5888958a6d58a6641336526e697721))
+- vectorize row-major normalization fitting ([`d3d7842`](https://github.com/jolars/lazymatrix/commit/d3d7842efae0d4acde1663fe4110b04833bf91f1))
+- vectorize weighted Gram panel accumulation ([`60bf2e6`](https://github.com/jolars/lazymatrix/commit/60bf2e60a609e1ece0f478f0b9b1bb81f75f023e))
+- vectorize centered dense vector and batched products ([`f5ef9e3`](https://github.com/jolars/lazymatrix/commit/f5ef9e3c0e899407c9e8d0a0667fd4f0b9732fb0))
+- tune SIMD dispatch and accelerate f32 kernels ([`55a96f0`](https://github.com/jolars/lazymatrix/commit/55a96f07700616ce27d874d897b1e2703805c8fe))
+- vectorize centered and vector reductions ([`d3725ba`](https://github.com/jolars/lazymatrix/commit/d3725ba3d703870834c7eff858601e6fe073d6a7))
+- vectorize dense updates and weighted column statistics ([`8eba998`](https://github.com/jolars/lazymatrix/commit/8eba99858cc4659291cd8bebf972ebd0cf78dbf2))
+- vectorize centered and weighted column dots ([`8e4927b`](https://github.com/jolars/lazymatrix/commit/8e4927b80b6daaebeb12601546a149f5a2c447ef))
+- vectorize dense column dots and checked updates ([`5fa48d9`](https://github.com/jolars/lazymatrix/commit/5fa48d91516bb736c7844aadad487a73381e0534))
+
 ## [0.15.0](https://github.com/jolars/lazymatrix/compare/v0.14.0...v0.15.0) (2026-12-17)
 
 ### Breaking changes
