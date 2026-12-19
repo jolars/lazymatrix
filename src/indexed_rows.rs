@@ -102,6 +102,9 @@ impl<'a, M: MatrixShape, F> IndexedRows<'a, M, F> {
 }
 
 impl<M: MatrixShape, F> MatrixShape for IndexedRows<'_, M, F> {
+    fn execution_policy(&self) -> crate::Execution {
+        self.source.execution_policy()
+    }
     fn nrows(&self) -> usize {
         self.rows.len()
     }

@@ -503,8 +503,5 @@ forward!(
     self,
     self.inner,
     configured,
-    self.inner
-        .execution_policy()
-        .restrict(self.execution())
-        .clone()
+    self.inner.execution_policy().restrict(self.execution())
 );

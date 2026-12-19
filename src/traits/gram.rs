@@ -148,6 +148,7 @@ pub trait WeightedGramKernel<F: Scalar>: MatrixShape + MatrixErrorType {
         W: VectorView<F> + ?Sized,
         O: MatrixWrite<F> + ?Sized,
     {
+        let _simd = _execution.simd().enter();
         self.weighted_gram_normalized_into(weights, centers, scales, out)
     }
 }
@@ -234,5 +235,5 @@ forward!(
     self.inner,
     self.execution(),
     execution,
-    self.execution().restrict(execution)
+    &self.execution().restrict(execution)
 );

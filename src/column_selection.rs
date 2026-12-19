@@ -111,6 +111,9 @@ impl<'a, O: ?Sized> ColumnSelection<'a, O> {
 }
 
 impl<O: MatrixShape + ?Sized> MatrixShape for ColumnSelection<'_, O> {
+    fn execution_policy(&self) -> crate::Execution {
+        self.inner.execution_policy()
+    }
     fn nrows(&self) -> usize {
         self.inner.nrows()
     }
@@ -356,6 +359,7 @@ impl<M: RawColumns<F> + MatrixErrorType, F: Scalar, S: AsRef<[F]>> FittedSelecti
         beta: F,
         out: &mut Y,
     ) {
+        let _simd = self.execution_policy().simd().enter();
         assert_eq!(
             x.len(),
             self.ncols(),
@@ -414,6 +418,7 @@ where
         beta: F,
         out: &mut Y,
     ) {
+        let _simd = self.execution_policy().simd().enter();
         assert_eq!(
             x.len(),
             self.nrows(),
@@ -498,12 +503,14 @@ where
             }
         };
         let input_sum = sparse.then(|| self.sparse_input_sum(x)).flatten();
+        let simd = crate::Simd::current();
         for_each_weighted_output(output, 0, workers, &cost, &|j, out| {
             let source = columns[j];
             let column = LazyColumn::new(
                 data.raw_column(source),
                 params.centers().map_or_else(F::zero, |c| c[source]),
                 params.scales().map_or_else(F::one, |s| s[source]),
+                simd,
             );
             let product = transpose_dot(
                 column,

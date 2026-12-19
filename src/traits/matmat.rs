@@ -172,6 +172,7 @@ pub trait MatMatInto<F: Scalar>: MatrixShape + MatrixErrorType {
         R: crate::MatrixRead<F> + ?Sized,
         O: crate::MatrixRead<F> + crate::MatrixWrite<F> + ?Sized,
     {
+        let _simd = execution.simd().enter();
         // Preserve existing normalization overrides for unconfigured calls.
         if execution.is_serial() {
             crate::matmat::normalized(self, rhs, centers, scales, out, execution)
@@ -249,6 +250,7 @@ pub trait MatTransposeMatInto<F: Scalar>: MatrixShape + MatrixErrorType {
         R: crate::MatrixRead<F> + ?Sized,
         O: crate::MatrixRead<F> + crate::MatrixWrite<F> + ?Sized,
     {
+        let _simd = execution.simd().enter();
         // Preserve existing normalization overrides for unconfigured calls.
         if execution.is_serial() {
             crate::matmat::transpose_normalized(self, rhs, centers, scales, out, execution)
@@ -409,5 +411,5 @@ forward!(
     self.inner,
     self.execution(),
     execution,
-    self.execution().restrict(execution)
+    &self.execution().restrict(execution)
 );

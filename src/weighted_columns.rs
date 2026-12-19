@@ -144,6 +144,7 @@ pub(crate) fn summarize_columns<M, F, S, W>(
     S: AsRef<[F]>,
     W: VectorView<F> + ?Sized,
 {
+    let _simd = matrix.data().execution_policy().simd().enter();
     let ncols = columns.map_or(matrix.ncols(), <[usize]>::len);
     let source = |j| columns.map_or(j, |columns| columns[j]);
     let params = matrix.normalization().view();

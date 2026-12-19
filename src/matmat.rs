@@ -314,6 +314,7 @@ pub(crate) mod dense {
         R: MatrixRead<F> + ?Sized,
         O: MatrixWrite<F> + ?Sized,
     {
+        let _simd = execution.simd().enter();
         validate(matrix, rhs, out, transpose);
         crate::gram::validate_normalization(matrix.ncols(), Some(centers), scales);
         let product = Product {
@@ -417,10 +418,12 @@ pub(crate) mod dense {
                 let size = count / tasks;
                 let extra = count % tasks;
                 let (long, short) = sums[..count].split_at_mut(extra * (size + 1));
+                let simd = crate::Simd::current();
                 long.par_chunks_mut(size + 1)
                     .chain(short.par_chunks_mut(size))
                     .enumerate()
                     .for_each(|(task, sums)| {
+                        let _simd = simd.enter();
                         let first = begin + task * size + task.min(extra);
                         for (index, sums) in (first..).zip(sums) {
                             let tile = tile(index);
@@ -510,6 +513,7 @@ pub(crate) mod dense {
         B: crate::MatrixOwned<F> + MatrixRead<F> + crate::execution::ParallelData,
         V: MatrixRead<F> + crate::execution::ParallelData,
     {
+        let _simd = execution.simd().enter();
         validate(matrix, rhs, out, transpose);
         if rhs.ncols() == 0 || out.nrows() == 0 {
             return;

@@ -61,7 +61,12 @@ impl<M: MatrixShape, P: NormalizationParams<Scalar = F>, F: Scalar> EagerMatrix<
         M: RawColumns<F>,
     {
         assert!(j < self.ncols(), "column index out of bounds");
-        LazyColumn::new(self.data.raw_column(j), F::zero(), F::one())
+        LazyColumn::new(
+            self.data.raw_column(j),
+            F::zero(),
+            F::one(),
+            self.execution_policy().simd(),
+        )
     }
 }
 
@@ -86,6 +91,9 @@ impl<M: MatrixErrorType, T> MatrixErrorType for EagerMatrix<M, T> {
 }
 
 impl<M: MatrixShape, T> MatrixShape for EagerMatrix<M, T> {
+    fn execution_policy(&self) -> crate::Execution {
+        self.data.execution_policy()
+    }
     fn nrows(&self) -> usize {
         self.data.nrows()
     }

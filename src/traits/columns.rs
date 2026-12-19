@@ -171,6 +171,15 @@ impl<F: Scalar> RawColumns<F> for UnavailableColumns<F> {
 /// Fitted metadata belongs to the concrete view or its normalization parameters:
 /// row and composed normalization need not have one center or scale per column.
 pub trait LogicalColumn<F: Scalar> {
+    /// Retain the restriction when the view outlives the borrowing call.
+    #[doc(hidden)]
+    fn restrict_simd(self, _simd: crate::Simd) -> Self
+    where
+        Self: Sized,
+    {
+        self
+    }
+
     fn len(&self) -> usize;
     /// Read a logical entry, combining raw duplicates before normalization.
     ///
@@ -282,7 +291,7 @@ macro_rules! forward {
                 Self: 'a;
 
             fn column(&$this, j: usize) -> Self::Column<'_> {
-                $inner.column(j)
+                $inner.column(j).restrict_simd($this.execution_policy().simd())
             }
         }
     };

@@ -66,13 +66,19 @@ impl<F: Scalar> RawColumn<F> for SparseColumnRef<'_, F> {
 #[derive(Clone, Copy, Debug)]
 pub struct LazyColumn<C, F> {
     raw: C,
+    simd: crate::Simd,
     center: F,
     scale: F,
 }
 
 impl<C, F> LazyColumn<C, F> {
-    pub(crate) fn new(raw: C, center: F, scale: F) -> Self {
-        Self { raw, center, scale }
+    pub(crate) fn new(raw: C, center: F, scale: F, simd: crate::Simd) -> Self {
+        Self {
+            raw,
+            center,
+            scale,
+            simd,
+        }
     }
 
     /// Borrow the backend's raw column view.
@@ -175,6 +181,7 @@ impl<C: RawColumn<F>, F: Scalar> LazyColumn<C, F> {
     /// columns subtract the center before summing and scale the result.
     /// Reduction order can depend on the layout and CPU features.
     pub fn sum(&self) -> F {
+        let _simd = self.simd.enter();
         if self.centers_entries_directly() {
             if let Some(sum) = self.raw.centered_sum(self.center) {
                 return sum / self.scale;
@@ -195,6 +202,7 @@ impl<C: RawColumn<F>, F: Scalar> LazyColumn<C, F> {
     /// duplicate indices use O(n + nnz) time and one O(n) working column to
     /// combine raw duplicates before squaring.
     pub fn norm_squared(&self) -> F {
+        let _simd = self.simd.enter();
         if let Some(squared_deviations) = self.raw.centered_sum_squares(self.center) {
             return squared_deviations / (self.scale * self.scale);
         }
@@ -248,34 +256,37 @@ impl<C: RawColumn<F>, F: Scalar> LazyColumn<C, F> {
     }
 
     fn dot_impl<V: VectorView<F> + ?Sized>(&self, vector: &V, vector_sum: impl FnOnce() -> F) -> F {
-        assert_eq!(
-            vector.len(),
-            self.len(),
-            "vector length must equal column length"
-        );
-        if self.centers_entries_directly() {
+        self.simd.run(|| {
+            assert_eq!(
+                vector.len(),
+                self.len(),
+                "vector length must equal column length"
+            );
+            if self.centers_entries_directly() {
+                if let (Some(column), Some(vector)) =
+                    (self.raw.dense_values(), vector.contiguous_values())
+                {
+                    return crate::dense_kernels::centered_dot(column, vector, self.center)
+                        / self.scale;
+                }
+                let mut dot = F::zero();
+                self.raw.for_each_stored(|row, value| {
+                    dot = dot + (value - self.center) * vector.get(row);
+                });
+                return dot / self.scale;
+            }
+            let vector_sum = vector_sum();
             if let (Some(column), Some(vector)) =
                 (self.raw.dense_values(), vector.contiguous_values())
             {
-                return crate::dense_kernels::centered_dot(column, vector, self.center)
+                return (crate::dense_kernels::dot(column, vector) - self.center * vector_sum)
                     / self.scale;
             }
-            let mut dot = F::zero();
-            self.raw.for_each_stored(|row, value| {
-                dot = dot + (value - self.center) * vector.get(row);
-            });
-            return dot / self.scale;
-        }
-        let vector_sum = vector_sum();
-        if let (Some(column), Some(vector)) = (self.raw.dense_values(), vector.contiguous_values())
-        {
-            return (crate::dense_kernels::dot(column, vector) - self.center * vector_sum)
-                / self.scale;
-        }
-        let mut raw_dot = F::zero();
-        self.raw
-            .for_each_stored(|row, value| raw_dot = raw_dot + value * vector.get(row));
-        (raw_dot - self.center * vector_sum) / self.scale
+            let mut raw_dot = F::zero();
+            self.raw
+                .for_each_stored(|row, value| raw_dot = raw_dot + value * vector.get(row));
+            (raw_dot - self.center * vector_sum) / self.scale
+        })
     }
 
     /// Weighted dot product of the logical normalized column with a dense
@@ -333,50 +344,52 @@ impl<C: RawColumn<F>, F: Scalar> LazyColumn<C, F> {
         V: VectorView<F> + ?Sized,
         W: VectorView<F> + ?Sized,
     {
-        assert_eq!(
-            vector.len(),
-            self.len(),
-            "vector length must equal column length"
-        );
-        assert_eq!(
-            weights.len(),
-            self.len(),
-            "weights length must equal column length"
-        );
-        if self.centers_entries_directly() {
+        self.simd.run(|| {
+            assert_eq!(
+                vector.len(),
+                self.len(),
+                "vector length must equal column length"
+            );
+            assert_eq!(
+                weights.len(),
+                self.len(),
+                "weights length must equal column length"
+            );
+            if self.centers_entries_directly() {
+                if let (Some(column), Some(weights), Some(vector)) = (
+                    self.raw.dense_values(),
+                    weights.contiguous_values(),
+                    vector.contiguous_values(),
+                ) {
+                    return crate::dense_kernels::centered_weighted_dot(
+                        column,
+                        weights,
+                        vector,
+                        self.center,
+                    ) / self.scale;
+                }
+                let mut dot = F::zero();
+                self.raw.for_each_stored(|row, value| {
+                    dot = dot + (value - self.center) * weights.get(row) * vector.get(row);
+                });
+                return dot / self.scale;
+            }
+            let weighted_vector_sum = weighted_vector_sum();
             if let (Some(column), Some(weights), Some(vector)) = (
                 self.raw.dense_values(),
                 weights.contiguous_values(),
                 vector.contiguous_values(),
             ) {
-                return crate::dense_kernels::centered_weighted_dot(
-                    column,
-                    weights,
-                    vector,
-                    self.center,
-                ) / self.scale;
+                return (crate::dense_kernels::weighted_dot(column, weights, vector)
+                    - self.center * weighted_vector_sum)
+                    / self.scale;
             }
-            let mut dot = F::zero();
+            let mut raw_weighted_dot = F::zero();
             self.raw.for_each_stored(|row, value| {
-                dot = dot + (value - self.center) * weights.get(row) * vector.get(row);
+                raw_weighted_dot = raw_weighted_dot + value * weights.get(row) * vector.get(row);
             });
-            return dot / self.scale;
-        }
-        let weighted_vector_sum = weighted_vector_sum();
-        if let (Some(column), Some(weights), Some(vector)) = (
-            self.raw.dense_values(),
-            weights.contiguous_values(),
-            vector.contiguous_values(),
-        ) {
-            return (crate::dense_kernels::weighted_dot(column, weights, vector)
-                - self.center * weighted_vector_sum)
-                / self.scale;
-        }
-        let mut raw_weighted_dot = F::zero();
-        self.raw.for_each_stored(|row, value| {
-            raw_weighted_dot = raw_weighted_dot + value * weights.get(row) * vector.get(row);
-        });
-        (raw_weighted_dot - self.center * weighted_vector_sum) / self.scale
+            (raw_weighted_dot - self.center * weighted_vector_sum) / self.scale
+        })
     }
 
     /// Weighted squared Euclidean norm of the logical normalized column,
@@ -395,6 +408,7 @@ impl<C: RawColumn<F>, F: Scalar> LazyColumn<C, F> {
     ///
     /// Panics if `weights.len() != self.len()`.
     pub fn weighted_norm_squared<W: VectorView<F> + ?Sized>(&self, weights: &W) -> F {
+        let _simd = self.simd.enter();
         assert_eq!(
             weights.len(),
             self.len(),
@@ -488,6 +502,7 @@ impl<C: RawColumn<F>, F: Scalar> LazyColumn<C, F> {
     /// Dense columns subtract the center before applying the multiplier. Sparse
     /// columns use an affine update with a constant background.
     pub fn scaled_add_to<V: VectorViewMut<F> + ?Sized>(&self, alpha: F, destination: &mut V) {
+        let _simd = self.simd.enter();
         if self.centers_entries_directly() {
             assert_eq!(
                 destination.len(),
@@ -533,6 +548,13 @@ impl<C: RawColumn<F>, F: Scalar> LazyColumn<C, F> {
 }
 
 impl<C: RawColumn<F>, F: Scalar> LogicalColumn<F> for LazyColumn<C, F> {
+    fn restrict_simd(mut self, simd: crate::Simd) -> Self {
+        if simd == crate::Simd::Portable {
+            self.simd = simd;
+        }
+        self
+    }
+
     fn len(&self) -> usize {
         self.len()
     }

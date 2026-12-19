@@ -240,6 +240,7 @@ macro_rules! weighted {
                 O: $output<<NormalizationChainParams<A, B> as crate::NormalizationParams>::Scalar>
                     + ?Sized,
             {
+                let _simd = self.execution_policy().simd().enter();
                 <NormalizationChainParams<A, B> as Stage>::Kind::$kernel(
                     self.data(),
                     self.normalization(),
@@ -260,6 +261,7 @@ macro_rules! weighted {
                 W: VectorView<F> + ?Sized,
                 O: $output<F> + ?Sized,
             {
+                let _simd = self.execution_policy().simd().enter();
                 #[cfg(feature = "parallel")]
                 if !crate::execution::serial_requested() {
                     if let Some(view) = self.data().shared_traversal() {

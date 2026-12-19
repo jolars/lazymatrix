@@ -122,7 +122,9 @@ where
             .collect()
     });
     let scales = scales.as_deref();
+    let simd = crate::Simd::current();
     for_each_output_range(out, 0, workers, &|start, out| {
+        let _simd = simd.enter();
         let len = out.len();
         if transpose {
             let columns = start..start + len;

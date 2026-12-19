@@ -809,7 +809,7 @@ pub use backends::zarrs::{ZarrArray, ZarrMatrix, ZarrMatrixError};
 pub use column::{LazyColumn, LazySparseColumn, NormalizedColumn, SparseColumnRef};
 pub use column_selection::ColumnSelection;
 pub use eager::EagerMatrix;
-pub use execution::{Execution, WithExecution};
+pub use execution::{Execution, Simd, WithExecution};
 pub use indexed_rows::{IndexedRawColumn, IndexedRows};
 pub use intercept::WithIntercept;
 pub use matrix::LazyMatrix;

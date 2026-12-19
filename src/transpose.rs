@@ -78,6 +78,9 @@ impl<'a, M: ?Sized> Transpose<'a, M> {
 }
 
 impl<M: MatrixShape + ?Sized> MatrixShape for Transpose<'_, M> {
+    fn execution_policy(&self) -> crate::Execution {
+        self.inner.execution_policy()
+    }
     fn nrows(&self) -> usize {
         self.inner.ncols()
     }

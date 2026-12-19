@@ -79,10 +79,12 @@ fn dense_sums_impl<F, M, W, O, const SPECIALIZED: bool>(
                 crate::weighted_columns::parallel::workers(nrows.saturating_mul(ncols), ncols)
             {
                 use rayon::prelude::*;
+                let simd = crate::Simd::current();
                 let sums: Vec<F> = (0..ncols)
                     .into_par_iter()
                     .with_min_len(ncols.div_ceil(workers))
                     .map(|j| {
+                        let _simd = simd.enter();
                         dense_column_sum::<_, _, _, SPECIALIZED>(
                             matrix, j, weights, centers, scales,
                         )
@@ -184,6 +186,7 @@ pub(crate) fn sparse_sums<F, M, W, O>(
             let mut work = 0usize;
             let cost: Vec<_> = std::iter::once(0)
                 .chain((0..p).map(|j| {
+                    let _simd = simd.enter();
                     work = work.saturating_add(
                         matrix
                             .sparse_column(j)

@@ -161,6 +161,8 @@ where
     let mut workspaces: Vec<_> = std::iter::repeat_with(new_workspace)
         .take(workers)
         .collect();
+    let _simd = execution.simd().enter();
+    let simd = crate::Simd::current();
     let mut tiles = upper_tiles(columns);
     let mut batch = Vec::with_capacity(workers);
     loop {
@@ -171,7 +173,10 @@ where
         workspaces
             .par_iter_mut()
             .zip(batch.par_iter())
-            .for_each(|(workspace, &(j, k))| compute(workspace, &weights, j, k));
+            .for_each(|(workspace, &(j, k))| {
+                let _simd = simd.enter();
+                compute(workspace, &weights, j, k)
+            });
         for (workspace, (j, k)) in workspaces.iter().zip(batch.drain(..)) {
             write(workspace, j, k);
         }

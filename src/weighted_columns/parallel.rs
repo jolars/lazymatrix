@@ -48,7 +48,9 @@ impl<F: Scalar + Send, T: Send> Tasks<F, T> {
             });
         }
         let jobs = &mut self.jobs[..workers];
+        let simd = crate::Simd::current();
         jobs.par_iter_mut().enumerate().for_each(|(job, scratch)| {
+            let _simd = simd.enter();
             scratch.totals.clear();
             scratch.totals.extend(
                 (boundary(job)..boundary(job + 1)).map(|j| compute(j, &mut scratch.column)),

@@ -55,7 +55,7 @@ pub trait ColumnStats<F: Scalar>: MatrixErrorType {
         spec: crate::ColumnNormalization,
         _execution: &crate::Execution,
     ) -> Result<crate::ColumnNormalizationStats<F>, Self::Error> {
-        self.normalization_stats(spec)
+        crate::execution::with_serial_scope(_execution, || self.normalization_stats(spec))
     }
 
     /// Column medians, using linear interpolation for an even number of rows.
@@ -226,6 +226,7 @@ impl<M: ColumnStats<F> + ?Sized, F: Scalar> ColumnStats<F> for crate::WithExecut
         &self,
         spec: ColumnNormalization,
     ) -> Result<ColumnNormalizationStats<F>, Self::Error> {
+        let _simd = self.execution().simd().enter();
         self.inner
             .normalization_stats_with_execution(spec, self.execution())
     }
@@ -235,7 +236,8 @@ impl<M: ColumnStats<F> + ?Sized, F: Scalar> ColumnStats<F> for crate::WithExecut
         spec: crate::ColumnNormalization,
         execution: &crate::Execution,
     ) -> Result<crate::ColumnNormalizationStats<F>, Self::Error> {
-        self.inner
-            .normalization_stats_with_execution(spec, self.execution().restrict(execution))
+        let policy = self.execution().restrict(execution);
+        let _simd = policy.simd().enter();
+        self.inner.normalization_stats_with_execution(spec, &policy)
     }
 }

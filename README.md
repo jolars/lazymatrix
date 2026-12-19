@@ -117,6 +117,12 @@ products, and dense faer batched products. Use
 calling thread when running several fits concurrently. See
 [parallel fitting and products](https://lazymatrix.org/guide/installation#parallel-fitting-and-products).
 
+LazyMatrix automatically selects SIMD kernels for eligible inputs.
+Use `Execution::default().with_simd(Simd::Portable)` to disable runtime SIMD
+dispatch for a matrix. Thread scheduling is independent, so
+`Execution::serial()` still allows SIMD. Compiler vectorization and external
+libraries such as BLAS are unaffected.
+
 Optional BLAS acceleration is available for ndarray. See the [BLAS setup
 guide](https://lazymatrix.org/guide/installation#optional-blas-acceleration)
 for features and provider configuration.

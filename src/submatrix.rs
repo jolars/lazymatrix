@@ -218,6 +218,7 @@ impl<'a, M: MatrixShape, F: Scalar, S: AsRef<[F]>>
             },
             self.selected_centers().map_or_else(F::zero, |c| c[j]),
             self.selected_scales().map_or_else(F::one, |s| s[j]),
+            self.inner.execution_policy().simd(),
         )
     }
     /// Borrow a filtered sparse column with locally indexed entry iterators.
@@ -237,6 +238,7 @@ impl<'a, M: MatrixShape, F: Scalar, S: AsRef<[F]>>
             },
             self.selected_centers().map_or_else(F::zero, |c| c[j]),
             self.selected_scales().map_or_else(F::one, |s| s[j]),
+            self.inner.execution_policy().simd(),
         )
     }
     /// Borrow a filtered normalized sparse row without copying its entries.

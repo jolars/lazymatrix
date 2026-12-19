@@ -37,6 +37,7 @@ where
         W: VectorView<F> + ?Sized,
         O: MatrixWrite<F> + ?Sized,
     {
+        let _simd = self.execution_policy().simd().enter();
         weighted_panels::gram_with_workspace(
             (self.nrows(), self.ncols()),
             weights,
@@ -194,6 +195,7 @@ where
         W: VectorView<F> + ?Sized,
         O: MatrixWrite<F> + ?Sized,
     {
+        let _simd = self.execution_policy().restrict(_execution).simd().enter();
         #[cfg(feature = "parallel")]
         {
             let shape = (self.nrows(), self.ncols());

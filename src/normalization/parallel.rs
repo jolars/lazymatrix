@@ -80,9 +80,10 @@ fn run_ranges<T: Send>(
     ranges: Vec<Range<usize>>,
     run: impl Fn(Range<usize>) -> T + Sync,
 ) -> Vec<T> {
+    let policy = Execution::serial().with_simd(crate::Simd::current());
     ranges
         .into_par_iter()
-        .map(|range| crate::execution::with_serial_scope(&Execution::serial(), || run(range)))
+        .map(|range| crate::execution::with_serial_scope(&policy, || run(range)))
         .collect()
 }
 
@@ -212,6 +213,7 @@ where
     M::Error: Send,
     F: Scalar + Send,
 {
+    let _simd = execution.simd().enter();
     spec.scale.validate_quantile_range();
     if !execution.is_serial() {
         if let Some(result) = fit_parts(matrix.ncols(), spec, work, cost, fit_range) {

@@ -199,6 +199,7 @@ impl<M: MatrixShape, F: Scalar, S: AsRef<[F]>> LazyMatrix<M, ColumnNormalization
             self.data.raw_column(j),
             self.normalization.centers().map_or_else(F::zero, |c| c[j]),
             self.normalization.scales().map_or_else(F::one, |s| s[j]),
+            self.data.execution_policy().simd(),
         )
     }
 
@@ -213,6 +214,7 @@ impl<M: MatrixShape, F: Scalar, S: AsRef<[F]>> LazyMatrix<M, ColumnNormalization
             SparseColumnRef::new(row_indices, values, self.nrows()),
             self.normalization.centers().map_or_else(F::zero, |c| c[j]),
             self.normalization.scales().map_or_else(F::one, |s| s[j]),
+            self.data.execution_policy().simd(),
         )
     }
 }
@@ -295,6 +297,9 @@ impl<M, P> MatrixShape for LazyMatrix<M, P>
 where
     M: MatrixShape,
 {
+    fn execution_policy(&self) -> crate::Execution {
+        self.data.execution_policy()
+    }
     fn nrows(&self) -> usize {
         self.data.nrows()
     }
@@ -327,6 +332,7 @@ where
 {
     /// `X̃ v = X (S⁻¹ v) − 1 · (cᵀ S⁻¹ v)`.
     fn matvec(&self, v: &V) -> Result<V, Self::Error> {
+        let _simd = self.data.execution_policy().simd().enter();
         self.data
             .matvec_normalized(v, self.normalization.centers(), self.normalization.scales())
     }
@@ -341,6 +347,7 @@ where
 {
     /// `out = X̃ v = X (S⁻¹ v) − 1 · (cᵀ S⁻¹ v)`.
     fn matvec_into(&self, v: &X, out: &mut Y) -> Result<(), Self::Error> {
+        let _simd = self.data.execution_policy().simd().enter();
         self.data.matvec_normalized_into(
             v,
             self.normalization.centers(),
@@ -358,6 +365,7 @@ where
 {
     /// `X̃ᵀ u = S⁻¹ (Xᵀ u − c · Σu)`.
     fn mat_transpose_vec(&self, u: &V) -> Result<V, Self::Error> {
+        let _simd = self.data.execution_policy().simd().enter();
         self.data.mat_transpose_vec_normalized(
             u,
             self.normalization.centers(),
@@ -376,6 +384,7 @@ where
 {
     /// `out = X̃ᵀ u = S⁻¹ (Xᵀ u − c · Σu)`.
     fn mat_transpose_vec_into(&self, u: &X, out: &mut Y) -> Result<(), Self::Error> {
+        let _simd = self.data.execution_policy().simd().enter();
         self.data.mat_transpose_vec_normalized_into(
             u,
             self.normalization.centers(),
@@ -406,6 +415,7 @@ where
         Y: VectorViewMut<F>,
         M: MatVecScaledInto<X, Y, F> + MatVecScaledInto<X::Owned, Y, F>,
     {
+        let _simd = self.data.execution_policy().simd().enter();
         assert_eq!(
             x.len(),
             self.ncols(),
@@ -472,6 +482,7 @@ where
         Y: VectorOwned<F> + VectorViewMut<F>,
         M: MatTransposeVecScaledInto<X, Y, F> + MatTransposeVecScaledInto<X, Y::Owned, F>,
     {
+        let _simd = self.data.execution_policy().simd().enter();
         assert_eq!(
             x.len(),
             self.nrows(),
@@ -540,6 +551,7 @@ where
     M: MatVecScaledInto<X, Y, F> + MatVecScaledInto<X::Owned, Y, F>,
 {
     fn matvec_scaled_into(&self, alpha: F, x: &X, beta: F, out: &mut Y) -> Result<(), Self::Error> {
+        let _simd = self.data.execution_policy().simd().enter();
         assert_eq!(
             x.len(),
             self.ncols(),
@@ -591,6 +603,7 @@ where
         beta: F,
         out: &mut Y,
     ) -> Result<(), Self::Error> {
+        let _simd = self.data.execution_policy().simd().enter();
         assert_eq!(
             x.len(),
             self.nrows(),
@@ -778,7 +791,7 @@ where
         self.normalization.assert_shape(self.nrows(), self.ncols());
         let source = self.data.execution_policy();
         let output = out.execution_policy();
-        crate::execution::with_serial_scope(source.restrict(&output), || {
+        crate::execution::with_serial_scope(&source.restrict(&output), || {
             self.normalization.materialize(&self.data, out)
         })
     }

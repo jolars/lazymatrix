@@ -59,6 +59,9 @@ impl<M, F> WithIntercept<M, F> {
 }
 
 impl<M: MatrixShape, F> MatrixShape for WithIntercept<M, F> {
+    fn execution_policy(&self) -> crate::Execution {
+        self.inner.execution_policy()
+    }
     fn nrows(&self) -> usize {
         self.inner.nrows()
     }
@@ -165,6 +168,7 @@ impl<M: MatrixShape, F: Scalar> WithIntercept<M, F> {
         Y: VectorOwned<F> + VectorViewMut<F>,
         M: MatTransposeVecScaledInto<X, Y::Owned, F>,
     {
+        let _simd = self.execution_policy().simd().enter();
         self.validate_product(x.len(), out.len(), true);
         assert_eq!(
             scratch.len(),
@@ -279,6 +283,7 @@ where
     M: MatTransposeVecInto<X, Y::Owned>,
 {
     fn mat_transpose_vec_into(&self, x: &X, out: &mut Y) -> Result<(), Self::Error> {
+        let _simd = self.execution_policy().simd().enter();
         assert_eq!(
             x.len(),
             self.nrows(),
@@ -369,6 +374,7 @@ where
         W: VectorView<F> + ?Sized,
         O: MatrixWrite<F> + ?Sized,
     {
+        let _simd = self.execution_policy().restrict(execution).simd().enter();
         crate::gram::validate(self.nrows(), self.ncols(), weights, None, None, out);
         self.inner
             .weighted_gram_with_execution(weights, &mut PredictorBlock(out), execution)?;
@@ -396,6 +402,7 @@ where
         W: VectorView<F> + ?Sized,
         O: VectorViewMut<F> + ?Sized,
     {
+        let _simd = self.execution_policy().simd().enter();
         crate::weighted_sums::validate(self.nrows(), self.ncols(), weights, None, None, out);
         let mut sums = vec![F::zero(); self.inner.ncols()];
         self.inner.weighted_column_sums_into(weights, &mut sums)?;

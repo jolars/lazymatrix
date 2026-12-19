@@ -29,6 +29,26 @@ weighted dot went from 761 to 778 ns, and the update stayed near 628 ns. Each
 median uses seven interleaved samples with prepared inputs and reused output
 storage. The probe checked each result against explicit normalization.
 
+## SIMD policy overhead
+
+The [policy measurements](simd_policy.csv) compare the default automatic
+path with `69ab1ec`, before logical columns carried a SIMD policy. The
+[dense column dot benchmark](../dense_column_dots.rs) borrows each column
+inside the timed loop and checks results against explicitly normalized
+values before timing. Both builds used generic x86-64 release flags, Rust
+1.100.1, ndarray 0.17.2, and logical CPU 10 on a Ryzen 7 8700G.
+
+```sh
+taskset -c 10 cargo bench --locked --features ndarray_v0_17 --bench dense_column_dots
+```
+
+The runs alternated baseline, automatic, automatic, baseline. For each case,
+divide the mean time per call with the policy by the baseline mean. The median
+increase across raw, centered, weighted, and centered weighted dots was 10.8%
+for 16–33 rows and 0.3% for 64–5,000 rows. These measurements cover the cost
+of adding the policy to the default path. They do not compare automatic and
+portable arithmetic.
+
 ## BRCA1 path and checked updates
 
 Contiguous `f64` dots with zero center use packed fused multiply-add on

@@ -61,7 +61,9 @@ impl Dispatch {
     #[inline]
     pub(crate) fn supports(self, instructions: InstructionSet) -> bool {
         match self {
-            Self::Auto => X86_FEATURES.supports(instructions),
+            Self::Auto => {
+                crate::Simd::current() == crate::Simd::Auto && X86_FEATURES.supports(instructions)
+            }
             #[cfg(test)]
             Self::Portable => false,
         }

@@ -305,6 +305,10 @@ fn scaled_slice_supported<F: Scalar>(len: usize) -> bool {
         8 => 16,
         _ => return false,
     };
+    #[cfg(target_feature = "avx2")]
+    if crate::Simd::current() == crate::Simd::Portable {
+        return false;
+    }
     if len < minimum {
         return false;
     }

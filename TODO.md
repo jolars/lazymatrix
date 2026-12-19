@@ -289,8 +289,9 @@ assuming full API or numerical parity.
 
 ## SIMD acceleration
 
-Keep CPU dispatch private in [`dense_kernels`](src/dense_kernels.rs) and
-independent of `Execution`. Compare specialized kernels with the existing
+Keep CPU detection and kernel selection private in
+[`dense_kernels`](src/dense_kernels.rs). Honor `Execution::with_simd`
+independently of thread scheduling. Compare specialized kernels with the existing
 portable reductions and native backend implementations. Measure generic and
 native compiler targets, short inputs, cache-resident and streaming working
 sets, and both scalar types. Check complete Shrinkage fits and the
