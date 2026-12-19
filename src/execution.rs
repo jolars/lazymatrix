@@ -534,6 +534,11 @@ mod tests {
             }
         }
         fn dense_values(&self) -> Option<&[f64]> {
+            Some(&[1.; 64])
+        }
+
+        fn is_dense(&self) -> bool {
+            // Backend hooks for sums and updates still use the scoped policy.
             assert_eq!(Simd::current(), Simd::Portable);
             #[cfg(target_arch = "x86_64")]
             {
@@ -541,7 +546,31 @@ mod tests {
                 assert!(!Dispatch::Auto.supports(InstructionSet::Avx2Fma));
                 assert!(!Dispatch::Auto.supports(InstructionSet::Avx2));
             }
-            Some(&[1.; 64])
+            true
+        }
+    }
+
+    #[test]
+    fn borrowed_dots_respect_explicit_and_enclosing_simd_restrictions() {
+        // With eight accumulators the unit is lost before cancellation.
+        // The sixteen-lane FMA kernel cancels the large terms first.
+        let mut x = [0.0_f64; 64];
+        x[0] = 1e16;
+        x[4] = -1e16;
+        x[8] = 1.0;
+        let matrix = LazyMatrix::from_column_parts(Probe, None::<Vec<f64>>, None);
+        let portable = (&matrix).with_execution(Execution::default().with_simd(Simd::Portable));
+        let column = portable.column(0);
+        assert_eq!(column.dot(&x), 0.);
+        assert_eq!(column.dot_with_sum(&x, 1.), 0.);
+        let auto = matrix.column(0);
+        {
+            let _guard = Simd::Portable.enter();
+            assert_eq!(auto.dot_with_sum(&x, 1.), 0.);
+        }
+        #[cfg(target_arch = "x86_64")]
+        if Simd::Auto.supports(crate::dense_kernels::dispatch::InstructionSet::Avx2Fma) {
+            assert_eq!(auto.dot_with_sum(&x, 1.), 1.);
         }
     }
 

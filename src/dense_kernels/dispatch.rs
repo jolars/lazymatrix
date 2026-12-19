@@ -1,12 +1,6 @@
 //! CPU capabilities shared by dense kernel dispatchers.
 
-// Test overrides apply to individual calls, so tests can run concurrently.
-#[derive(Clone, Copy)]
-pub(crate) enum Dispatch {
-    Auto,
-    #[cfg(test)]
-    Portable,
-}
+pub(crate) use crate::Simd as Dispatch;
 
 #[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
 #[inline(always)]
@@ -64,7 +58,6 @@ impl Dispatch {
             Self::Auto => {
                 crate::Simd::current() == crate::Simd::Auto && X86_FEATURES.supports(instructions)
             }
-            #[cfg(test)]
             Self::Portable => false,
         }
     }

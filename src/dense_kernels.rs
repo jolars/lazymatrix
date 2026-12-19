@@ -30,16 +30,11 @@ use dispatch::Dispatch;
 use dispatch::InstructionSet;
 
 #[inline(always)]
-pub(crate) fn dot<F: Scalar>(left: &[F], right: &[F]) -> F {
+pub(crate) fn dot_with_dispatch<F: Scalar>(left: &[F], right: &[F], dispatch: Dispatch) -> F {
     // The ordered kernel outperforms the FMA variant for 32-bit operands.
     if std::mem::size_of::<F>() == 4 {
-        return reductions::ordered_dot(left, right);
+        return reductions::ordered_dot_with_dispatch(left, right, dispatch);
     }
-    dot_with_dispatch(left, right, Dispatch::Auto)
-}
-
-#[inline]
-fn dot_with_dispatch<F: Scalar>(left: &[F], right: &[F], dispatch: Dispatch) -> F {
     assert_eq!(left.len(), right.len(), "reduction: length mismatch");
     #[cfg(target_arch = "x86_64")]
     if left.len() >= 32
@@ -87,39 +82,20 @@ unsafe fn dot_avx2<F: Scalar>(left: &[F], right: &[F]) -> F {
 }
 
 #[inline(always)]
-pub(crate) fn centered_dot<F: Scalar>(column: &[F], vector: &[F], center: F) -> F {
-    centered_dot_with_dispatch(column, vector, center, Dispatch::Auto)
-}
-
-#[inline(always)]
-fn centered_dot_with_dispatch<F: Scalar>(
+pub(crate) fn centered_dot_with_dispatch<F: Scalar>(
     column: &[F],
     vector: &[F],
     center: F,
     dispatch: Dispatch,
 ) -> F {
     #[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
-    if dispatch::meets_minimum::<F>(column.len(), 64, 32) {
-        return centered_dot_dispatch(column, vector, center, dispatch);
-    }
-    #[cfg(not(all(target_arch = "x86_64", not(target_feature = "avx2"))))]
-    let _ = dispatch;
-    crate::reductions::sum_map2(column, vector, |x, v| (x - center) * v)
-}
-
-// Outline feature detection to keep the short-column reduction compact.
-#[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
-#[inline(never)]
-fn centered_dot_dispatch<F: Scalar>(
-    column: &[F],
-    vector: &[F],
-    center: F,
-    dispatch: Dispatch,
-) -> F {
-    if dispatch.supports(InstructionSet::Avx2) {
+    if dispatch::meets_minimum::<F>(column.len(), 64, 32) && dispatch.supports(InstructionSet::Avx2)
+    {
         // SAFETY: Runtime detection checked AVX2.
         return unsafe { centered_dot_avx2(column, vector, center) };
     }
+    #[cfg(not(all(target_arch = "x86_64", not(target_feature = "avx2"))))]
+    let _ = dispatch;
     crate::reductions::sum_map2(column, vector, |x, v| (x - center) * v)
 }
 
@@ -132,22 +108,7 @@ unsafe fn centered_dot_avx2<F: Scalar>(column: &[F], vector: &[F], center: F) ->
 }
 
 #[inline(always)]
-pub(crate) fn weighted_dot<F: Scalar>(column: &[F], weights: &[F], vector: &[F]) -> F {
-    weighted_dot_with_dispatch::<F, false>(column, weights, vector, F::zero(), Dispatch::Auto)
-}
-
-#[inline(always)]
-pub(crate) fn centered_weighted_dot<F: Scalar>(
-    column: &[F],
-    weights: &[F],
-    vector: &[F],
-    center: F,
-) -> F {
-    weighted_dot_with_dispatch::<F, true>(column, weights, vector, center, Dispatch::Auto)
-}
-
-#[inline(always)]
-fn weighted_dot_with_dispatch<F: Scalar, const CENTERED: bool>(
+pub(crate) fn weighted_dot_with_dispatch<F: Scalar, const CENTERED: bool>(
     column: &[F],
     weights: &[F],
     vector: &[F],
@@ -157,31 +118,13 @@ fn weighted_dot_with_dispatch<F: Scalar, const CENTERED: bool>(
     #[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
     if dispatch::meets_minimum::<F>(column.len(), 64, 32)
         && (std::mem::size_of::<F>() != 4 || column.len() <= 8192)
+        && dispatch.supports(InstructionSet::Avx2)
     {
-        return weighted_dot_dispatch::<F, CENTERED>(column, weights, vector, center, dispatch);
-    }
-    #[cfg(not(all(target_arch = "x86_64", not(target_feature = "avx2"))))]
-    let _ = dispatch;
-    if CENTERED {
-        crate::reductions::sum_map3(column, weights, vector, |x, w, v| (x - center) * w * v)
-    } else {
-        crate::reductions::weighted_dot(column, weights, vector)
-    }
-}
-
-#[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
-#[inline(never)]
-fn weighted_dot_dispatch<F: Scalar, const CENTERED: bool>(
-    column: &[F],
-    weights: &[F],
-    vector: &[F],
-    center: F,
-    dispatch: Dispatch,
-) -> F {
-    if dispatch.supports(InstructionSet::Avx2) {
         // SAFETY: Runtime detection checked AVX2.
         return unsafe { weighted_dot_avx2::<F, CENTERED>(column, weights, vector, center) };
     }
+    #[cfg(not(all(target_arch = "x86_64", not(target_feature = "avx2"))))]
+    let _ = dispatch;
     if CENTERED {
         crate::reductions::sum_map3(column, weights, vector, |x, w, v| (x - center) * w * v)
     } else {
@@ -254,8 +197,8 @@ fn update_and_check<F: Scalar>(column: &[F], multiplier: F, destination: &mut [F
 #[cfg(test)]
 mod tests {
     use super::{
-        Dispatch, add_scaled_checked_with_dispatch, centered_dot_with_dispatch, dot,
-        dot_with_dispatch, weighted_dot_with_dispatch,
+        Dispatch, add_scaled_checked_with_dispatch, centered_dot_with_dispatch, dot_with_dispatch,
+        weighted_dot_with_dispatch,
     };
     use rand::{RngExt, SeedableRng};
     use rand_chacha::ChaCha8Rng;
@@ -283,7 +226,7 @@ mod tests {
             } else {
                 0.0
             };
-            assert_eq!(dot(left, right), expected);
+            assert_eq!(dot_with_dispatch(left, right, Dispatch::Auto), expected);
         }
 
         let delta = 2.0_f32.powi(-13);
@@ -293,7 +236,7 @@ mod tests {
         right[0] = 1.0;
         left[16] = 1.0 + delta;
         right[16] = 1.0 - delta;
-        assert_eq!(dot(&left, &right), 0.0);
+        assert_eq!(dot_with_dispatch(&left, &right, Dispatch::Auto), 0.0);
     }
 
     #[test]
@@ -653,7 +596,10 @@ mod tests {
                 let weights = &weights[2..2 + len];
                 let vector = &vector[3..3 + len];
                 let expected_dot = crate::reductions::dot(column, vector);
-                same(dot(column, vector), expected_dot);
+                same(
+                    dot_with_dispatch(column, vector, Dispatch::Auto),
+                    expected_dot,
+                );
                 for (center, scale) in [
                     (0.375, -1.75),
                     (-0.0, f32::MAX),
@@ -767,7 +713,7 @@ mod tests {
         right[0] = 1.0;
         left[16] = 1.0 + delta;
         right[16] = 1.0 - delta;
-        assert_eq!(dot(&left, &right), 0.0);
+        assert_eq!(dot_with_dispatch(&left, &right, Dispatch::Auto), 0.0);
     }
 
     #[test]

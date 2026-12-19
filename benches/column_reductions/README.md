@@ -53,6 +53,33 @@ for 16–33 rows and 0.3% for 64–5,000 rows. These measurements cover the cost
 of adding the policy to the default path. They do not compare automatic and
 portable arithmetic.
 
+### Borrowed column dispatch
+
+Passing the column policy directly to contiguous dot kernels removed the
+median overhead on short columns. The [measurements](borrowed_dispatch.csv)
+compare the revised kernels (`compact_ns`) with `702f23d` (`current_ns`) and
+the pre-policy build `69ab1ec` (`pre_ns`). Negative changes mean less time.
+
+| Workload | vs. `702f23d` | vs. `69ab1ec` |
+| --- | ---: | ---: |
+| 16–33 rows | −16.1% | −8.2% |
+| 64–5,000 rows | −2.2% | −1.4% |
+| Complete Shrinkage paths | −1.3% | −2.2% |
+
+The same machine and build settings as above ran all six build orders
+twice with `PROBE_ELEMENTS=10000000`. Each block records nanoseconds per
+cached-sum dot or per complete path. For each case, take the median of
+the 12 paired time ratios, then the median across cases in each group.
+The largest slowdown against `702f23d` was 1.7% for centered weighted
+dots on the 536 × 17,322 matrix.
+
+The [path harness](centered_path.rs) used Shrinkage `70cdd62` with the
+[benchmark manifest](dispatch/Cargo.toml.in) and two additional shapes,
+32 × 128 and 64 × 512. Those paths took 8.3% and 5.6% less time than
+with `702f23d`. All five shapes produced identical reported sweep counts,
+feature visits, KKT violations, objective sums, and coefficient checksums
+across builds.
+
 ## BRCA1 path and checked updates
 
 Contiguous `f64` dots with zero center use packed fused multiply-add on
