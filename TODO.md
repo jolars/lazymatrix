@@ -317,9 +317,11 @@ normalization, norm, and product workloads used by clustlasso-cd.
 - [x] Add [selective AVX2 dispatch](benches/dense_normalization.md#conversion-lane-cutoffs)
   for eager and in-place row and chain conversion. Keep short slices and
   standalone column conversion on the portable path.
-- [ ] Repeat the [conversion benchmark](.github/workflows/avx2-conversion.yml)
-  on another x86-64 CPU before finalizing the provisional cutoffs of 32
-  contiguous elements for `f64` and 64 for `f32`.
+- [x] Compare [conversion on Ryzen and Xeon](benches/dense_normalization.md#double-precision-conversion-and-scalar-tails).
+  Keep the 64-element `f32` cutoff. Both CPUs benefited.
+- [ ] Repeat the `f64` sweep on a consumer Intel CPU. Test a two-element
+  vector tail before changing the 32-element cutoff or adding CPU-specific
+  dispatch. Check eager scaling separately at lengths 34 and 38.
 - [ ] Isolate the slowdown for constant columns in column-major storage.
   Evaluate row-major column means and standard deviations and column-major
   row fits separately. Recheck raw and centered L1 and L2 norms, and retain

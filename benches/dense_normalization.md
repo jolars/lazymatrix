@@ -448,3 +448,66 @@ the following command on Linux with AVX2 and generic compiler flags.
 ```sh
 bash scripts/bench-conversion-lanes.sh /tmp/conversion-lanes
 ```
+
+## Double-precision conversion and scalar tails
+
+The [first Xeon run](https://github.com/jolars/lazymatrix/actions/runs/50692934113)
+used the same sweep as the Ryzen above. At the selected cutoffs, the 24
+eligible f32 cases had a median speedup of 1.18× on the Xeon and 1.35× on
+the Ryzen. For the 80 eligible f64 cases the medians were 1.00× and 1.94×.
+At lengths 47 and 63, all 16 Xeon f64 cases fell below 0.90× in both passes.
+
+The [extended benchmark](https://github.com/jolars/lazymatrix/tree/b908199bc954c5b8e6d3d48508eceaaa36dd296d)
+compares `58402fe` and `c4c8a0c` on 35 lengths from 32 to 4,096. It separates
+centering and scaling from standardization and the row-then-column chain.
+The [timings](dense_normalization_f64.csv) cover 256 slices per case, both
+ndarray layouts, and eager and in-place conversion. Each machine ran the
+baseline, AVX2, AVX2, and baseline builds in that order. The harness uses
+the same Criterion settings and paired ratios as the conversion sweep.
+Criterion extended the sampling window for some larger inputs.
+
+The baseline already vectorizes the standardization loop. It uses
+`divpd` on pairs of doubles, while the AVX2 build uses `vdivpd` on groups
+of four. Both finish with scalar divisions. At length 47, the baseline
+executes 23 packed divisions and one scalar division per slice. The AVX2
+loop executes 11 packed divisions and three scalar divisions. At length
+48 neither has a scalar tail.
+
+Both machines used Rust 1.100.1 with generic x86-64 flags. The disassembly
+from the [Xeon 6975P-C run](https://github.com/jolars/lazymatrix/actions/runs/50693956679)
+and the Ryzen 7 8700G shows the same vector widths and scalar loops. The
+table gives median speedups for row standardization and chains. The first
+four groups divide lengths 32–68 by the remainder after division by four.
+
+| Contiguous length | Cases | Ryzen | Xeon |
+| --- | ---: | ---: | ---: |
+| 32–68, remainder 0 | 56 | 2.02× | 1.00× |
+| 32–68, remainder 1 | 40 | 1.93× | 0.96× |
+| 32–68, remainder 2 | 40 | 1.80× | 0.90× |
+| 32–68, remainder 3 | 40 | 1.77× | 0.86× |
+| 127–511 | 72 | 1.98× | 0.99× |
+| 512–4,096 | 32 | 1.98× | 1.00× |
+
+For 256 rows of length 47, in-place row standardization on the Xeon took
+6.40–6.41 µs with the baseline and 7.46–7.51 µs with AVX2. All 40 short
+cases with three remaining elements fell below 0.90× in both Xeon passes.
+The larger cases show that the tail cost diminishes with length, but wider
+division still gives little benefit on this Xeon.
+
+Scaling alone reproduced the difference at lengths of 512 and above
+(1.83× Ryzen, 1.00× Xeon). Centering alone reached 1.29× and 1.02×.
+This is consistent with different packed division throughput. The timings
+do not isolate hardware divider cycles. Short single-stage operations also
+need separate checks. For example, eager scaling at lengths 34 and 38
+regressed in both layouts on the Ryzen.
+
+To repeat on another Linux x86-64 machine with AVX2, use the benchmark
+commit in a separate worktree. The script needs both revisions in the local
+history, Rust 1.100.1, Python 3, jq, taskset, and objdump.
+
+```sh
+git fetch origin experiment/f64-lanes
+git worktree add --detach ../lazymatrix-f64 b908199
+cd ../lazymatrix-f64
+bash scripts/bench-conversion-lanes.sh /tmp/f64-lanes
+```
