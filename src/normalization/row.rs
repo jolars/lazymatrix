@@ -145,6 +145,27 @@ where
     C: crate::RawColumn<F>,
     F: Scalar,
 {
+    crate::dense_kernels::dispatch::fit_lanes::<F, _>(rows.len().min(ROW_PANEL), move || {
+        fit_row_panels(rows, cols, spec, column)
+    })
+}
+
+#[cfg(any(
+    feature = "faer_all",
+    feature = "nalgebra_all",
+    feature = "ndarray_all"
+))]
+#[inline(always)]
+fn fit_row_panels<F, C>(
+    rows: std::ops::Range<usize>,
+    cols: usize,
+    spec: RowNormalization,
+    column: &impl Fn(usize) -> C,
+) -> RowNormalizationStats<F>
+where
+    C: crate::RawColumn<F>,
+    F: Scalar,
+{
     use crate::column_stats::{accumulate_lane_means, accumulate_lane_squares, finish_lane_means};
 
     let mut centers = (spec.center == Centering::Mean).then(|| Vec::with_capacity(rows.len()));

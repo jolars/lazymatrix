@@ -511,3 +511,73 @@ git worktree add --detach ../lazymatrix-f64 b908199
 cd ../lazymatrix-f64
 bash scripts/bench-conversion-lanes.sh /tmp/f64-lanes
 ```
+
+## Selective AVX2 fitting
+
+The [original sweep](dense_normalization_shapes.csv) found a slowdown for
+constant columns in column-major ndarray storage. Rerunning the original
+binaries on a 4,096 × 64 constant f64 matrix reproduced it. The baseline
+took 104 µs and the patched build took 205 µs. Neither reached the AVX2
+row-major kernel. The baseline emitted a separate `entry_mean` function
+for the ndarray iterator. The patched binary inlined the scan into the
+column loop.
+
+The [isolation runs](dense_fitting_variants.csv) use `1041d0e` and individual
+parts of the [experimental patch](dense_normalization_avx2.patch). Each
+variant uses the same generic x86-64 build settings. The means variant
+changes row-major means and standard deviations. The outline control makes
+the same changes with the AVX2 branch disabled. The norms variant changes
+norms and extrema, and the rows variant changes contiguous row fitting.
+The combined variant applies the patch except for materialization.
+
+With only the means changes, constant f32 columns slowed down in all four
+column-major shapes, while nonconstant columns stayed near parity. The
+outline control showed no repeatable slowdown. The magnitude varied between
+builds, consistent with sensitivity to code generation in the iterator
+fallback. Contiguous columns now use a slice iterator for the constant
+check and ordered sum. Strided columns retain the ndarray iterator.
+
+In isolation, enabling AVX2 for norms and extrema reduced the median speedup
+for centered maximum absolute deviation to 0.57× for f32 and 0.88× for f64.
+The selected implementation keeps extrema portable and dispatches additive
+reductions once per fitting pass or worker range. It uses the contiguous
+column count for row-major column statistics and the row panel length for
+column-major row fitting. The minimum widths are 64 for f32 and 32 for f64.
+
+The [selected build](dense_fitting_dispatch.csv) ran against `1041d0e` on
+logical CPU 10 of a Ryzen 7 8700G with Rust 1.100.1 and ndarray 0.17.2.
+Each case uses the geometric mean of the two paired baseline-to-selected
+time ratios. The table shows medians over shapes that meet the width
+threshold, except for the last two controls, which include all 11 shapes.
+
+| Operation | f32 | f64 |
+| --- | ---: | ---: |
+| Row-major column means | 1.49× | 1.86× |
+| Row-major column standardization | 1.44× | 1.70× |
+| Raw L1 norm | 1.27× | 1.42× |
+| Raw L2 norm | 1.29× | 1.32× |
+| Mean centering and L1 norm | 1.45× | 1.68× |
+| Mean centering and L2 norm | 1.44× | 1.69× |
+| Column-major row means | 1.37× | 1.73× |
+| Column-major row standardization | 1.33× | 1.63× |
+| Column-major constant column means | 1.38× | 1.33× |
+| Column-major nonconstant column means | 1.00× | 1.00× |
+
+Below the width thresholds, the median ratios were 0.98× for f32 and 1.00×
+for f64. None of the 308 cases fell below 0.90× in both passes. The
+column-major 4,096 × 64 constant f64 case took 78 µs, down from 103 µs.
+These results cover one CPU and serial fitting. Centered norms include
+fitting the means.
+
+To reproduce, build the benchmark separately at each revision with default
+compiler flags. Run the binaries in baseline, selected, selected, baseline
+order. The isolation runs also reversed build order on the second pass.
+All runs used 12 samples, a 5 ms warmup, and a requested 15 ms measurement
+window per case. CSV times are Criterion bencher estimates in nanoseconds.
+
+```sh
+shapes='(31x33|64x64|256x64|64x256|4096x17|4096x64|17x4096|511x513|512x512|8192x256|256x8192)'
+filter="row/$shapes/(fit_mean|fit_sd|raw_l1|raw_l2|fit_l1|fit_l2|maxabs|fit_range|constant_mean)$|column/$shapes/(fit_row_means|fit_rows|fit_row_sds|constant_mean|fit_mean)$"
+LAZYMATRIX_SHAPE_SWEEP=1 taskset -c 10 cargo bench --locked --features ndarray_v0_17 \
+  --bench dense_normalization -- "$filter" --noplot --discard-baseline --output-format bencher
+```

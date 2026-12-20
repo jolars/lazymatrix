@@ -12,6 +12,32 @@ pub(crate) fn meets_minimum<F>(len: usize, f32_min: usize, f64_min: usize) -> bo
     }
 }
 
+// Specialize the whole fitting pass so feature detection stays outside the
+// row and panel loops. Each operation still chooses its layout and lane length.
+#[cfg(any(
+    feature = "ndarray_all",
+    feature = "faer_all",
+    feature = "nalgebra_all"
+))]
+#[inline]
+pub(crate) fn fit_lanes<F, T>(len: usize, fit: impl FnOnce() -> T) -> T {
+    #[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
+    {
+        #[target_feature(enable = "avx2")]
+        unsafe fn avx2<T>(fit: impl FnOnce() -> T) -> T {
+            fit()
+        }
+
+        if meets_minimum::<F>(len, 64, 32) && Dispatch::Auto.supports(InstructionSet::Avx2) {
+            // SAFETY: Runtime detection checked AVX2 and the active SIMD policy.
+            return unsafe { avx2(fit) };
+        }
+    }
+    #[cfg(not(all(target_arch = "x86_64", not(target_feature = "avx2"))))]
+    let _ = (len, std::mem::size_of::<F>());
+    fit()
+}
+
 #[cfg(target_arch = "x86_64")]
 #[derive(Clone, Copy)]
 pub(crate) enum InstructionSet {

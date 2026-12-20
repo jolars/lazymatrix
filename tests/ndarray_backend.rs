@@ -1099,43 +1099,59 @@ macro_rules! backend_suite {
 
             #[test]
             fn row_major_column_statistics_match_column_order() {
-                let entry = |(i, j)| match j {
-                    0 => f64::MAX,
-                    1 => -0.0,
-                    2 => f64::INFINITY,
-                    3 if i == 2 => f64::NAN,
-                    4 if i == 0 => -0.0,
-                    4 => 0.0,
-                    _ => 1e12 + ((13 * i + 3 * j) % 17) as f64,
-                };
-                let row_major = Array2::from_shape_fn((37, 19), entry);
-                let column_major = Array2::from_shape_fn((37, 19).f(), entry);
-                let centers = row_major.col_means().unwrap();
-                for (actual, expected) in [
-                    (
-                        row_major.col_means().unwrap(),
-                        column_major.col_means().unwrap(),
-                    ),
-                    (
-                        row_major.col_sds(1).unwrap(),
-                        column_major.col_sds(1).unwrap(),
-                    ),
-                    (row_major.col_mins().unwrap(), column_major.col_mins().unwrap()),
-                    (row_major.col_ranges().unwrap(), column_major.col_ranges().unwrap()),
-                    (row_major.col_maxabs().unwrap(), column_major.col_maxabs().unwrap()),
-                    (row_major.col_l1().unwrap(), column_major.col_l1().unwrap()),
-                    (row_major.col_l2().unwrap(), column_major.col_l2().unwrap()),
-                    (row_major.col_maxabs_centered(&centers).unwrap(), column_major.col_maxabs_centered(&centers).unwrap()),
-                    (row_major.col_l1_centered(&centers).unwrap(), column_major.col_l1_centered(&centers).unwrap()),
-                    (row_major.col_l2_centered(&centers).unwrap(), column_major.col_l2_centered(&centers).unwrap()),
-                ] {
-                    for (actual, expected) in actual.into_iter().zip(expected) {
-                        if expected.is_nan() {
-                            assert!(actual.is_nan());
-                        } else {
-                            assert_eq!(actual.to_bits(), expected.to_bits());
+                use lazymatrix::{Execution, MatrixShape, Simd};
+                macro_rules! check {
+                    ($ty:ty, $offset:expr, $width:expr) => {{
+                        let width = $width;
+                        let entry = |(i, j)| match j {
+                            0 => <$ty>::MAX,
+                            1 => -0.0,
+                            2 => <$ty>::INFINITY,
+                            3 if i == 2 => <$ty>::NAN,
+                            4 if i == 0 => -0.0,
+                            4 => 0.0,
+                            5 if i != 36 => 0.1,
+                            _ => $offset + ((13 * i + 3 * j) % 17) as $ty,
+                        };
+                        let row_major = Array2::from_shape_fn((37, width), entry);
+                        let column_major = Array2::from_shape_fn((37, width).f(), entry);
+                        let portable = (&row_major).with_execution(Execution::serial().with_simd(Simd::Portable));
+                        let centers = portable.col_means().unwrap();
+                        for (actual, expected) in [
+                            (
+                                row_major.col_means().unwrap(),
+                                column_major.col_means().unwrap(),
+                            ),
+                            (
+                                row_major.col_sds(1).unwrap(),
+                                column_major.col_sds(1).unwrap(),
+                            ),
+                            (row_major.col_mins().unwrap(), column_major.col_mins().unwrap()),
+                            (row_major.col_ranges().unwrap(), column_major.col_ranges().unwrap()),
+                            (row_major.col_maxabs().unwrap(), column_major.col_maxabs().unwrap()),
+                            (row_major.col_l1().unwrap(), column_major.col_l1().unwrap()),
+                            (row_major.col_l1().unwrap(), portable.col_l1().unwrap()),
+                            (row_major.col_l2().unwrap(), column_major.col_l2().unwrap()),
+                            (row_major.col_l2().unwrap(), portable.col_l2().unwrap()),
+                            (row_major.col_maxabs_centered(&centers).unwrap(), column_major.col_maxabs_centered(&centers).unwrap()),
+                            (row_major.col_l1_centered(&centers).unwrap(), column_major.col_l1_centered(&centers).unwrap()),
+                            (row_major.col_l1_centered(&centers).unwrap(), portable.col_l1_centered(&centers).unwrap()),
+                            (row_major.col_l2_centered(&centers).unwrap(), column_major.col_l2_centered(&centers).unwrap()),
+                            (row_major.col_l2_centered(&centers).unwrap(), portable.col_l2_centered(&centers).unwrap()),
+                        ] {
+                            for (actual, expected) in actual.into_iter().zip(expected) {
+                                if expected.is_nan() {
+                                    assert!(actual.is_nan());
+                                } else {
+                                    assert_eq!(actual.to_bits(), expected.to_bits());
+                                }
+                            }
                         }
-                    }
+                    }};
+                }
+                for width in [19, 31, 32, 33, 63, 64, 65] {
+                    check!(f32, 1e6_f32, width);
+                    check!(f64, 1e12_f64, width);
                 }
             }
 

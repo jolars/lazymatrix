@@ -322,10 +322,10 @@ normalization, norm, and product workloads used by clustlasso-cd.
 - [ ] Repeat the `f64` sweep on a consumer Intel CPU. Test a two-element
   vector tail before changing the 32-element cutoff or adding CPU-specific
   dispatch. Check eager scaling separately at lengths 34 and 38.
-- [ ] Isolate the slowdown for constant columns in column-major storage.
-  Evaluate row-major column means and standard deviations and column-major
-  row fits separately. Recheck raw and centered L1 and L2 norms, and retain
-  portable extrema where AVX2 regresses, especially for `f32`.
+- [x] Isolate the constant-column slowdown and benchmark [selective AVX2
+  fitting](benches/dense_normalization.md#selective-avx2-fitting). Dispatch
+  row-major means, standard deviations, and raw and centered L1 and L2 norms,
+  plus column-major row fits. Keep extrema portable.
 - [ ] Compare `Auto` and `Portable` on complete Shrinkage fits, regularization
   paths, and cross-validation, plus clustlasso-cd normalization, norms, and
   products. Hold threading fixed within each comparison. Test serial and
