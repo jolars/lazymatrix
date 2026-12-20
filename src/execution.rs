@@ -307,6 +307,7 @@ std::thread_local! {
 }
 
 impl Simd {
+    #[cfg(any(target_arch = "x86_64", feature = "parallel", test))]
     #[inline]
     pub(crate) fn current() -> Self {
         if PORTABLE.get() {

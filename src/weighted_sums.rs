@@ -186,7 +186,6 @@ pub(crate) fn sparse_sums<F, M, W, O>(
             let mut work = 0usize;
             let cost: Vec<_> = std::iter::once(0)
                 .chain((0..p).map(|j| {
-                    let _simd = simd.enter();
                     work = work.saturating_add(
                         matrix
                             .sparse_column(j)
