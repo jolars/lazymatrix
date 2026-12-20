@@ -116,7 +116,20 @@ fn benchmark_matrix<F, M>(
             });
         }};
     }
-    eager!("eager_columns", "in_place_columns", column_standard);
+    if std::env::var_os("LAZYMATRIX_LANE_SWEEP").is_some() {
+        eager!(
+            "eager_center",
+            "in_place_center",
+            RowNormalization::new(Centering::Mean, Scaling::None)
+        );
+        eager!(
+            "eager_scale",
+            "in_place_scale",
+            RowNormalization::new(Centering::None, Scaling::Sd { df: 0 })
+        );
+    } else {
+        eager!("eager_columns", "in_place_columns", column_standard);
+    }
     eager!("eager_rows", "in_place_rows", row_standard);
     eager!("eager_chain", "in_place_chain", chain);
     let constant = constant();
@@ -131,18 +144,41 @@ fn benchmark(criterion: &mut Criterion) {
     let lane_sweep = std::env::var_os("LAZYMATRIX_LANE_SWEEP").is_some();
     let shapes: &[(usize, usize)] = if lane_sweep {
         &[
-            (256, 8),
-            (256, 31),
             (256, 32),
             (256, 33),
-            (256, 40),
+            (256, 34),
+            (256, 35),
+            (256, 36),
+            (256, 37),
+            (256, 38),
+            (256, 39),
+            (256, 44),
+            (256, 45),
+            (256, 46),
             (256, 47),
             (256, 48),
-            (256, 56),
+            (256, 60),
+            (256, 61),
+            (256, 62),
             (256, 63),
             (256, 64),
             (256, 65),
+            (256, 66),
+            (256, 67),
+            (256, 68),
+            (256, 127),
+            (256, 128),
+            (256, 255),
+            (256, 256),
             (256, 257),
+            (256, 258),
+            (256, 259),
+            (256, 260),
+            (256, 511),
+            (256, 512),
+            (256, 1023),
+            (256, 1024),
+            (256, 4096),
         ]
     } else if std::env::var_os("LAZYMATRIX_SHAPE_SWEEP").is_some() {
         &[
@@ -218,7 +254,9 @@ fn benchmark(criterion: &mut Criterion) {
                 }
             }};
         }
-        compare!(f32);
+        if !lane_sweep {
+            compare!(f32);
+        }
         compare!(f64);
     }
 }
