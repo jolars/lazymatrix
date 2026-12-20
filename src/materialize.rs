@@ -34,7 +34,46 @@ pub(crate) fn validate_output<F: Scalar>(
     crate::gram::validate_normalization(source.ncols(), centers, scales);
 }
 
+#[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
+#[inline]
+fn use_avx2_lane<F: Scalar>(len: usize) -> bool {
+    use crate::dense_kernels::dispatch::{Dispatch, InstructionSet, meets_minimum};
+    // Short f32 lanes need more elements to amortize the call than f64.
+    meets_minimum::<F>(len, 64, 32) && Dispatch::Auto.supports(InstructionSet::Avx2)
+}
+
+// Row and chain conversions visit complete lanes in the output layout.
+// Standalone column conversion uses the portable loop directly.
+#[inline(always)]
 pub(crate) fn normalize_lane<F: Scalar>(
+    lane: &mut [F],
+    source: Option<&[F]>,
+    fixed: Option<usize>,
+    centers: Option<&[F]>,
+    scales: Option<&[F]>,
+) {
+    #[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
+    if use_avx2_lane::<F>(lane.len()) {
+        // SAFETY: Runtime detection checked AVX2 and the active SIMD policy.
+        return unsafe { normalize_lane_avx2(lane, source, fixed, centers, scales) };
+    }
+    normalize_lane_portable(lane, source, fixed, centers, scales)
+}
+
+#[cfg(all(target_arch = "x86_64", not(target_feature = "avx2")))]
+#[target_feature(enable = "avx2")]
+unsafe fn normalize_lane_avx2<F: Scalar>(
+    lane: &mut [F],
+    source: Option<&[F]>,
+    fixed: Option<usize>,
+    centers: Option<&[F]>,
+    scales: Option<&[F]>,
+) {
+    normalize_lane_portable(lane, source, fixed, centers, scales)
+}
+
+#[inline(always)]
+fn normalize_lane_portable<F: Scalar>(
     lane: &mut [F],
     source: Option<&[F]>,
     fixed: Option<usize>,
@@ -145,7 +184,7 @@ pub(crate) fn normalize_dense<F: Scalar + ParallelData>(
     if data.ncols() != 0 && data.contiguous_entries_mut(false, 0).is_some() {
         for j in 0..data.ncols() {
             let column = data.contiguous_entries_mut(false, j).unwrap();
-            normalize_lane(column, None, Some(j), centers, scales);
+            normalize_lane_portable(column, None, Some(j), centers, scales);
         }
         return;
     }
@@ -268,4 +307,17 @@ fn write_sparse_outer<F: Scalar, O: MatrixWrite<F> + ?Sized>(
             out.set(row, col, normalized(value, col, centers, scales));
         }
     }
+}
+
+#[cfg(all(test, target_arch = "x86_64", not(target_feature = "avx2")))]
+#[test]
+fn lane_dispatch_respects_width_and_portable_scope() {
+    let avx2 = std::arch::is_x86_feature_detected!("avx2");
+    assert!(!use_avx2_lane::<f32>(63));
+    assert!(!use_avx2_lane::<f64>(31));
+    assert_eq!(use_avx2_lane::<f32>(64), avx2);
+    assert_eq!(use_avx2_lane::<f64>(32), avx2);
+    let _guard = crate::Simd::Portable.enter();
+    assert!(!use_avx2_lane::<f32>(64));
+    assert!(!use_avx2_lane::<f64>(32));
 }

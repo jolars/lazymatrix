@@ -314,10 +314,12 @@ normalization, norm, and product workloads used by clustlasso-cd.
   differences. See the [matrix product comparison](benches/batched_products/dispatch/README.md).
 - [x] Compare runtime AVX2 with generic builds across both scalar types,
   layouts, and 17 matrix shapes. See the [normalization sweep](benches/dense_normalization.md#runtime-avx2-across-shapes-and-layouts).
-- [ ] Add selective AVX2 dispatch for eager and in-place row and chain
-  conversion. Base selection on contiguous slice length. Measure the crossover
-  between 32 and 64 elements on multiple CPUs before settling on cutoffs.
-  Keep short slices and column-only conversion on the portable path.
+- [x] Add [selective AVX2 dispatch](benches/dense_normalization.md#conversion-lane-cutoffs)
+  for eager and in-place row and chain conversion. Keep short slices and
+  standalone column conversion on the portable path.
+- [ ] Repeat the [conversion benchmark](.github/workflows/avx2-conversion.yml)
+  on another x86-64 CPU before finalizing the provisional cutoffs of 32
+  contiguous elements for `f64` and 64 for `f32`.
 - [ ] Isolate the slowdown for constant columns in column-major storage.
   Evaluate row-major column means and standard deviations and column-major
   row fits separately. Recheck raw and centered L1 and L2 norms, and retain

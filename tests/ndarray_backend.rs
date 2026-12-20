@@ -364,36 +364,45 @@ macro_rules! backend_suite {
             fn contiguous_chain_conversion_preserves_stage_order() {
                 use lazymatrix::{ColumnNormalizationParams, FittedRowNormalization,
                     NormalizationChainParams, RowNormalization, RowNormalizationParams};
-                let rows = RowNormalizationParams::from_parts(
-                    17, Some((0..17).map(|i| i as f64 - 2.).collect()), Some(vec![-3.; 17]),
-                );
-                let columns = ColumnNormalizationParams::from_parts(
-                    35, Some((0..35).map(|j| j as f64 / 7.).collect()), None,
-                );
-                let last = RowNormalizationParams::from_parts(17, None, Some(vec![5.; 17]));
-                let chain = NormalizationChainParams::from_parts(
-                    FittedRowNormalization::from_parts(RowNormalization::standardize(), rows.view()),
-                    NormalizationChainParams::from_parts(columns,
-                        FittedRowNormalization::from_parts(RowNormalization::default(), last)),
-                );
-                for fortran in [false, true] {
-                    let shape = (17, 35).set_f(fortran);
-                    let mut data = Array2::from_shape_fn(shape, |(i, j)| match (i, j) {
-                        (0, 0) => f64::INFINITY,
-                        (16, 34) => f64::NAN,
-                        _ => (i * 35 + j) as f64 / 11.,
-                    });
-                    let expected = Array2::from_shape_fn(shape, |(i, j)| {
-                        ((data[(i, j)] - (i as f64 - 2.)) / -3. - j as f64 / 7.) / 5.
-                    });
-                    let mut out = Array2::zeros(shape);
-                    chain.view().apply_frozen(&data).to_eager_into(&mut out).unwrap();
-                    chain.view().apply_frozen(&mut data).into_eager();
-                    for actual in [&out, &data] {
-                        for (&got, &want) in actual.iter().zip(&expected) {
-                            assert!(got.to_bits() == want.to_bits() || (got.is_nan() && want.is_nan()));
+                macro_rules! check {
+                    ($ty:ty, $len:expr) => {{
+                        let (nrows, ncols) = ($len, 96 - $len);
+                        let rows = RowNormalizationParams::from_parts(
+                            nrows, Some((0..nrows).map(|i| i as $ty - 2.).collect()), Some(vec![-3.; nrows]),
+                        );
+                        let columns = ColumnNormalizationParams::from_parts(
+                            ncols, Some((0..ncols).map(|j| j as $ty / 7.).collect()), None,
+                        );
+                        let last = RowNormalizationParams::from_parts(nrows, None, Some(vec![5.; nrows]));
+                        let chain = NormalizationChainParams::from_parts(
+                            FittedRowNormalization::from_parts(RowNormalization::standardize(), rows.view()),
+                            NormalizationChainParams::from_parts(columns,
+                                FittedRowNormalization::from_parts(RowNormalization::default(), last)),
+                        );
+                        for fortran in [false, true] {
+                            let shape = (nrows, ncols).set_f(fortran);
+                            let mut data = Array2::from_shape_fn(shape, |(i, j)| match (i, j) {
+                                (0, 0) => <$ty>::INFINITY,
+                                (i, j) if i + 1 == nrows && j + 1 == ncols => <$ty>::NAN,
+                                _ => (i * ncols + j) as $ty / 11.,
+                            });
+                            let expected = Array2::from_shape_fn(shape, |(i, j)| {
+                                ((data[(i, j)] - (i as $ty - 2.)) / -3. - j as $ty / 7.) / 5.
+                            });
+                            let mut out = Array2::zeros(shape);
+                            chain.view().apply_frozen(&data).to_eager_into(&mut out).unwrap();
+                            chain.view().apply_frozen(&mut data).into_eager();
+                            for actual in [&out, &data] {
+                                for (&got, &want) in actual.iter().zip(&expected) {
+                                    assert!(got.to_bits() == want.to_bits() || (got.is_nan() && want.is_nan()));
+                                }
+                            }
                         }
-                    }
+                    }};
+                }
+                for len in [31, 32, 33, 63, 64, 65] {
+                    check!(f32, len);
+                    check!(f64, len);
                 }
             }
 

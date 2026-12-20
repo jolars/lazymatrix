@@ -31,7 +31,8 @@ fn benchmark_matrix<F, M>(
 {
     let dtype = std::any::type_name::<F>();
     let mut group = criterion.benchmark_group(format!("dense_norm/{dtype}/{name}/{rows}x{cols}"));
-    let sweep = std::env::var_os("LAZYMATRIX_SHAPE_SWEEP").is_some();
+    let sweep = std::env::var_os("LAZYMATRIX_LANE_SWEEP").is_some()
+        || std::env::var_os("LAZYMATRIX_SHAPE_SWEEP").is_some();
     group
         .throughput(Throughput::Elements((rows * cols) as u64))
         .warm_up_time(Duration::from_millis(if sweep { 5 } else { 100 }))
@@ -127,7 +128,23 @@ fn benchmark_matrix<F, M>(
 }
 
 fn benchmark(criterion: &mut Criterion) {
-    let shapes: &[(usize, usize)] = if std::env::var_os("LAZYMATRIX_SHAPE_SWEEP").is_some() {
+    let lane_sweep = std::env::var_os("LAZYMATRIX_LANE_SWEEP").is_some();
+    let shapes: &[(usize, usize)] = if lane_sweep {
+        &[
+            (256, 8),
+            (256, 31),
+            (256, 32),
+            (256, 33),
+            (256, 40),
+            (256, 47),
+            (256, 48),
+            (256, 56),
+            (256, 63),
+            (256, 64),
+            (256, 65),
+            (256, 257),
+        ]
+    } else if std::env::var_os("LAZYMATRIX_SHAPE_SWEEP").is_some() {
         &[
             (8, 8),
             (31, 33),
@@ -157,14 +174,20 @@ fn benchmark(criterion: &mut Criterion) {
                 let values: Vec<_> = (0..rows * cols)
                     .map(|_| (100.0 + rng.random_range(-1.0..1.0)) as $ty)
                     .collect();
+                #[cfg(any(feature = "faer_all", feature = "nalgebra_all"))]
                 let entry = |i: usize, j: usize| values[i * cols + j];
                 for (name, fortran) in [("row", false), ("column", true)] {
+                    let (rows, cols) = if fortran && lane_sweep {
+                        (cols, rows)
+                    } else {
+                        (rows, cols)
+                    };
                     let shape = (rows, cols).set_f(fortran);
                     benchmark_matrix::<$ty, _>(
                         criterion,
                         name,
                         (rows, cols),
-                        Array2::from_shape_fn(shape, |(i, j)| entry(i, j)),
+                        Array2::from_shape_fn(shape, |(i, j)| values[i * cols + j]),
                         Array2::zeros(shape),
                         || Array2::from_elem(shape, 0.1),
                     );

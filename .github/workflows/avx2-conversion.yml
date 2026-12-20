@@ -1,0 +1,24 @@
+name: AVX2 conversion benchmarks
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  conversion:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check conversion and compare lane cutoffs
+        run: |
+          cargo test --locked --release --features ndarray_v0_17 --test ndarray_backend contiguous_chain_conversion
+          bash scripts/bench-conversion-lanes.sh "$RUNNER_TEMP/lanes"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: avx2-conversion
+          path: ${{ runner.temp }}/lanes/

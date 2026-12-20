@@ -403,3 +403,48 @@ Column-major constant-column means regressed in 32 of 34 cases (median 0.50×).
 This path falls back to the existing column iterator. The comparison measures
 the entire patched binary, so it cannot identify the cause of this slowdown.
 Isolate the wrapper and compiler effects before adopting the fitting changes.
+
+## Conversion lane cutoffs
+
+The [conversion sweep](dense_normalization_lanes.csv) compares three generic
+x86-64 builds. The baseline uses `58402fe`. The probe enables AVX2 at 32
+elements for both scalar types. The selected build starts at 32 for `f64`
+and 64 for `f32`. The length is the number of contiguous elements in one
+output row or column. Standalone column normalization remains portable.
+
+Each case converts 256 contiguous slices of the specified length. Both
+ndarray layouts use the same seeded data generator. Fitting and in-place
+input cloning happen outside the timer. The benchmark uses Rust 1.100.1,
+ndarray 0.17.2, and logical CPU 10 on a Ryzen 7 8700G. Criterion runs 12
+samples with 5 ms warmup and a requested 15 ms measurement window per case.
+
+The CSV records Criterion's bencher output in nanoseconds per conversion.
+The second pass reverses the order of the three builds. For each case,
+take the geometric mean of the two baseline-to-candidate ratios. The table
+reports the median across both layouts, row and chain normalization, and
+eager and in-place conversion.
+
+| Elements | f32 probe | f32 selected | f64 selected |
+| ---: | ---: | ---: | ---: |
+| 32 | 0.96× | 1.01× | 1.93× |
+| 40 | 1.00× | 1.01× | 2.00× |
+| 48 | 1.08× | 1.00× | 1.99× |
+| 56 | 1.18× | 0.99× | 1.98× |
+| 63 | 1.18× | 1.00× | 1.79× |
+| 64 | 1.31× | 1.32× | 2.06× |
+| 257 | 1.89× | 1.86× | 1.96× |
+
+Across the 104 cases eligible for AVX2, the selected build reached a median
+1.90× speedup. In 103 cases both passes exceeded 1.10×. For example, an
+in-place row-major f64 chain with 32 columns took 4.00–4.02 µs per conversion,
+down from 8.01 µs. Shorter slices and standalone column conversion each had
+a median ratio of 1.00×. No case fell below 0.90× in both passes.
+
+The f32 probe also gained at 56 and 63 elements on this CPU. The provisional
+64-element cutoff leaves those gains open for confirmation on another CPU.
+Run the [manual workflow](../.github/workflows/avx2-conversion.yml) or use
+the following command on Linux with AVX2 and generic compiler flags.
+
+```sh
+bash scripts/bench-conversion-lanes.sh /tmp/conversion-lanes
+```
