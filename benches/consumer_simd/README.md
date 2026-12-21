@@ -66,7 +66,7 @@ in Shrinkage's ndarray adapter. Other consumers may prefer other layouts.
 
 ## Workloads
 
-The benchmark uses LazyMatrix `50bb966`, Shrinkage `e227fa3`, and
+The benchmark uses LazyMatrix `96c1c74`, Shrinkage `e227fa3`, and
 clustlasso-cd `eeae179`. It covers three f64 designs with 512 × 128,
 536 × 1,024, and 4,096 × 128 entries. All cases use ChaCha8 with seed 824.
 

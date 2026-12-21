@@ -358,7 +358,7 @@ comparison masks directly with packed integer subtraction. A 32-bit counter
 keeps all eight `f32` lanes active. Columns longer than `u32::MAX` use a
 pointer-sized count to avoid overflow.
 
-The [paired samples](finite_count_samples.csv) compare baseline `f702b4d`
+The [paired samples](finite_count_samples.csv) compare baseline `eac016d`
 with two variants. Each cell gives the median time change across the 16
 shapes with at least 32 rows, using the median of paired time ratios for
 each shape. Negative values mean faster updates.

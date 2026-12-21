@@ -5,7 +5,10 @@ work=${1:?Specify an empty directory}
 mkdir -p "$work"
 work=$(realpath "$work")
 mkdir "$work"/{lm,shrinkage,src}
-git archive 50bb966 | tar -x -C "$work/lm"
+git archive 96c1c74 | tar -x -C "$work/lm"
+# Restore the benchmark's pre-release package version so the pinned Shrinkage
+# checkout and the probe use the same local LazyMatrix build.
+sed -i 's/^version = "0.16.0"$/version = "0.15.0"/' "$work/lm/Cargo.toml"
 git -C "${SHRINKAGE:-../shrinkage}" archive e227fa3 | tar -x -C "$work/shrinkage"
 # Keep the adapter through parameters(), excluding the solver export below it.
 git -C "${CLUSTLASSO:-$HOME/research/clustlasso-cd}" show eeae179:rust/normalized.rs |
