@@ -1,5 +1,34 @@
 # Changelog
 
+## [0.16.0](https://github.com/jolars/lazymatrix/compare/v0.15.0...v0.16.0) (2026-12-21)
+
+### Features
+
+- configure runtime SIMD selection through `Execution` ([`f3fdace`](https://github.com/jolars/lazymatrix/commit/f3fdacebf6fd4e2bce063efbb10c9fff3bfcd54c))
+
+### Bug Fixes
+
+- restore parallel and portable SIMD builds ([`58402fe`](https://github.com/jolars/lazymatrix/commit/58402fe9299fc06fb4b354709d45de7c871b130e))
+
+### Performance Improvements
+
+- dispatch contiguous row and chain conversion to AVX2 ([`c4c8a0c`](https://github.com/jolars/lazymatrix/commit/c4c8a0c6b0b4a59d6db3afb9d57e4064b46f2a5b))
+- streamline SIMD dispatch for borrowed column dots ([`c5cb6b7`](https://github.com/jolars/lazymatrix/commit/c5cb6b70ddc9fffe2e94a4303be8ef44dd1002b8))
+- share dense row fitting and conversion across backends ([`a934209`](https://github.com/jolars/lazymatrix/commit/a9342096207ea63769b48aafd4e17d3024883126))
+- vectorize contiguous row and chain conversion ([`6f99b03`](https://github.com/jolars/lazymatrix/commit/6f99b039f2ed12189ca0b7d0c8c6bf26a9590889))
+- vectorize row-major ndarray column norms and extrema ([`bfceb38`](https://github.com/jolars/lazymatrix/commit/bfceb3886c1332bd354d5dd2abe26fe8a7c8bcec))
+- tile mixed-chain column fitting for column-major locality ([`8fe7e1f`](https://github.com/jolars/lazymatrix/commit/8fe7e1fd7960d427d63054c8af4f82e2c78e8b1f))
+- vectorize column fitting in mixed normalization chains ([`6e79461`](https://github.com/jolars/lazymatrix/commit/6e79461d856d111bd49ae3273ee1ed9bfc2a9a68))
+- vectorize column-major row normalization fitting ([`f527abe`](https://github.com/jolars/lazymatrix/commit/f527abe57b5888958a6d58a6641336526e697721))
+- vectorize row-major normalization fitting ([`d3d7842`](https://github.com/jolars/lazymatrix/commit/d3d7842efae0d4acde1663fe4110b04833bf91f1))
+- vectorize weighted Gram panel accumulation ([`60bf2e6`](https://github.com/jolars/lazymatrix/commit/60bf2e60a609e1ece0f478f0b9b1bb81f75f023e))
+- vectorize centered dense vector and batched products ([`f5ef9e3`](https://github.com/jolars/lazymatrix/commit/f5ef9e3c0e899407c9e8d0a0667fd4f0b9732fb0))
+- tune SIMD dispatch and accelerate f32 kernels ([`55a96f0`](https://github.com/jolars/lazymatrix/commit/55a96f07700616ce27d874d897b1e2703805c8fe))
+- vectorize centered and vector reductions ([`d3725ba`](https://github.com/jolars/lazymatrix/commit/d3725ba3d703870834c7eff858601e6fe073d6a7))
+- vectorize dense updates and weighted column statistics ([`8eba998`](https://github.com/jolars/lazymatrix/commit/8eba99858cc4659291cd8bebf972ebd0cf78dbf2))
+- vectorize centered and weighted column dots ([`8e4927b`](https://github.com/jolars/lazymatrix/commit/8e4927b80b6daaebeb12601546a149f5a2c447ef))
+- vectorize dense column dots and checked updates ([`5fa48d9`](https://github.com/jolars/lazymatrix/commit/5fa48d91516bb736c7844aadad487a73381e0534))
+
 ## [0.15.0](https://github.com/jolars/lazymatrix/compare/v0.14.0...v0.15.0) (2026-12-17)
 
 ### Breaking changes
