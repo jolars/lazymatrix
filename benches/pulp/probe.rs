@@ -8,9 +8,12 @@ use std::sync::LazyLock;
 mod explicit;
 #[path = "measure.rs"]
 mod measure;
+#[cfg(feature = "std-arch")]
+#[path = "std_arch.rs"]
+mod std_arch;
 
 const CURRENT: u8 = 0;
-const DISPATCH: u8 = 1;
+const SECOND: u8 = 1;
 const EXPLICIT: u8 = 2;
 const PANEL: usize = TILE * TILE;
 type Panel<F> = [F; PANEL];
@@ -24,6 +27,23 @@ fn engine() -> Option<V3> {
         }
     }
     None
+}
+
+// Match the CPU check, policy, and length cutoffs for the two explicit
+// implementations. The std::arch functions supply their own target boundary.
+macro_rules! vectorize {
+    ($mode:ident, $simd:ident, $intrinsics:expr, $body:expr) => {{
+        #[cfg(feature = "std-arch")]
+        let output = if $mode == SECOND {
+            // SAFETY: The cached V3 token guarantees both AVX2 and FMA.
+            unsafe { $intrinsics }
+        } else {
+            Simd::vectorize($simd, || $body)
+        };
+        #[cfg(not(feature = "std-arch"))]
+        let output = Simd::vectorize($simd, || $body);
+        output
+    }};
 }
 
 trait Kernels: Scalar {
@@ -42,7 +62,7 @@ trait Kernels: Scalar {
 }
 
 macro_rules! kernels {
-    ($f:ident, $ops:ident, $min:literal, $width:literal, $fused:literal) => {
+    ($f:ident, $ops:ident, $min:literal, $width:literal, $fused:literal, $raw:path) => {
         impl Kernels for $f {
             #[inline(never)]
             fn raw<const M: u8>(x: &[Self], y: &[Self]) -> Self {
@@ -52,7 +72,7 @@ macro_rules! kernels {
                 assert_eq!(x.len(), y.len());
                 if x.len() >= $min && ($fused || x.len() <= 8192) {
                     if let Some(s) = engine() {
-                        let sum = Simd::vectorize(s, || {
+                        let sum = vectorize!(M, s, $raw(x, y), {
                             if M == EXPLICIT {
                                 explicit::$ops::raw(s, x, y)
                             } else if $fused {
@@ -76,7 +96,7 @@ macro_rules! kernels {
                 }
                 if x.len() >= $min {
                     if let Some(s) = engine() {
-                        return Simd::vectorize(s, || {
+                        return vectorize!(M, s, std_arch::$ops::ordered::<true>(x, y, c), {
                             if M == EXPLICIT {
                                 explicit::$ops::centered(s, x, y, c)
                             } else {
@@ -96,7 +116,7 @@ macro_rules! kernels {
                 assert_eq!(x.len(), y.len());
                 if x.len() >= 32 {
                     if let Some(s) = engine() {
-                        return Simd::vectorize(s, || {
+                        return vectorize!(M, s, std_arch::$ops::update(x, y, alpha), {
                             if M == EXPLICIT {
                                 explicit::$ops::update(s, x, y, alpha)
                             } else if cfg!(target_feature = "avx2") {
@@ -117,7 +137,7 @@ macro_rules! kernels {
                 }
                 if x.len() >= 32 {
                     if let Some(s) = engine() {
-                        return Simd::vectorize(s, || {
+                        return vectorize!(M, s, std_arch::$ops::pair(x, w, c, scale), {
                             if M == EXPLICIT {
                                 explicit::$ops::pair(s, x, w, c, scale)
                             } else {
@@ -146,13 +166,18 @@ macro_rules! kernels {
                 }
                 if w.len() >= 4 && cols.1 >= $width {
                     if let Some(s) = engine() {
-                        return Simd::vectorize(s, || {
-                            if M == EXPLICIT {
-                                explicit::$ops::gram(s, x, y, out, w, cols, diagonal)
-                            } else {
-                                gram::accumulate(x, y, out, w, cols, diagonal)
+                        return vectorize!(
+                            M,
+                            s,
+                            std_arch::$ops::gram(x, y, out, w, cols, diagonal),
+                            {
+                                if M == EXPLICIT {
+                                    explicit::$ops::gram(s, x, y, out, w, cols, diagonal)
+                                } else {
+                                    gram::accumulate(x, y, out, w, cols, diagonal)
+                                }
                             }
-                        });
+                        );
                     }
                 }
                 gram::accumulate(x, y, out, w, cols, diagonal)
@@ -161,8 +186,8 @@ macro_rules! kernels {
     };
 }
 
-kernels!(f32, single, 64, 16, false);
-kernels!(f64, double, 32, 8, true);
+kernels!(f32, single, 64, 16, false, std_arch::raw_f32);
+kernels!(f64, double, 32, 8, true, std_arch::fused);
 
 pub fn run() {
     assert!(

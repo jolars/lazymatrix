@@ -165,9 +165,11 @@ macro_rules! vectors {
                             std::array::from_fn(|r| split(&right[r * TILE + first..r * TILE + nk]));
                         let (body, tail) = split_mut(&mut row[first..nk]);
                         for (i, d) in body.iter_mut().enumerate() {
+                            let mut sum = *d;
                             for r in 0..4 {
-                                *d = s.$add(*d, s.$mul(factors[r], rhs[r].0[i]));
+                                sum = s.$add(sum, s.$mul(factors[r], rhs[r].0[i]));
                             }
+                            *d = sum;
                         }
                         for (i, d) in tail.iter_mut().enumerate() {
                             for r in 0..4 {

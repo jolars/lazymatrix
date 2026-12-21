@@ -16,13 +16,17 @@ fn random<F: Scalar>(rng: &mut ChaCha8Rng) -> F {
     F::from_f64(rng.random_range(-1.0..1.0)).unwrap()
 }
 
+fn check_pair<F: Kernels, const M: u8>(x: &[F], w: &[F], c: F, scale: F) {
+    let (a, b) = F::pair::<CURRENT>(x, w, c, scale);
+    let (u, v) = F::pair::<M>(x, w, c, scale);
+    same(a, u);
+    same(b, v);
+}
+
 fn check_vector<F: Kernels, const M: u8>(x: &[F], y: &[F], c: F, scale: F) {
     same(F::raw::<CURRENT>(x, y), F::raw::<M>(x, y));
     same(F::centered::<CURRENT>(x, y, c), F::centered::<M>(x, y, c));
-    let (a, b) = F::pair::<CURRENT>(x, y, c, scale);
-    let (u, v) = F::pair::<M>(x, y, c, scale);
-    same(a, u);
-    same(b, v);
+    check_pair::<F, M>(x, y, c, scale);
     let mut expected = y.to_vec();
     let mut actual = y.to_vec();
     let valid = F::update::<CURRENT>(x, &mut expected, scale);
@@ -38,6 +42,12 @@ fn validate<F: Kernels>(rng: &mut ChaCha8Rng) {
     let scale = F::from_f64(-1.75).unwrap();
     let mut x: Vec<F> = (0..8200).map(|_| random(rng)).collect();
     let mut y: Vec<F> = (0..8200).map(|_| random(rng)).collect();
+    for divisor in [F::min_positive_value(), -F::max_value(), F::infinity()] {
+        for n in [31, 32, 37, 64, 69] {
+            check_pair::<F, SECOND>(&x[1..1 + n], &y[2..2 + n], c, divisor);
+            check_pair::<F, EXPLICIT>(&x[1..1 + n], &y[2..2 + n], c, divisor);
+        }
+    }
     for special in 0..4 {
         match special {
             1 => {
@@ -63,7 +73,7 @@ fn validate<F: Kernels>(rng: &mut ChaCha8Rng) {
         for n in (0..=96).chain([127, 128, 129, 535, 536, 537, 4096, 8191, 8192, 8193]) {
             let a = &x[1..1 + n];
             let b = &y[2..2 + n];
-            check_vector::<F, DISPATCH>(a, b, c, scale);
+            check_vector::<F, SECOND>(a, b, c, scale);
             check_vector::<F, EXPLICIT>(a, b, c, scale);
         }
     }
@@ -89,14 +99,14 @@ fn validate<F: Kernels>(rng: &mut ChaCha8Rng) {
             ] {
                 let rhs = if diag { &left } else { &right };
                 let mut expected = initial;
-                let mut dispatch = initial;
+                let mut alternative = initial;
                 let mut explicit = initial;
                 let w = &weights[..rows];
                 F::gram::<CURRENT>(&left, rhs, &mut expected, w, (nj, nk), diag);
-                F::gram::<DISPATCH>(&left, rhs, &mut dispatch, w, (nj, nk), diag);
+                F::gram::<SECOND>(&left, rhs, &mut alternative, w, (nj, nk), diag);
                 F::gram::<EXPLICIT>(&left, rhs, &mut explicit, w, (nj, nk), diag);
                 for i in 0..PANEL {
-                    same(expected[i], dispatch[i]);
+                    same(expected[i], alternative[i]);
                     same(expected[i], explicit[i]);
                 }
             }
@@ -113,7 +123,15 @@ const ORDERS: [[u8; 3]; 6] = [
     [2, 0, 1],
     [1, 0, 2],
 ];
-const NAMES: [&str; 3] = ["current", "dispatch", "explicit"];
+const NAMES: [&str; 3] = [
+    "current",
+    if cfg!(feature = "std-arch") {
+        "std_arch"
+    } else {
+        "dispatch"
+    },
+    "explicit",
+];
 const RAW: u8 = 0;
 const CENTERED: u8 = 1;
 const UPDATE: u8 = 2;
@@ -161,7 +179,7 @@ fn trial<F: Kernels, const OP: u8>(x: &[F], y: &[F], rounds: usize) {
         for m in ORDERS[round % 6] {
             let ns = match m {
                 CURRENT => vectors::<F, OP, CURRENT>(x, y, passes),
-                DISPATCH => vectors::<F, OP, DISPATCH>(x, y, passes),
+                SECOND => vectors::<F, OP, SECOND>(x, y, passes),
                 _ => vectors::<F, OP, EXPLICIT>(x, y, passes),
             };
             if round != 0 {
@@ -247,7 +265,7 @@ fn bench<F: Kernels>(rounds: usize) {
             for m in ORDERS[round % 6] {
                 let ns = match m {
                     CURRENT => panels::<F, CURRENT>(&left, rhs, w, (nj, nk), diag, calls),
-                    DISPATCH => panels::<F, DISPATCH>(&left, rhs, w, (nj, nk), diag, calls),
+                    SECOND => panels::<F, SECOND>(&left, rhs, w, (nj, nk), diag, calls),
                     _ => panels::<F, EXPLICIT>(&left, rhs, w, (nj, nk), diag, calls),
                 };
                 if round != 0 {

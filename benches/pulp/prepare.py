@@ -1,5 +1,6 @@
 """Expose private kernels in a disposable copy. Never edit the library in place."""
 
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -12,6 +13,11 @@ src = work / "src"
 shutil.copytree(repo / "src", src)
 shutil.copy(repo / "Cargo.lock", work)
 manifest = (repo / "Cargo.toml").read_text().split("[dev-dependencies]")[0]
+manifest = manifest.replace("[features]\n", "[features]\nstd-arch = []\n")
+# The probe uses slice::as_chunks, stabilized in Rust 1.88.
+manifest = re.sub(
+    r'^rust-version = ".*"$', 'rust-version = "1.88.0"', manifest, flags=re.MULTILINE
+)
 (work / "Cargo.toml").write_text(
     manifest
     + """
@@ -52,5 +58,5 @@ for module, name in (("weighted", "weighted_pair_blocks"), ("gram", "accumulate"
 with (src / "lib.rs").open("a") as out:
     out.write("\npub use dense_kernels::probe::run;\n")
 (src / "main.rs").write_text("fn main() { lazymatrix::run(); }\n")
-for name in ("probe.rs", "explicit.rs", "measure.rs"):
+for name in ("probe.rs", "explicit.rs", "measure.rs", "std_arch.rs"):
     shutil.copy(here / name, src / "dense_kernels")

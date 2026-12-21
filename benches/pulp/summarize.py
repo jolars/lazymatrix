@@ -4,10 +4,12 @@ import csv
 import sys
 from collections import defaultdict
 from pathlib import Path
-from statistics import median
+from statistics import median, quantiles
 
 directory = Path(sys.argv[1])
-variants = ("current", "dispatch", "explicit")
+intrinsics = sys.argv[2:] == ["std-arch"]
+comparison = "std_arch" if intrinsics else "dispatch"
+variants = ("current", comparison, "explicit")
 
 
 def eligible(scalar, op, rows, right):
@@ -40,8 +42,8 @@ def collect():
                 yield (target, units, layout, *key), paired
 
 
-def change(pairs, variant):
-    return median(100 * (row[variant] / row[0] - 1) for row in pairs)
+def paired_changes(pairs, variant, ref=0):
+    return [100 * (row[variant] / row[ref] - 1) for row in pairs]
 
 
 with (
@@ -64,16 +66,28 @@ with (
     ]
     ns = [v + "_ns" for v in variants]
     data.writerow(dims + ["round"] + ns)
-    stats.writerow(dims + ["eligible"] + ns + ["dispatch_pct", "explicit_pct"])
+    columns = dims + ["eligible"] + ns + [comparison + "_pct", "explicit_pct"]
+    if intrinsics:
+        columns += ["std_arch_vs_explicit_pct", "paired_q1_pct", "paired_q3_pct"]
+    stats.writerow(columns)
     groups = defaultdict(list)
     for key, paired in collect():
         target, units, layout, scalar, op, n, _, right, *_ = key
         for i, times in enumerate(paired, 1):
             data.writerow([*key, i, *times])
         medians = [round(median(values), 4) for values in zip(*paired)]
-        changes = [change(paired, i) for i in (1, 2)]
+        changes = [median(paired_changes(paired, i)) for i in (1, 2)]
+        if intrinsics:
+            relative = paired_changes(paired, 1, ref=2)
+            changes.append(median(relative))
+            q1, _, q3 = quantiles(relative, method="inclusive")
+            spread = [q1, q3]
+        else:
+            spread = []
         keep = eligible(scalar, op, n, right)
-        stats.writerow([*key, int(keep), *medians, *(round(x, 2) for x in changes)])
+        stats.writerow(
+            [*key, int(keep), *medians, *(round(x, 2) for x in changes + spread)]
+        )
         if keep:
             groups[target, units, layout, scalar, op].append(changes)
     for key, changes in groups.items():

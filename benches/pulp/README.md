@@ -5,6 +5,10 @@ for paired weighted reductions and Gram panels. The dispatch-only prototype
 did not consistently improve the five kernels. Compiler settings sometimes
 reversed the result even when both variants used the same Rust loop.
 
+The [comparison with standard intrinsics](std-arch.md) follows up with
+matching AVX2 kernels. The dispatch measurements below use the original
+probe from commit `05671c5`.
+
 ## Results
 
 The table shows percentage changes in time relative to LazyMatrix
