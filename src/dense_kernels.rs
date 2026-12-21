@@ -181,7 +181,17 @@ unsafe fn add_scaled_checked_avx2<F: Scalar>(
     multiplier: F,
     destination: &mut [F],
 ) -> bool {
-    update_and_check(column, multiplier, destination)
+    // AVX2 can accumulate comparison masks directly if the counter matches
+    // the lane width. A wider counter halves the number of f32 lanes.
+    let finite = column.iter().zip(destination).map(|(&value, output)| {
+        *output = *output + multiplier * value;
+        output.is_finite()
+    });
+    if std::mem::size_of::<F>() == 4 && u32::try_from(column.len()).is_ok() {
+        finite.map(u32::from).sum::<u32>() as usize == column.len()
+    } else {
+        finite.map(usize::from).sum::<usize>() == column.len()
+    }
 }
 
 #[inline(always)]
@@ -738,23 +748,26 @@ mod tests {
     fn checked_updates_preserve_arithmetic_across_dispatch_paths() {
         let delta = 2.0_f64.powi(-27);
         let multiplier = 1.0 + delta;
-        for exceptional in [false, true] {
+        // Check the vector body and scalar tail independently.
+        for (overflow, nan) in [(false, false), (true, false), (false, true), (true, true)] {
             let mut column = [1.0 - delta; 35];
             let mut initial = [-1.0; 35];
-            if exceptional {
+            if overflow {
                 column[4] = f64::MAX;
+            }
+            if nan {
                 initial[34] = f64::NAN;
             }
             for dispatch in [Dispatch::Auto, Dispatch::Portable] {
                 let mut output = initial;
                 let finite =
                     add_scaled_checked_with_dispatch(&column, multiplier, &mut output, dispatch);
-                assert_eq!(finite, !exceptional);
+                assert_eq!(finite, !overflow && !nan);
                 for (i, value) in output.into_iter().enumerate() {
-                    if exceptional && i == 34 {
+                    if nan && i == 34 {
                         assert!(value.is_nan());
                     } else {
-                        let expected = if exceptional && i == 4 {
+                        let expected = if overflow && i == 4 {
                             f64::INFINITY
                         } else {
                             0.0

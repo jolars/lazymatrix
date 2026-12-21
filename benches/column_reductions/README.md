@@ -350,6 +350,41 @@ CARGO_PROFILE_BENCH_CODEGEN_UNITS=1 RUSTFLAGS='-C target-cpu=x86-64' \
 For native comparisons use `-C target-cpu=native`. The consumer uses the same
 build procedure as in the preceding section.
 
+## Counting finite outputs in checked updates
+
+For zero-offset `RawColumn::affine_add_to_checked`, the runtime AVX2 kernel
+counts finite outputs while updating the destination. LLVM can accumulate
+comparison masks directly with packed integer subtraction. A 32-bit counter
+keeps all eight `f32` lanes active. Columns longer than `u32::MAX` use a
+pointer-sized count to avoid overflow.
+
+The [paired samples](finite_count_samples.csv) compare baseline `f702b4d`
+with two variants. Each cell gives the median time change across the 16
+shapes with at least 32 rows, using the median of paired time ratios for
+each shape. Negative values mean faster updates.
+
+| Target | Scalar | Count on all paths | Count only in runtime AVX2 |
+| --- | --- | ---: | ---: |
+| Generic x86-64 | `f32` | -8.4% | -7.5% |
+| Generic x86-64 | `f64` | -10.6% | -11.0% |
+| Native | `f32` | +6.4% | +0.1% |
+| Native | `f64` | +5.6% | +0.1% |
+
+Counting only in runtime AVX2 improved all 16 shapes for both types in
+generic builds. At 536 × 64, median times fell from 33.22 to 27.88 ns per
+column for `f32` and from 63.89 to 53.32 ns for `f64`. The native build on
+this Ryzen 7 8700G enables AVX-512 and retains the boolean reduction.
+Its baseline and final benchmark binaries were byte-identical.
+
+The [dispatch probe](../dense_dispatch.rs) ran on CPU 4 with Rust 1.100.1,
+ndarray 0.17.2, one bench codegen unit, and `-C target-cpu=x86-64` or
+`-C target-cpu=native`. To repeat the measurements, return early from
+`measure` unless `operation == "raw_checked"`, build `dense_dispatch` with
+`--features ndarray_v0_17`, and run with `PROBE_ELEMENTS=12000000`. Alternate
+which binary runs first in each pair. The `all_paths` trial used four pairs
+with width-matched counts in the shared loop. The final `runtime_avx2`
+comparison used eight pairs. The samples include 16 and 31 rows as controls.
+
 ## Dispatch tuning and single-precision kernels
 
 The [dispatch probe](../dense_dispatch.rs) compares baseline `827dd90` with
