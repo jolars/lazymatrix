@@ -1,0 +1,18 @@
+[package]
+name = "consumer-simd"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+lazymatrix = { path = "lm", features = ["ndarray_v0_17", "sprs_v0_11", "parallel"] }
+shrinkage = { path = "shrinkage", features = ["ndarray_v0_17", "parallel"] }
+ndarray = "0.17.2"
+sprs = { version = "0.11.4", default-features = false }
+rand = "0.10"
+rand_chacha = "0.10"
+rayon = "1"
+pyo3 = { version = "0.30", features = ["auto-initialize"] }
+
+[patch.crates-io]
+lazymatrix = { path = "lm" }

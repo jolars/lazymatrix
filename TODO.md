@@ -326,10 +326,11 @@ normalization, norm, and product workloads used by clustlasso-cd.
   fitting](benches/dense_normalization.md#selective-avx2-fitting). Dispatch
   row-major means, standard deviations, and raw and centered L1 and L2 norms,
   plus column-major row fits. Keep extrema portable.
-- [ ] Compare `Auto` and `Portable` on complete Shrinkage fits, regularization
-  paths, and cross-validation, plus clustlasso-cd normalization, norms, and
-  products. Hold threading fixed within each comparison. Test serial and
-  parallel execution and check solver results as well as elapsed time.
+- [x] Compare [`Auto` and `Portable` in Shrinkage and clustlasso-cd](benches/consumer_simd/README.md)
+  with one and four workers. Check complete Gaussian lasso fits, paths and
+  cross-validation, plus dense and CSC normalization, norms and products.
+  The [fold layout experiment](benches/consumer_simd/README.md#shrinkage-fold-layout)
+  identifies a separate optimization for Shrinkage's ndarray adapter.
 - [ ] If solver benchmarks show conflicting preferences for reductions and
   updates, evaluate separate policies for those operations. Keep instruction
   set selection private.
