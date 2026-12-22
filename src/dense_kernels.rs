@@ -23,7 +23,9 @@ pub(crate) use updates::{add_centered, affine_add_to_checked};
     any(feature = "ndarray_all", feature = "faer_all")
 ))]
 pub(crate) use weighted::weighted_sum;
-pub(crate) use weighted::{weighted_norm_squared, weighted_sum_and_squared_norm};
+pub(crate) use weighted::{
+    weighted_norm_squared, weighted_pair_generic, weighted_sum_and_squared_norm,
+};
 
 use dispatch::Dispatch;
 #[cfg(target_arch = "x86_64")]
@@ -476,7 +478,7 @@ mod tests {
                     (f64::INFINITY, 1.0),
                     (0.0, f64::NAN),
                 ] {
-                    let actual = super::weighted::weighted_summary_with_dispatch::<f64, true>(
+                    let actual = super::weighted::weighted_pair_with_dispatch::<f64>(
                         column,
                         weights,
                         center,
@@ -488,7 +490,7 @@ mod tests {
                         let weighted = w * value;
                         (weighted, weighted * value)
                     });
-                    let portable = super::weighted::weighted_summary_with_dispatch::<f64, true>(
+                    let portable = super::weighted::weighted_pair_with_dispatch::<f64>(
                         column,
                         weights,
                         center,
@@ -662,7 +664,7 @@ mod tests {
                             let weighted = w * v;
                             (weighted, weighted * v)
                         });
-                        let actual = super::weighted::weighted_summary_with_dispatch::<f32, true>(
+                        let actual = super::weighted::weighted_pair_with_dispatch::<f32>(
                             column, weights, center, scale, dispatch,
                         );
                         same(actual.0, expected.0);

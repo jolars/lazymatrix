@@ -5,6 +5,10 @@ use super::Dispatch;
 use super::{InstructionSet, dispatch::meets_minimum};
 use crate::Scalar;
 
+#[cfg(target_arch = "x86_64")]
+#[path = "weighted_avx2.rs"]
+mod avx2;
+
 #[inline(always)]
 pub(crate) fn weighted_norm_squared<F: Scalar>(
     column: &[F],
@@ -16,13 +20,68 @@ pub(crate) fn weighted_norm_squared<F: Scalar>(
 }
 
 #[inline(always)]
-pub(crate) fn weighted_sum_and_squared_norm<F: Scalar>(
+pub(crate) fn weighted_sum_and_squared_norm<F: Scalar + 'static>(
+    column: &[F],
+    weights: &[F],
+    center: F,
+    scale: F,
+) -> (F, F) {
+    weighted_pair_with_dispatch(column, weights, center, scale, Dispatch::Auto)
+}
+
+#[inline(always)]
+pub(crate) fn weighted_pair_generic<F: Scalar>(
     column: &[F],
     weights: &[F],
     center: F,
     scale: F,
 ) -> (F, F) {
     weighted_summary_with_dispatch::<F, true>(column, weights, center, scale, Dispatch::Auto)
+}
+
+#[inline(always)]
+pub(super) fn weighted_pair_with_dispatch<F: Scalar + 'static>(
+    column: &[F],
+    weights: &[F],
+    center: F,
+    scale: F,
+    dispatch: Dispatch,
+) -> (F, F) {
+    #[cfg(target_arch = "x86_64")]
+    {
+        use std::any::{Any, TypeId};
+
+        macro_rules! primitive {
+            ($float:ty, $kernel:ident) => {
+                if TypeId::of::<F>() == TypeId::of::<$float>() {
+                    let center = *(&center as &dyn Any).downcast_ref::<$float>().unwrap();
+                    let scale = *(&scale as &dyn Any).downcast_ref::<$float>().unwrap();
+                    // SAFETY: TypeId proves identical element type, layout,
+                    // and validity. The AVX2 check dominates this call.
+                    let (sum, square) = unsafe {
+                        let x = std::slice::from_raw_parts(column.as_ptr().cast(), column.len());
+                        let w = std::slice::from_raw_parts(weights.as_ptr().cast(), weights.len());
+                        avx2::$kernel(x, w, center, scale)
+                    };
+                    let sum = *(&sum as &dyn Any).downcast_ref::<F>().unwrap();
+                    let square = *(&square as &dyn Any).downcast_ref::<F>().unwrap();
+                    return (sum, square);
+                }
+            };
+        }
+        #[cfg(not(target_feature = "avx2"))]
+        let enabled = || dispatch.supports(InstructionSet::Avx2);
+        #[cfg(target_feature = "avx2")]
+        let enabled = || dispatch == Dispatch::Auto && Dispatch::current() == Dispatch::Auto;
+        if column.len() >= 32 && enabled() {
+            primitive!(f32, pair_f32);
+            // Let the compiler use wider registers when compiling for AVX-512.
+            if !cfg!(target_feature = "avx512f") {
+                primitive!(f64, pair_f64);
+            }
+        }
+    }
+    weighted_summary_with_dispatch::<F, true>(column, weights, center, scale, dispatch)
 }
 
 #[inline(always)]

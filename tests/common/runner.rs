@@ -3303,7 +3303,7 @@ pub fn run_column_reductions_suite<F, M, V>(
     build: impl Fn(&[F]) -> M,
     to_vector: impl Fn(&[F]) -> V,
 ) where
-    F: lazymatrix::Scalar + Send + Sync + approx::RelativeEq<Epsilon = F>,
+    F: lazymatrix::Scalar + Send + Sync + approx::RelativeEq<Epsilon = F> + 'static,
     M: RawColumns<F> + lazymatrix::MatrixErrorType,
     V: VectorView<F>,
 {
@@ -3533,7 +3533,7 @@ pub fn run_reversed_column_reductions_suite<F, M, V>(
     build: impl Fn(&[F]) -> M,
     to_vector: impl Fn(&[F]) -> V,
 ) where
-    F: lazymatrix::Scalar + approx::RelativeEq<Epsilon = F> + Send + Sync,
+    F: lazymatrix::Scalar + approx::RelativeEq<Epsilon = F> + Send + Sync + 'static,
     M: RawColumns<F> + lazymatrix::MatrixErrorType,
     V: VectorView<F>,
 {

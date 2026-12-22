@@ -125,6 +125,7 @@ where
             Some(self.columns),
             weights,
             workspace,
+            crate::dense_kernels::weighted_pair_generic,
             |j, sum, _| out.set(j, sum),
         );
         Ok(())
@@ -147,6 +148,7 @@ where
         workspace: &mut WeightedColumnWorkspace<F>,
     ) -> Result<(), M::Error>
     where
+        F: 'static,
         W: VectorView<F> + ?Sized,
         U: VectorViewMut<F> + ?Sized,
         V: VectorViewMut<F> + ?Sized,
@@ -162,6 +164,7 @@ where
             Some(self.columns),
             weights,
             workspace,
+            crate::dense_kernels::weighted_sum_and_squared_norm,
             |j, sum, squares| {
                 sums.set(j, sum);
                 squared_norms.set(j, squares);

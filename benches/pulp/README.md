@@ -7,7 +7,7 @@ reversed the result even when both variants used the same Rust loop.
 
 The [comparison with standard intrinsics](std-arch.md) follows up with
 matching AVX2 kernels. The dispatch measurements below use the original
-probe from commit `05671c5`.
+probe from commit `06876c6`.
 
 ## Results
 

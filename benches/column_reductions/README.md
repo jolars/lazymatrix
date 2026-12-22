@@ -385,6 +385,49 @@ which binary runs first in each pair. The `all_paths` trial used four pairs
 with width-matched counts in the shared loop. The final `runtime_avx2`
 comparison used eight pairs. The samples include 16 and 31 rows as controls.
 
+## Explicit AVX2 weighted summaries
+
+The public `weighted_column_sums_and_squared_norms_with_workspace` method
+uses explicit AVX2 for contiguous `f32` and `f64` columns and weights. The
+kernel keeps eight independent accumulators per output and preserves the
+portable reduction order. It starts at 32 rows and honors the SIMD policy.
+Builds targeting AVX-512 keep the compiler-vectorized path for `f64`.
+
+The table gives median times per column for a column-major ndarray with
+536 rows and 64 columns on a Ryzen 7 8700G. The percentage is the median
+of eight paired time changes. Negative values mean faster execution.
+[Paired samples](weighted_pair_avx2_samples.csv)
+
+| Target | Codegen units | Type | Baseline (ns) | Intrinsics (ns) | Paired change |
+| --- | ---: | --- | ---: | ---: | ---: |
+| Generic x86-64 | 1 | `f32` | 45.00 | 45.56 | +1.2% |
+| Generic x86-64 | 1 | `f64` | 122.05 | 121.78 | −0.3% |
+| Generic x86-64 | 16 | `f32` | 151.52 | 45.06 | −70.2% |
+| Generic x86-64 | 16 | `f64` | 160.32 | 121.90 | −24.0% |
+| Native | 1 | `f32` | 68.32 | 45.46 | −33.4% |
+| Native | 1 | `f64` | 121.54 | 121.43 | −0.1% |
+| Native | 16 | `f32` | 68.27 | 45.46 | −33.4% |
+| Native | 16 | `f64` | 121.50 | 121.50 | 0.0% |
+
+Across 16 shapes at or above the cutoff, the generic 16-unit build reduced
+median column time by 68.2% for `f32` and 26.2% for `f64`. The generic
+single-unit baseline already vectorized efficiently. In an initial trial
+with explicit AVX2 enabled for native `f64`, the streaming 5,000 × 1,000
+case slowed by 17–22%. Keeping the compiler-vectorized `f64` path on
+AVX-512 builds brought the median change across eligible native shapes
+within 0.3% of baseline.
+
+The probe compares `6fbf065` with the explicit kernels using Rust 1.100.1
+and ndarray 0.17.2. It times the reusable-workspace call with automatic
+SIMD and checks both outputs against independent references before timing.
+To reproduce, build `dense_dispatch` with `--features ndarray_v0_17`. Set
+`CARGO_PROFILE_BENCH_CODEGEN_UNITS` to 1 or 16 and set `RUSTFLAGS` to
+`-C target-cpu=x86-64` or `-C target-cpu=native`. Keep only
+`operation == "weighted_pair"` in the timing function, run with
+`PROBE_ELEMENTS=12000000`, pin the binaries to CPU 4, and alternate the
+order of baseline and candidate in each pair.
+[Public API probe](../dense_dispatch.rs)
+
 ## Dispatch tuning and single-precision kernels
 
 The [dispatch probe](../dense_dispatch.rs) compares baseline `827dd90` with

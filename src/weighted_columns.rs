@@ -43,7 +43,7 @@ impl<F> Default for WeightedColumnWorkspace<F> {
 impl<M, F, S> LazyMatrix<M, ColumnNormalizationParams<F, S>>
 where
     M: RawColumns<F> + MatrixErrorType,
-    F: Scalar + crate::execution::ParallelData,
+    F: Scalar + crate::execution::ParallelData + 'static,
     S: AsRef<[F]>,
 {
     /// Compute weighted sums and squared norms of all logical columns together.
@@ -124,10 +124,17 @@ where
             ncols,
             "squared norms length must equal column count"
         );
-        summarize_columns(self, None, weights, workspace, |j, sum, squares| {
-            sums.set(j, sum);
-            squared_norms.set(j, squares);
-        });
+        summarize_columns(
+            self,
+            None,
+            weights,
+            workspace,
+            crate::dense_kernels::weighted_sum_and_squared_norm,
+            |j, sum, squares| {
+                sums.set(j, sum);
+                squared_norms.set(j, squares);
+            },
+        );
         Ok(())
     }
 }
@@ -137,6 +144,7 @@ pub(crate) fn summarize_columns<M, F, S, W>(
     columns: Option<&[usize]>,
     weights: &W,
     workspace: &mut WeightedColumnWorkspace<F>,
+    reduce_dense: impl Fn(&[F], &[F], F, F) -> (F, F) + Copy + Sync,
     mut write: impl FnMut(usize, F, F),
 ) where
     M: RawColumns<F>,
@@ -154,7 +162,14 @@ pub(crate) fn summarize_columns<M, F, S, W>(
             (matrix.data().shared_columns(), weights.contiguous_values())
         {
             if try_parallel_summaries(
-                &data, ncols, source, &params, weights, workspace, &mut write,
+                &data,
+                ncols,
+                source,
+                &params,
+                weights,
+                workspace,
+                reduce_dense,
+                &mut write,
             ) {
                 return;
             }
@@ -173,6 +188,7 @@ pub(crate) fn summarize_columns<M, F, S, W>(
             source(local),
             &params,
             weights,
+            reduce_dense,
             |c, center, scale| sparse.summarize(c, weights, |x| (x - center) / scale),
         );
         write(local, totals.sum, totals.squares);
@@ -184,6 +200,7 @@ fn summarize_column<M, F, W>(
     j: usize,
     params: &crate::ColumnNormalizationParamsView<'_, F>,
     weights: &W,
+    reduce_dense: impl FnOnce(&[F], &[F], F, F) -> (F, F),
     sparse: impl FnOnce(&M::Column<'_>, F, F) -> Totals<F>,
 ) -> Totals<F>
 where
@@ -199,8 +216,7 @@ where
     let scale = params.scales().map_or_else(F::one, |s| s[j]);
     let normalize = |value| (value - center) / scale;
     if let (Some(values), Some(weights)) = (column.dense_values(), weights.contiguous_values()) {
-        let (sum, squares) =
-            crate::dense_kernels::weighted_sum_and_squared_norm(values, weights, center, scale);
+        let (sum, squares) = reduce_dense(values, weights, center, scale);
         Totals { sum, squares }
     } else if column.is_dense() {
         let mut totals = Totals::zero();
@@ -212,6 +228,7 @@ where
 }
 
 #[cfg(feature = "parallel")]
+#[allow(clippy::too_many_arguments)]
 fn try_parallel_summaries<F: Scalar + Send + Sync>(
     data: &(impl RawColumns<F> + Sync),
     ncols: usize,
@@ -219,6 +236,7 @@ fn try_parallel_summaries<F: Scalar + Send + Sync>(
     params: &crate::ColumnNormalizationParamsView<'_, F>,
     weights: &[F],
     workspace: &mut WeightedColumnWorkspace<F>,
+    reduce_dense: impl Fn(&[F], &[F], F, F) -> (F, F) + Copy + Sync,
     mut write: impl FnMut(usize, F, F),
 ) -> bool {
     let WeightedColumnWorkspace {
@@ -275,6 +293,7 @@ fn try_parallel_summaries<F: Scalar + Send + Sync>(
                 source(local),
                 params,
                 weights,
+                reduce_dense,
                 |column, center, scale| {
                     let normalize = |x| (x - center) / scale;
                     let background = normalize(F::zero());
