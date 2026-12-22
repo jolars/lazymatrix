@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.16.1](https://github.com/jolars/lazymatrix/compare/v0.16.0...v0.16.1) (2026-12-22)
+
+### Performance Improvements
+
+- vectorize paired weighted reductions with AVX2 intrinsics ([`f5c94aa`](https://github.com/jolars/lazymatrix/commit/f5c94aaf60ab378fdc08b85092da551ede1d09bc))
+- count finite outputs in AVX2 checked column updates ([`7d5689e`](https://github.com/jolars/lazymatrix/commit/7d5689ea1d82c8bace7328647a29b2b345d99164))
+- dispatch dense fitting passes to AVX2 and stabilize constant column scans ([`96c1c74`](https://github.com/jolars/lazymatrix/commit/96c1c74a6b69c9aca24d0504a366b5fce88dd6f2))
+
 ## [0.16.0](https://github.com/jolars/lazymatrix/compare/v0.15.0...v0.16.0) (2026-12-21)
 
 ### Features

@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.9.1](https://github.com/jolars/lazymatrix/compare/python-v0.9.0...python-v0.9.1) (2026-12-22)
+
+### Bug Fixes
+
+- **docs:** keep Sphinx 9 in the website build ([`d3f3467`](https://github.com/jolars/lazymatrix/commit/d3f346720b38ff5325fe1f2e8b0130d6a8f7c30c))
+
+### Dependencies
+
+- updated lazymatrix to v0.16.1
+
 ## [0.9.0](https://github.com/jolars/lazymatrix/compare/python-v0.8.0...python-v0.9.0) (2026-12-21)
 
 ### Dependencies
