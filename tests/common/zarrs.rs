@@ -1594,3 +1594,26 @@ fn oversized_storage_chunks_keep_the_serial_reader() {
         [std::thread::current().id()]
     );
 }
+
+#[test]
+fn buffered_matrix_forwards_fitting_and_streams_products() {
+    use lazymatrix::{BufferedMatrix, Centering, Scaling};
+    let (reader, _) = tracked(false);
+    let spec = ColumnNormalization::new(Centering::Mean, Scaling::L2);
+    let direct = LazyMatrix::new(&reader, spec).unwrap();
+    let buffered = LazyMatrix::new(BufferedMatrix::new(&reader, [2, 2]), spec).unwrap();
+    assert_eq!(
+        direct.normalization().centers(),
+        buffered.normalization().centers()
+    );
+    assert_eq!(
+        direct.normalization().scales(),
+        buffered.normalization().scales()
+    );
+    let x = vec![1., 2., 3.];
+    common::assert_close(
+        &direct.matvec(&x).unwrap(),
+        &buffered.matvec(&x).unwrap(),
+        1e-12,
+    );
+}

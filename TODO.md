@@ -6,6 +6,28 @@
   than the scan's memory budget. See the [Zarr scan
   measurements](benches/zarr_read_overlap.md).
 
+## Buffered matrices
+
+Keep the adapter and binary reader usable with Rust 1.84 and no optional
+dependencies. Keep solver state, validation policies, and active-column caches
+in shrinkage.
+
+- [x] Generalize shrinkage's `BufferedDesign` into `BufferedMatrix` over
+  `ReadBlock`. Support owned and caller-provided buffers, fallible block scans,
+  forward and transpose products, and forwarding of existing column statistics.
+- [ ] Add rectangular `MatrixTraversal` and streaming `ColumnStats` for readers
+  that only implement `ReadBlock`. Preserve optimized fitting hooks where
+  available. Measure passes and workspace for exact quantiles and verify
+  normalized products against the dense oracle.
+- [ ] Add a standard-library `BinaryMatrix` reader for row-major and column-major
+  files. Support `f32`, `f64`, byte offsets, and explicit endianness. Check
+  offset arithmetic, truncated files, and partial reads.
+- [ ] Replace shrinkage's experimental adapter with `BufferedMatrix`. Compare
+  file-backed and in-memory fits and verify the R build on Rust 1.84.
+- [ ] Benchmark full scans and individual column reads separately. Vary block
+  shape and storage order, track bytes read and peak memory, and evaluate
+  fallible buffered column access for coordinate descent.
+
 ## Normalization methods
 
 Use [scikit-learn's preprocessing

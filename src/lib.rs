@@ -729,6 +729,7 @@ compile_error!("`sprs_all` is internal; enable `sprs` or a `sprs_v*` feature");
 compile_error!("`zarrs_all` is internal; enable `zarrs` or a `zarrs_v*` feature");
 
 mod backends;
+mod buffered;
 mod column;
 mod column_selection;
 mod column_stats;
@@ -806,6 +807,7 @@ mod weighted_sums;
 pub use backends::sprs::{SprsCsc, SprsCsr};
 #[cfg(feature = "zarrs_all")]
 pub use backends::zarrs::{ZarrArray, ZarrMatrix, ZarrMatrixError};
+pub use buffered::BufferedMatrix;
 pub use column::{LazyColumn, LazySparseColumn, NormalizedColumn, SparseColumnRef};
 pub use column_selection::ColumnSelection;
 pub use eager::EagerMatrix;

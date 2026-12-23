@@ -241,3 +241,23 @@ impl<M: ColumnStats<F> + ?Sized, F: Scalar> ColumnStats<F> for crate::WithExecut
         self.inner.normalization_stats_with_execution(spec, &policy)
     }
 }
+
+impl<M: ColumnStats<F>, F: Scalar, B> ColumnStats<F> for crate::BufferedMatrix<M, F, B> {
+    forward_reductions!(self, self.reader(), &crate::Execution::default());
+
+    fn normalization_stats(
+        &self,
+        spec: ColumnNormalization,
+    ) -> Result<ColumnNormalizationStats<F>, Self::Error> {
+        self.reader().normalization_stats(spec)
+    }
+
+    fn normalization_stats_with_execution(
+        &self,
+        spec: ColumnNormalization,
+        execution: &crate::Execution,
+    ) -> Result<ColumnNormalizationStats<F>, Self::Error> {
+        self.reader()
+            .normalization_stats_with_execution(spec, execution)
+    }
+}
