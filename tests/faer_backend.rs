@@ -1195,6 +1195,32 @@ macro_rules! backend_suite {
             }
 
             #[test]
+            fn raw_gram_reuses_weighted_panels_across_column_blocks() {
+                use lazymatrix::{Execution, WeightedGramInto};
+
+                // Cross both panel boundaries, including a partial diagonal
+                // tile and a nonzero offset in the source storage.
+                let (n, p) = (259, 269);
+                let storage =
+                    Mat::from_fn(n + 2, p + 2, |i, j| ((i * 13 + j * 7) % 31) as f64 - 15.0);
+                let x = storage.as_ref().submatrix(1, 1, n, p);
+                let weights: Vec<_> = (0..n).map(|i| (i % 7) as f64 - 3.0).collect();
+                let mut out = Mat::full(p, p, f64::NAN);
+                x.weighted_gram_with_execution(&weights, &mut out, &Execution::serial())
+                    .unwrap();
+                for j in 0..p {
+                    for k in j..p {
+                        assert_eq!(out[(j, k)], out[(k, j)]);
+                    }
+                    for k in [0, 31, 32, 255, 256, p - 1, j] {
+                        let expected: f64 =
+                            (0..n).map(|i| x[(i, j)] * weights[i] * x[(i, k)]).sum();
+                        approx::assert_abs_diff_eq!(out[(j, k)], expected, epsilon = 1e-10);
+                    }
+                }
+            }
+
+            #[test]
             fn dense_gram_views_preserve_strides_and_panel_edges() {
                 use lazymatrix::{WeightedColumnSumsInto, WeightedGramInto, WithIntercept};
                 let mut storage = Mat::from_fn(39, 302, |i, j| 1e12 + ((i * 3 + j) % 13) as f64);

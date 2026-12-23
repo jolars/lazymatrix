@@ -140,6 +140,11 @@ fn dense_gram<F, W, O>(
         return;
     }
 
+    if centers.is_none() && scales.is_none() && matrix.row_stride() == 1 && p > TILE {
+        raw_column_major_gram(matrix, weights, out);
+        return;
+    }
+
     let mut workspace = GramTile::new(n, p);
     for (j, k) in upper_tiles(p) {
         workspace.compute(matrix, weights, centers, scales, j, k);
@@ -148,6 +153,45 @@ fn dense_gram<F, W, O>(
 }
 
 const GRAM_TILE_ROWS: usize = 256;
+
+// Without a normalization transform we can borrow the right operand directly.
+// Accumulate several adjacent tiles at once to reuse each weighted left panel.
+fn raw_column_major_gram<F, W, O>(matrix: MatRef<'_, F>, weights: &W, out: &mut O)
+where
+    F: Scalar + faer_traits::ComplexField,
+    W: VectorView<F> + ?Sized,
+    O: MatrixWrite<F> + ?Sized,
+{
+    const WIDTH: usize = 8 * TILE;
+    let (n, p) = (matrix.nrows(), matrix.ncols());
+    let mut left = Mat::zeros(n.min(GRAM_TILE_ROWS), TILE);
+    let mut block = Mat::zeros(TILE, p.min(WIDTH));
+    for j in (0..p).step_by(TILE) {
+        let nj = (p - j).min(TILE);
+        for k in (j..p).step_by(WIDTH) {
+            let nk = (p - k).min(WIDTH);
+            for row in (0..n).step_by(GRAM_TILE_ROWS) {
+                let nr = (n - row).min(GRAM_TILE_ROWS);
+                for a in 0..nj {
+                    for i in 0..nr {
+                        left[(i, a)] = matrix[(row + i, j + a)] * weights.get(row + i);
+                    }
+                }
+                matmul(
+                    block.as_mut().submatrix_mut(0, 0, nj, nk),
+                    if row == 0 { Accum::Replace } else { Accum::Add },
+                    left.as_ref().submatrix(0, 0, nr, nj).transpose(),
+                    matrix.submatrix(row, k, nr, nk),
+                    F::one(),
+                    Par::Seq,
+                );
+            }
+            for offset in (0..nk).step_by(TILE) {
+                write_tile(p, j, k + offset, out, |a, b| block[(a, offset + b)]);
+            }
+        }
+    }
+}
 
 // Bounded panels allow native GEMM without retaining a normalized design.
 struct GramTile<F> {
