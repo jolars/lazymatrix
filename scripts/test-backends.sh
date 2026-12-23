@@ -18,9 +18,13 @@ test_fixtures() {
     cargo test --manifest-path "$fixture_manifest" --locked --no-default-features "$@"
 }
 
-test_version() {
+test_serial_and_parallel() {
     test_features --features "$1"
     test_features --features "$1,parallel"
+}
+
+test_version() {
+    test_serial_and_parallel "$1"
     if [[ $1 == faer_v* ]]; then
         cargo test --locked --no-default-features --features "$1" --example least_squares_sgd
         cargo run --locked --no-default-features --features "$1" --example least_squares_sgd
@@ -33,22 +37,24 @@ test_version() {
 test_core() {
     cargo test --manifest-path tests/core_consumer/Cargo.toml --locked
     test_features
-    for features in parallel faer nalgebra ndarray sprs zarrs \
-        faer,nalgebra,ndarray,sprs faer,nalgebra,ndarray,sprs,parallel \
-        faer_v0_22,nalgebra_v0_32,ndarray_v0_15,sprs \
-        faer_v0_22,nalgebra_v0_32,ndarray_v0_15,sprs,parallel \
-        sprs,ndarray_v0_16 sprs,ndarray_v0_16,parallel \
-        zarrs,ndarray_v0_15 zarrs,ndarray_v0_16 zarrs,ndarray_v0_17; do
-        test_features --features "$features"
+    test_features --features parallel
+}
+
+test_mixed_zarr() {
+    local feature
+    for feature in "${ndarray_versions[@]}"; do
+        test_features --features "zarrs,$feature"
     done
+}
+
+test_all_versions() {
     local combined
     combined=$(
         IFS=,
         echo "${versions[*]}"
     )
-    # All-feature runtime checks need a BLAS provider and run in the blas mode.
-    test_features --features "$combined"
-    test_features --features "$combined,parallel"
+    # Explicit backend versions can coexist without linking a BLAS provider.
+    test_features --features "$combined" "$@"
 }
 
 test_pairs() {
@@ -96,7 +102,7 @@ test_coexistence() {
     test_fixtures --features "$combined,parallel"
 }
 
-test_blas() (
+with_openblas() (
     local blas_paths=""
     if [[ -n ${OPENBLAS_LP64_LIB:-} ]]; then
         blas_paths="-L native=$OPENBLAS_LP64_LIB -C link-arg=-Wl,-rpath,$OPENBLAS_LP64_LIB"
@@ -108,16 +114,23 @@ test_blas() (
     export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }-l openblas${blas_paths:+ $blas_paths}"
     export RUSTDOCFLAGS="${RUSTDOCFLAGS:+$RUSTDOCFLAGS }$blas_paths"
     export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-target}/ndarray-blas"
+    "$@"
+)
+
+test_blas() {
     local feature
     for feature in "${ndarray_versions[@]}"; do
-        test_version "$feature-blas"
+        test_features --features "$feature-blas" --test ndarray_backend
+        test_features --features "$feature-blas,parallel" --test ndarray_backend
     done
-    test_version ndarray-blas
-    test_features --all-features
-    test_fixtures --workspace --all-features
     test_fixtures --features ndarray_v0_15-blas,ndarray_v0_17
     test_fixtures --features ndarray_v0_15,ndarray_v0_17-blas,parallel
-)
+}
+
+test_blas_all_features() {
+    test_features --all-features
+    test_fixtures --workspace --all-features
+}
 
 check_msrv() (
     if [[ $(rustc --version) != "rustc 1.87.0 "* ]]; then
@@ -198,16 +211,29 @@ all)
     for feature in "${versions[@]}"; do
         test_version "$feature"
     done
+    test_serial_and_parallel faer,nalgebra,ndarray,sprs
+    test_serial_and_parallel faer_v0_22,nalgebra_v0_32,ndarray_v0_15,sprs
+    test_serial_and_parallel sprs,ndarray_v0_16
+    test_mixed_zarr
+    test_all_versions
+    test_all_versions --features parallel
     test_coexistence
     ;;
 core) test_core ;;
+mixed-current) test_serial_and_parallel faer,nalgebra,ndarray,sprs ;;
+mixed-oldest) test_serial_and_parallel faer_v0_22,nalgebra_v0_32,ndarray_v0_15,sprs ;;
+mixed-sprs) test_serial_and_parallel sprs,ndarray_v0_16 ;;
+mixed-zarr) test_mixed_zarr ;;
+all-versions) test_all_versions ;;
+all-versions-parallel) test_all_versions --features parallel ;;
 version) test_version "${2:?Specify a version feature.}" ;;
 coexistence | selection) test_coexistence ;;
-blas) test_blas ;;
+blas) with_openblas test_blas ;;
+blas-all-features) with_openblas test_blas_all_features ;;
 msrv) check_msrv ;;
 zarrs-msrv) check_zarrs_msrv ;;
 *)
-    echo "Usage: $0 [all|core|version FEATURE|coexistence|blas|msrv|zarrs-msrv]" >&2
+    echo "Usage: $0 [all|core|mixed-current|mixed-oldest|mixed-sprs|mixed-zarr|all-versions|all-versions-parallel|version FEATURE|coexistence|blas|blas-all-features|msrv|zarrs-msrv]" >&2
     exit 1
     ;;
 esac

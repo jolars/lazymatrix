@@ -82,6 +82,10 @@ enabled by default, so a plain `cargo test` does not cover backend behavior. Run
 `task test:blas` for BLAS integration changes. BLAS tests require an LP64
 OpenBLAS installation, which the development environment provides.
 
+Pull request CI runs the ndarray backend and mixed consumer tests with
+OpenBLAS. The weekly all-features workflow runs the full library and consumer
+suites with OpenBLAS. `task test:blas` runs both sets of checks locally.
+
 Add regression tests for bug fixes. Put behavior shared by matrix backends in
 `tests/common/runner.rs`, and use backend-specific tests for storage details.
 Document public APIs and update examples or guides when their behavior changes.

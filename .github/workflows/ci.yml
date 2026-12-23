@@ -58,6 +58,18 @@ jobs:
             args: core
           - group: version-coexistence
             args: coexistence
+          - group: mixed-current
+            args: mixed-current
+          - group: mixed-oldest
+            args: mixed-oldest
+          - group: mixed-sprs
+            args: mixed-sprs
+          - group: mixed-zarr
+            args: mixed-zarr
+          - group: all-versions
+            args: all-versions
+          - group: all-versions-parallel
+            args: all-versions-parallel
           - group: faer-0.22
             args: version faer_v0_22
           - group: faer-0.23
@@ -109,6 +121,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: ndarray-blas
+          workspaces: . -> target/ndarray-blas
       - run: bash scripts/test-backends.sh blas
 
   core-msrv:

@@ -8,7 +8,7 @@ env:
 
 tasks:
   ci:
-    desc: Run the local equivalent of the GitHub CI checks.
+    desc: Run the local equivalent of the regular and scheduled GitHub CI checks.
     cmds:
       - task: fmt
       - task: lint
@@ -56,6 +56,7 @@ tasks:
     desc: Test every ndarray BLAS feature with system LP64 OpenBLAS.
     cmds:
       - bash scripts/test-backends.sh blas
+      - bash scripts/test-backends.sh blas-all-features
 
   python:install:
     desc: Install the locked Python build and test dependencies.
