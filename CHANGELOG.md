@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.16.2](https://github.com/jolars/lazymatrix/compare/v0.16.1...v0.16.2) (2026-12-23)
+
+### Performance Improvements
+
+- reuse weighted panels in raw faer Gram products ([`1364468`](https://github.com/jolars/lazymatrix/commit/13644684526672268019bc6155b503c9028ffb8e))
+
 ## [0.16.1](https://github.com/jolars/lazymatrix/compare/v0.16.0...v0.16.1) (2026-12-22)
 
 ### Performance Improvements
