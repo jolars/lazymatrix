@@ -22,8 +22,10 @@ in shrinkage.
 - [x] Add a standard-library `BinaryMatrix` reader for row-major and column-major
   files. Support `f32`, `f64`, byte offsets, and explicit endianness. Check
   offset arithmetic, truncated files, and partial reads.
-- [ ] Replace shrinkage's experimental adapter with `BufferedMatrix`. Compare
+- [x] Prototype `BufferedMatrix` in shrinkage's experimental adapter. Compare
   file-backed and in-memory fits and verify the R build on Rust 1.84.
+- [ ] Switch shrinkage to the published buffered API after release and remove
+  the prototype's local Cargo override from the benchmark instructions.
 - [ ] Benchmark full scans and individual column reads separately. Vary block
   shape and storage order, track bytes read and peak memory, and evaluate
   fallible buffered column access for coordinate descent.
