@@ -124,7 +124,6 @@ impl<M: ReadBlock<F> + ?Sized, F: Scalar> ReadBlock<F> for &M {
     }
 }
 
-#[cfg(feature = "zarrs_all")]
 pub(crate) fn validate_rectangle(
     shape: &impl MatrixShape,
     rows: &Range<usize>,

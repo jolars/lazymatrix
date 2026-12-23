@@ -1,0 +1,236 @@
+//! Packed floating-point files with explicit dimensions and storage order.
+
+use std::{
+    fs::File,
+    io::{self, Read, Seek, SeekFrom},
+    marker::PhantomData,
+    ops::Range,
+    path::Path,
+    sync::Mutex,
+};
+
+use crate::{DenseBlock, MatrixErrorType, MatrixShape, ReadBlock, Scalar};
+
+/// Storage order of a packed [`BinaryMatrix`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BinaryLayout {
+    /// Each row occupies consecutive values.
+    RowMajor,
+    /// Each column occupies consecutive values, as in an R matrix.
+    ColumnMajor,
+}
+
+/// Byte order of each floating-point value in a [`BinaryMatrix`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ByteOrder {
+    /// Least significant byte first.
+    LittleEndian,
+    /// Most significant byte first.
+    BigEndian,
+    /// The byte order of the machine reading the file.
+    Native,
+}
+
+/// A read-only file of packed IEEE 754 `f32` or `f64` values.
+///
+/// Supply the shape as `[rows, columns]` regardless of storage order. The
+/// payload has no padding between rows or columns. Bytes following it are
+/// ignored. Keep the file unchanged while the matrix is in use.
+///
+/// [`ReadBlock`] reads only the selected cells and packs them in row-major
+/// order. A block spanning the contiguous axis needs one seek. Other blocks
+/// need one seek per selected row for row-major files or per selected column
+/// for column-major files. Reads on one handle are serialized and use an
+/// additional 8 KiB byte buffer. Wrap the reader in [`crate::BufferedMatrix`]
+/// to fit column normalization and compute products.
+///
+/// For example, write a numeric matrix with 10,000 rows and 128 columns in
+/// R's column-major order. Missing values retain their IEEE NaN representation.
+///
+/// ```r
+/// writeBin(as.double(x), "design.bin", size = 8, endian = "little")
+/// ```
+///
+/// Read eight complete columns per block in Rust.
+///
+/// ```no_run
+/// use lazymatrix::{BinaryLayout, BinaryMatrix, BufferedMatrix, ColumnNormalization, LazyMatrix};
+///
+/// # fn main() -> std::io::Result<()> {
+/// let reader = BinaryMatrix::<f64>::open("design.bin", [10_000, 128], BinaryLayout::ColumnMajor)?;
+/// let matrix = BufferedMatrix::new(reader, [10_000, 8]);
+/// let design = LazyMatrix::new(matrix, ColumnNormalization::standardize())?;
+/// # Ok(())
+/// # }
+/// ```
+#[derive(Debug)]
+pub struct BinaryMatrix<F = f64> {
+    file: Mutex<File>,
+    shape: [usize; 2],
+    layout: BinaryLayout,
+    byte_order: ByteOrder,
+    offset: u64,
+    scalar: PhantomData<F>,
+}
+
+impl<F> MatrixShape for BinaryMatrix<F> {
+    fn nrows(&self) -> usize {
+        self.shape[0]
+    }
+    fn ncols(&self) -> usize {
+        self.shape[1]
+    }
+}
+
+impl<F> MatrixErrorType for BinaryMatrix<F> {
+    type Error = io::Error;
+}
+
+impl<F: Scalar> BinaryMatrix<F>
+where
+    Self: ReadBlock<F>,
+{
+    /// Open a little-endian matrix starting at the first byte of the file.
+    ///
+    /// # Errors
+    /// Returns the same errors as [`Self::open_with_options`].
+    pub fn open(
+        path: impl AsRef<Path>,
+        shape: [usize; 2],
+        layout: BinaryLayout,
+    ) -> io::Result<Self> {
+        Self::open_with_options(path, shape, layout, ByteOrder::LittleEndian, 0)
+    }
+
+    /// Open a matrix whose first value begins at `offset` bytes from the start.
+    /// The offset need not be aligned. Opening checks the file length without
+    /// reading any values.
+    ///
+    /// # Errors
+    /// Returns [`io::ErrorKind::InvalidInput`] if the end offset overflows
+    /// `u64`, [`io::ErrorKind::UnexpectedEof`] if the file is too short, or
+    /// the underlying error if opening the file or querying its length fails.
+    pub fn open_with_options(
+        path: impl AsRef<Path>,
+        shape: [usize; 2],
+        layout: BinaryLayout,
+        byte_order: ByteOrder,
+        offset: u64,
+    ) -> io::Result<Self> {
+        // File positions can exceed usize on 32-bit hosts even for small reads.
+        let end = (shape[0] as u64)
+            .checked_mul(shape[1] as u64)
+            .and_then(|n| n.checked_mul(size_of::<F>() as u64))
+            .and_then(|bytes| offset.checked_add(bytes))
+            .ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidInput, "matrix end offset overflow")
+            })?;
+        let file = File::open(path)?;
+        if file.metadata()?.len() < end {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "file shorter than declared matrix",
+            ));
+        }
+        Ok(Self {
+            file: Mutex::new(file),
+            shape,
+            layout,
+            byte_order,
+            offset,
+            scalar: PhantomData,
+        })
+    }
+
+    /// Storage order of the file payload.
+    pub fn layout(&self) -> BinaryLayout {
+        self.layout
+    }
+
+    /// Byte order selected when opening the file.
+    pub fn byte_order(&self) -> ByteOrder {
+        self.byte_order
+    }
+
+    /// Byte position of the start of the payload.
+    pub fn offset(&self) -> u64 {
+        self.offset
+    }
+
+    fn read_rect<'a, const N: usize>(
+        &self,
+        rows: Range<usize>,
+        columns: Range<usize>,
+        buffer: &'a mut [F],
+        decode: impl Fn([u8; N]) -> F,
+    ) -> io::Result<DenseBlock<'a, F>> {
+        let len = crate::traits::validate_rectangle(self, &rows, &columns, buffer.len());
+        let output = &mut buffer[..len];
+        let (height, width) = (rows.len(), columns.len());
+        if len == 0 {
+            return Ok(DenseBlock::new(output, height, width));
+        }
+
+        let (outer, inner, stride) = match self.layout {
+            BinaryLayout::RowMajor => (rows, columns, self.ncols()),
+            BinaryLayout::ColumnMajor => (columns, rows, self.nrows()),
+        };
+        // Adjacent complete rows or columns need only one seek. The checked
+        // end offset bounds all positions within the requested rectangle.
+        let contiguous = inner.len() == stride;
+        let runs = if contiguous { 1 } else { outer.len() };
+        let run_len = if contiguous { len } else { inner.len() };
+        let mut file = self.file.lock().unwrap_or_else(|e| e.into_inner());
+        let mut bytes = [0u8; 8192];
+        let mut destinations = (0..width).flat_map(|j| (0..height).map(move |i| i * width + j));
+        let mut next = 0;
+        for lane in outer.take(runs) {
+            let start = lane as u64 * stride as u64 + inner.start as u64;
+            file.seek(SeekFrom::Start(self.offset + start * N as u64))?;
+            let mut remaining = run_len;
+            while remaining != 0 {
+                let count = remaining.min(bytes.len() / N);
+                let chunk = &mut bytes[..count * N];
+                file.read_exact(chunk)?;
+                for value in chunk.chunks_exact(N) {
+                    let index = match self.layout {
+                        BinaryLayout::RowMajor => next,
+                        BinaryLayout::ColumnMajor => destinations.next().unwrap(),
+                    };
+                    output[index] = decode(value.try_into().unwrap());
+                    next += 1;
+                }
+                remaining -= count;
+            }
+        }
+        Ok(DenseBlock::new(output, height, width))
+    }
+}
+
+macro_rules! binary_reader {
+    ($float:ty) => {
+        impl ReadBlock<$float> for BinaryMatrix<$float> {
+            fn read_block<'a>(
+                &self,
+                rows: Range<usize>,
+                columns: Range<usize>,
+                buffer: &'a mut [$float],
+            ) -> io::Result<DenseBlock<'a, $float>> {
+                match self.byte_order {
+                    ByteOrder::LittleEndian => {
+                        self.read_rect(rows, columns, buffer, <$float>::from_le_bytes)
+                    }
+                    ByteOrder::BigEndian => {
+                        self.read_rect(rows, columns, buffer, <$float>::from_be_bytes)
+                    }
+                    ByteOrder::Native => {
+                        self.read_rect(rows, columns, buffer, <$float>::from_ne_bytes)
+                    }
+                }
+            }
+        }
+    };
+}
+
+binary_reader!(f32);
+binary_reader!(f64);

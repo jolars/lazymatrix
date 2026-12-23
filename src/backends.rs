@@ -1,3 +1,4 @@
+pub(crate) mod binary;
 pub(crate) mod support;
 
 #[cfg(feature = "faer_all")]

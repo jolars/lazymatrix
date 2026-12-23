@@ -19,7 +19,7 @@ in shrinkage.
   that only implement `ReadBlock`. Preserve optimized fitting hooks where
   available. Measure passes and workspace for exact quantiles and verify
   normalized products against the dense oracle.
-- [ ] Add a standard-library `BinaryMatrix` reader for row-major and column-major
+- [x] Add a standard-library `BinaryMatrix` reader for row-major and column-major
   files. Support `f32`, `f64`, byte offsets, and explicit endianness. Check
   offset arithmetic, truncated files, and partial reads.
 - [ ] Replace shrinkage's experimental adapter with `BufferedMatrix`. Compare

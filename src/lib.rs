@@ -585,6 +585,10 @@
 //! scales. Computed normalization through [`LazyMatrix::new`] replaces exact
 //! zero scales with one while preserving nonfinite statistics.
 //!
+//! For raw files of packed `f32` or `f64` values, open a [`BinaryMatrix`] with
+//! the matrix dimensions and [`BinaryLayout`]. Use [`BinaryMatrix::open_with_options`]
+//! to specify the byte order and skip a file header.
+//!
 //! For custom storage, implement [`ReadBlock`] and wrap the reader in
 //! [`BufferedMatrix`]. No optional features are required. The adapter reuses
 //! one block buffer for products, rectangular traversal, and column fitting.
@@ -810,6 +814,7 @@ mod weighted_columns;
 mod weighted_panels;
 mod weighted_sums;
 
+pub use backends::binary::{BinaryLayout, BinaryMatrix, ByteOrder};
 #[cfg(feature = "sprs_all")]
 pub use backends::sprs::{SprsCsc, SprsCsr};
 #[cfg(feature = "zarrs_all")]

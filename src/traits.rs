@@ -79,7 +79,6 @@ mod traversal;
 mod vectors;
 mod weighted_sums;
 
-#[cfg(feature = "zarrs_all")]
 pub(crate) use blocks::validate_rectangle;
 pub(crate) use operator::scale_output;
 pub(crate) use operator::{mat_transpose_vec_normalized_into, matvec_normalized_into};
