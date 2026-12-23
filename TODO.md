@@ -15,7 +15,7 @@ in shrinkage.
 - [x] Generalize shrinkage's `BufferedDesign` into `BufferedMatrix` over
   `ReadBlock`. Support owned and caller-provided buffers, fallible block scans,
   forward and transpose products, and forwarding of existing column statistics.
-- [ ] Add rectangular `MatrixTraversal` and streaming `ColumnStats` for readers
+- [x] Add rectangular `MatrixTraversal` and streaming `ColumnStats` for readers
   that only implement `ReadBlock`. Preserve optimized fitting hooks where
   available. Measure passes and workspace for exact quantiles and verify
   normalized products against the dense oracle.

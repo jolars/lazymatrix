@@ -74,12 +74,6 @@ pub(crate) fn accumulate_lane_squares<F: Scalar>(sums: &mut [F], centers: &[F], 
     }
 }
 
-#[cfg(any(
-    feature = "faer_all",
-    feature = "nalgebra_all",
-    feature = "sprs_all",
-    feature = "zarrs_all"
-))]
 mod streaming {
     use super::Scalar;
 
@@ -147,10 +141,4 @@ mod streaming {
     }
 }
 
-#[cfg(any(
-    feature = "faer_all",
-    feature = "nalgebra_all",
-    feature = "sprs_all",
-    feature = "zarrs_all"
-))]
 pub(crate) use streaming::ColumnMean;

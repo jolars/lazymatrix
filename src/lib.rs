@@ -585,6 +585,12 @@
 //! scales. Computed normalization through [`LazyMatrix::new`] replaces exact
 //! zero scales with one while preserving nonfinite statistics.
 //!
+//! For custom storage, implement [`ReadBlock`] and wrap the reader in
+//! [`BufferedMatrix`]. No optional features are required. The adapter reuses
+//! one block buffer for products, rectangular traversal, and column fitting.
+//! Streaming statistics need O(ncols) additional workspace. Exact medians
+//! and quantile ranges may require many passes over the data.
+//!
 //! With `zarrs`, `ZarrMatrix` wraps an opened synchronous array without reading
 //! its chunks. Reads and decoding are serial. With `parallel`, eligible scans
 //! can overlap decoding the next chunk with computing on the current chunk.
@@ -787,6 +793,7 @@ mod sparse_batches;
     any(feature = "sprs_all", feature = "faer_all", feature = "nalgebra_all")
 ))]
 mod sparse_scatter;
+mod streaming_stats;
 mod submatrix;
 #[cfg(any(
     feature = "faer_all",

@@ -1,6 +1,8 @@
-use super::{ZarrArray, ZarrMatrix, ZarrMatrixError};
+//! Column reductions for readers that visit every cell, including zeros.
+
 use crate::column_stats::ColumnMean;
 use crate::{Centering, ColumnNormalization, ColumnStats, MatrixShape, Scalar, Scaling};
+use crate::{MatrixErrorType, MatrixTraversal};
 
 #[derive(Clone, Copy)]
 struct Reduction<F> {
@@ -52,23 +54,44 @@ fn finish_norm<F: Scalar>(sum: F, scale: Scaling, rows: usize) -> F {
     }
 }
 
-impl<A: ZarrArray<F>, F: Scalar> ZarrMatrix<A, F> {
-    fn quantiles(
+pub(crate) struct StreamingStats<'a, M>(pub(crate) &'a M);
+
+impl<M: MatrixErrorType> MatrixErrorType for StreamingStats<'_, M> {
+    type Error = M::Error;
+}
+
+impl<M: MatrixShape> StreamingStats<'_, M> {
+    fn for_each_value<F: Scalar>(&self, visit: impl FnMut(usize, usize, F)) -> Result<(), M::Error>
+    where
+        M: MatrixTraversal<F>,
+    {
+        debug_assert_eq!(self.0.traversal_layout(), crate::TraversalLayout::Full);
+        self.0
+            .for_each_entry(0..self.0.nrows(), 0..self.0.ncols(), visit)
+    }
+
+    fn quantiles<F: Scalar>(
         &self,
         request: crate::quantiles::Request,
-    ) -> Result<crate::ColumnNormalizationStats<F>, ZarrMatrixError> {
-        crate::quantiles::stream(self.nrows(), self.ncols(), request, |visit| {
+    ) -> Result<crate::ColumnNormalizationStats<F>, M::Error>
+    where
+        M: MatrixTraversal<F>,
+    {
+        crate::quantiles::stream(self.0.nrows(), self.0.ncols(), request, |visit| {
             self.for_each_value(|_, j, value| visit(j, value, 1))
         })
     }
 
-    fn reductions(
+    fn reductions<F: Scalar>(
         &self,
         mean: bool,
         extrema: bool,
         norm: Scaling,
-    ) -> Result<Vec<Reduction<F>>, ZarrMatrixError> {
-        let mut stats = vec![Reduction::new(); self.ncols()];
+    ) -> Result<Vec<Reduction<F>>, M::Error>
+    where
+        M: MatrixTraversal<F>,
+    {
+        let mut stats = vec![Reduction::new(); self.0.ncols()];
         self.for_each_value(|_, col, value| {
             let state = &mut stats[col];
             if mean {
@@ -82,40 +105,34 @@ impl<A: ZarrArray<F>, F: Scalar> ZarrMatrix<A, F> {
         Ok(stats)
     }
 
-    fn column_norms(
+    fn column_norms<F: Scalar>(
         &self,
         centers: Option<&[F]>,
         scale: Scaling,
-    ) -> Result<Vec<F>, ZarrMatrixError> {
+    ) -> Result<Vec<F>, M::Error>
+    where
+        M: MatrixTraversal<F>,
+    {
         if let Some(centers) = centers {
             assert_eq!(
                 centers.len(),
-                self.ncols(),
+                self.0.ncols(),
                 "center length must equal ncols"
             );
         }
-        let mut sums = vec![F::zero(); self.ncols()];
+        let mut sums = vec![F::zero(); self.0.ncols()];
         self.for_each_value(|_, col, value| {
             let value = centers.map_or(value, |centers| value - centers[col]);
             sums[col] = accumulate_norm(sums[col], value, scale);
         })?;
         Ok(sums
             .into_iter()
-            .map(|sum| finish_norm(sum, scale, self.nrows()))
+            .map(|sum| finish_norm(sum, scale, self.0.nrows()))
             .collect())
     }
 }
 
-impl<A: ZarrArray<F>, F: Scalar> ColumnStats<F> for ZarrMatrix<A, F> {
-    #[cfg(all(feature = "parallel", not(target_family = "wasm")))]
-    fn normalization_stats_with_execution(
-        &self,
-        spec: ColumnNormalization,
-        execution: &crate::Execution,
-    ) -> Result<crate::ColumnNormalizationStats<F>, Self::Error> {
-        crate::execution::with_serial_scope(execution, || self.normalization_stats(spec))
-    }
-
+impl<M: MatrixTraversal<F>, F: Scalar> ColumnStats<F> for StreamingStats<'_, M> {
     fn normalization_stats(
         &self,
         spec: ColumnNormalization,
@@ -143,7 +160,7 @@ impl<A: ZarrArray<F>, F: Scalar> ColumnStats<F> for ZarrMatrix<A, F> {
         let means = mean.then(|| {
             stats
                 .iter()
-                .map(|s| s.mean.finish(self.nrows(), 0))
+                .map(|s| s.mean.finish(self.0.nrows(), 0))
                 .collect::<Vec<_>>()
         });
         let centers = match spec.center {
@@ -161,7 +178,7 @@ impl<A: ZarrArray<F>, F: Scalar> ColumnStats<F> for ZarrMatrix<A, F> {
             scale => Some(
                 stats
                     .iter()
-                    .map(|s| finish_norm(s.norm, scale, self.nrows()))
+                    .map(|s| finish_norm(s.norm, scale, self.0.nrows()))
                     .collect(),
             ),
         };
@@ -172,7 +189,7 @@ impl<A: ZarrArray<F>, F: Scalar> ColumnStats<F> for ZarrMatrix<A, F> {
         Ok(self
             .reductions(true, false, Scaling::None)?
             .iter()
-            .map(|s| s.mean.finish(self.nrows(), 0))
+            .map(|s| s.mean.finish(self.0.nrows(), 0))
             .collect())
     }
     fn col_medians(&self) -> Result<Vec<F>, Self::Error> {

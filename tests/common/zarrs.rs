@@ -1598,10 +1598,13 @@ fn oversized_storage_chunks_keep_the_serial_reader() {
 #[test]
 fn buffered_matrix_forwards_fitting_and_streams_products() {
     use lazymatrix::{BufferedMatrix, Centering, Scaling};
-    let (reader, _) = tracked(false);
+    let (reader, store) = tracked(false);
     let spec = ColumnNormalization::new(Centering::Mean, Scaling::L2);
     let direct = LazyMatrix::new(&reader, spec).unwrap();
-    let buffered = LazyMatrix::new(BufferedMatrix::new(&reader, [2, 2]), spec).unwrap();
+    // A block-by-block fit would decode each chunk for every cell.
+    store.reset();
+    let buffered = LazyMatrix::new(BufferedMatrix::new(&reader, [1, 1]), spec).unwrap();
+    assert_scans(&store, &reader, 2);
     assert_eq!(
         direct.normalization().centers(),
         buffered.normalization().centers()

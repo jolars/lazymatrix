@@ -4,10 +4,14 @@ use std::{
     ops::{ControlFlow, Range},
 };
 
+#[path = "common/runner.rs"]
+mod common;
+
 use approx::assert_abs_diff_eq;
 use lazymatrix::{
-    BufferedMatrix, DenseBlock, LazyMatrix, MatTransposeVec, MatTransposeVecInto, MatVec,
-    MatVecInto, MatrixErrorType, MatrixShape, ReadBlock, Scalar,
+    BufferedMatrix, Centering, ColumnNormalization, ColumnStats, DenseBlock, LazyMatrix,
+    MatTransposeVec, MatTransposeVecInto, MatVec, MatVecInto, MatrixErrorType, MatrixShape,
+    MatrixTraversal, ReadBlock, Scalar, Scaling,
 };
 
 struct Reader<F> {
@@ -15,6 +19,7 @@ struct Reader<F> {
     values: Vec<F>,
     reads: Cell<usize>,
     fail_at: Option<usize>,
+    cells: Cell<usize>,
 }
 
 impl<F> Reader<F> {
@@ -24,6 +29,7 @@ impl<F> Reader<F> {
             values,
             reads: Cell::new(0),
             fail_at: None,
+            cells: Cell::new(0),
         }
     }
 }
@@ -45,6 +51,7 @@ impl<F: Scalar> ReadBlock<F> for Reader<F> {
         cols: Range<usize>,
         buffer: &'a mut [F],
     ) -> io::Result<DenseBlock<'a, F>> {
+        self.cells.set(self.cells.get() + rows.len() * cols.len());
         self.reads.set(self.reads.get() + 1);
         if self.fail_at == Some(self.reads.get()) {
             buffer[0] = F::nan();
@@ -176,3 +183,100 @@ faer_product!(faer22, faer_0_22);
 faer_product!(faer23, faer_0_23);
 #[cfg(feature = "faer_v0_24")]
 faer_product!(faer24, faer);
+
+#[test]
+fn block_only_reader_matches_dense_oracle() {
+    let build = |tm: &common::TestMatrix| {
+        BufferedMatrix::new(
+            Reader::new(
+                [tm.nrows, tm.ncols],
+                tm.dense.iter().flatten().copied().collect(),
+            ),
+            [3, 2],
+        )
+    };
+    common::run_backend_suite(build, |x| x.to_vec(), |x| x.clone());
+    common::run_normalized_materialization_suite(build);
+    common::check_column_stats_f32(&BufferedMatrix::new(
+        Reader::new([2, 1], vec![1f32, 3.]),
+        [1, 1],
+    ));
+}
+
+#[test]
+fn traversal_reads_only_the_requested_cells_in_source_coordinates() {
+    let matrix = BufferedMatrix::new(
+        Reader::new([5, 4], (0..20).map(f64::from).collect()),
+        [2, 2],
+    );
+    let mut seen = Vec::new();
+    matrix
+        .for_each_entry(1..4, 1..4, |i, j, v| {
+            assert_eq!(v, (i * 4 + j) as f64);
+            seen.push((i, j));
+        })
+        .unwrap();
+    seen.sort_unstable();
+    assert_eq!(
+        seen,
+        (1..4)
+            .flat_map(|i| (1..4).map(move |j| (i, j)))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(matrix.reader().cells.get(), 9);
+    assert_eq!(matrix.reader().reads.get(), 4);
+    matrix
+        .for_each_entry(2..2, 0..4, |_, _, _| panic!())
+        .unwrap();
+    matrix
+        .for_each_entry(0..5, 2..2, |_, _, _| panic!())
+        .unwrap();
+    for (rows, cols) in [
+        (0..0, 0..5),
+        (0..6, 1..1),
+        (Range { start: 2, end: 1 }, 0..4),
+    ] {
+        assert!(
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                matrix.for_each_entry(rows, cols, |_, _, _| {}).unwrap();
+            }))
+            .is_err()
+        );
+    }
+    assert_eq!(matrix.reader().reads.get(), 4);
+}
+
+#[test]
+fn fitting_shares_passes_and_retries_failed_quantile_scans() {
+    let make = || Reader::new([5, 3], (1..=15).map(f64::from).collect());
+    let matrix = BufferedMatrix::new(make(), [2, 2]);
+    let quantiles = Scaling::QuantileRange {
+        range: Default::default(),
+        unit_variance: false,
+    };
+    for (center, scale, passes) in [
+        (Centering::None, Scaling::None, 0),
+        (Centering::Min, Scaling::Range, 1),
+        (Centering::Mean, Scaling::Range, 1),
+        (Centering::None, Scaling::L2, 1),
+        (Centering::Mean, Scaling::L1, 2),
+        (Centering::Min, Scaling::Sd { df: 1 }, 2),
+        (Centering::Median, quantiles, 3),
+    ] {
+        matrix.reader().reads.set(0);
+        matrix
+            .normalization_stats(ColumnNormalization::new(center, scale))
+            .unwrap();
+        assert_eq!(matrix.reader().reads.get(), 6 * passes);
+    }
+
+    let mut source = make();
+    source.fail_at = Some(14);
+    let matrix = BufferedMatrix::new(source, [2, 2]);
+    let spec = ColumnNormalization::new(Centering::Median, quantiles);
+    assert!(LazyMatrix::new(&matrix, spec).is_err());
+    assert_eq!(matrix.reader().reads.get(), 14);
+    let fitted = LazyMatrix::new(&matrix, spec).unwrap();
+    assert_eq!(fitted.normalization().centers().unwrap(), [7., 8., 9.]);
+    assert_eq!(fitted.normalization().scales().unwrap(), [6.; 3]);
+}

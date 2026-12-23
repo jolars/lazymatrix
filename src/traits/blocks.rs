@@ -82,6 +82,14 @@ impl<F> MatrixShape for DenseBlock<'_, F> {
 /// }
 /// ```
 pub trait ReadBlock<F: Scalar>: MatrixShape + MatrixErrorType {
+    /// Provide specialized column statistics for [`crate::BufferedMatrix`].
+    ///
+    /// Readers implementing [`crate::ColumnStats`] can return `Some(self)` to
+    /// retain native scan scheduling. The default streams the configured blocks.
+    fn native_column_stats(&self) -> Option<&dyn crate::ColumnStats<F, Error = Self::Error>> {
+        None
+    }
+
     /// Read an in-bounds rectangle into caller-owned storage.
     ///
     /// # Errors
@@ -102,6 +110,10 @@ pub trait ReadBlock<F: Scalar>: MatrixShape + MatrixErrorType {
 }
 
 impl<M: ReadBlock<F> + ?Sized, F: Scalar> ReadBlock<F> for &M {
+    fn native_column_stats(&self) -> Option<&dyn crate::ColumnStats<F, Error = Self::Error>> {
+        (**self).native_column_stats()
+    }
+
     fn read_block<'buf>(
         &self,
         rows: Range<usize>,
@@ -136,6 +148,10 @@ pub(crate) fn validate_rectangle(
 }
 
 impl<M: ReadBlock<F> + ?Sized, F: Scalar> ReadBlock<F> for &mut M {
+    fn native_column_stats(&self) -> Option<&dyn crate::ColumnStats<F, Error = Self::Error>> {
+        (**self).native_column_stats()
+    }
+
     fn read_block<'buf>(
         &self,
         rows: Range<usize>,

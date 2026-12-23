@@ -264,6 +264,10 @@ impl<M: DenseNormalize<F> + ?Sized, F: Scalar> DenseNormalize<F> for WithExecuti
 }
 
 impl<M: ReadBlock<F> + ?Sized, F: Scalar> ReadBlock<F> for WithExecution<M> {
+    fn native_column_stats(&self) -> Option<&dyn crate::ColumnStats<F, Error = Self::Error>> {
+        self.inner.native_column_stats()
+    }
+
     fn read_block<'buf>(
         &self,
         rows: Range<usize>,

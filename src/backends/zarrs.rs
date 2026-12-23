@@ -4,7 +4,6 @@
 #![allow(clippy::duplicate_mod)]
 
 mod scan;
-mod stats;
 mod submatrix;
 
 #[cfg(feature = "zarrs_v0_22")]
@@ -181,6 +180,9 @@ impl<A: ZarrArray<F>, F: Scalar> crate::normalization::pipeline::Source<F> for Z
         mut visit: impl FnMut(usize, usize, F),
     ) -> Result<(), Self::Error> {
         crate::traits::validate_traversal(self, &rows, &columns);
+        if rows == (0..self.nrows()) && columns == (0..self.ncols()) {
+            return self.for_each_value(visit);
+        }
         self.for_each_row_in(rows, columns, |i, first, values| {
             for (offset, &value) in values.iter().enumerate() {
                 visit(i, first + offset, value);
@@ -399,6 +401,10 @@ where
     A: ZarrArray<F>,
     F: Scalar,
 {
+    fn native_column_stats(&self) -> Option<&dyn crate::ColumnStats<F, Error = Self::Error>> {
+        Some(self)
+    }
+
     fn read_block<'buf>(
         &self,
         rows: std::ops::Range<usize>,

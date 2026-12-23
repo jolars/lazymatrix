@@ -1,4 +1,5 @@
-use super::{MatrixErrorType, Scalar};
+use super::{MatrixErrorType, MatrixShape, Scalar};
+use crate::streaming_stats::StreamingStats;
 use crate::{Centering, ColumnNormalization, ColumnNormalizationStats, QuantileRange, Scaling};
 
 /// Column-wise statistics of a design matrix, returned as plain `Vec<F>` of
@@ -64,7 +65,7 @@ pub trait ColumnStats<F: Scalar>: MatrixErrorType {
     /// retain their order; equal infinite endpoints retain that infinity, and
     /// interpolation between opposite infinities produces `NaN`.
     ///
-    /// Dense and CSC backends sort one working column per worker. CSR and Zarr
+    /// Dense and CSC backends sort one working column per worker. CSR, Zarr, and buffered
     /// backends use exact, serial repeated scans with O(ncols) state. Their scan
     /// counts depend on the values. [`crate::IndexedRows`] uses serial repeated
     /// scans for all storage orientations. Sparse duplicates are summed before selection, and
@@ -242,14 +243,34 @@ impl<M: ColumnStats<F> + ?Sized, F: Scalar> ColumnStats<F> for crate::WithExecut
     }
 }
 
-impl<M: ColumnStats<F>, F: Scalar, B> ColumnStats<F> for crate::BufferedMatrix<M, F, B> {
-    forward_reductions!(self, self.reader(), &crate::Execution::default());
+#[cfg(feature = "zarrs_all")]
+impl<A: crate::ZarrArray<F>, F: Scalar> ColumnStats<F> for crate::ZarrMatrix<A, F> {
+    forward_reductions!(self, StreamingStats(self), &crate::Execution::default());
 
     fn normalization_stats(
         &self,
         spec: ColumnNormalization,
     ) -> Result<ColumnNormalizationStats<F>, Self::Error> {
-        self.reader().normalization_stats(spec)
+        StreamingStats(self).normalization_stats(spec)
+    }
+}
+
+impl<M: crate::ReadBlock<F>, F: Scalar, B: AsMut<[F]>> ColumnStats<F>
+    for crate::BufferedMatrix<M, F, B>
+{
+    forward_reductions!(
+        self,
+        self.reader()
+            .native_column_stats()
+            .unwrap_or(&StreamingStats(self)),
+        &self.execution_policy()
+    );
+
+    fn normalization_stats(
+        &self,
+        spec: ColumnNormalization,
+    ) -> Result<ColumnNormalizationStats<F>, Self::Error> {
+        self.normalization_stats_with_execution(spec, &self.execution_policy())
     }
 
     fn normalization_stats_with_execution(
@@ -257,7 +278,10 @@ impl<M: ColumnStats<F>, F: Scalar, B> ColumnStats<F> for crate::BufferedMatrix<M
         spec: ColumnNormalization,
         execution: &crate::Execution,
     ) -> Result<ColumnNormalizationStats<F>, Self::Error> {
+        let policy = self.execution_policy().restrict(execution);
         self.reader()
-            .normalization_stats_with_execution(spec, execution)
+            .native_column_stats()
+            .unwrap_or(&StreamingStats(self))
+            .normalization_stats_with_execution(spec, &policy)
     }
 }

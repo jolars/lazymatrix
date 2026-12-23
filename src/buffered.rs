@@ -1,8 +1,12 @@
-use std::{cell::RefCell, marker::PhantomData, ops::ControlFlow};
+use std::{
+    cell::RefCell,
+    marker::PhantomData,
+    ops::{ControlFlow, Range},
+};
 
 use crate::{
     DenseBlock, MatTransposeVec, MatTransposeVecInto, MatVec, MatVecInto, MatrixErrorType,
-    MatrixShape, ReadBlock, Scalar, VectorOwned, VectorView, VectorViewMut,
+    MatrixShape, MatrixTraversal, ReadBlock, Scalar, VectorOwned, VectorView, VectorViewMut,
 };
 
 /// A synchronous matrix operator that reuses one buffer for raw block reads.
@@ -12,17 +16,22 @@ use crate::{
 /// shape with storage chunks to avoid repeated decoding. The reader may need
 /// additional storage for I/O and decoding. Keep the data stable across scans.
 ///
-/// Products require only [`ReadBlock`]. Fitting delegates to the reader when it
-/// implements [`crate::ColumnStats`]. Otherwise, use [`crate::LazyMatrix::from_parts`]
-/// with previously fitted parameters. The shared buffer makes this adapter
-/// single-threaded (`!Sync`) and scans cannot be nested.
+/// Products and column fitting require only [`ReadBlock`]. Unless the reader
+/// supplies [`ReadBlock::native_column_stats`], fitting uses O(ncols) additional
+/// workspace. Means, extrema and uncentered norms take one scan. Standard
+/// deviations and mean- or minimum-centered norms take two. Exact medians
+/// and quantile ranges share repeated scans whose count depends on the data.
+/// The shared buffer makes this adapter single-threaded (`!Sync`). Scans
+/// cannot be nested. Rectangular traversal reads only the selected cells
+/// and reports their original matrix coordinates.
 ///
 /// ```
-/// use lazymatrix::{BufferedMatrix, MatVec, ReadBlock};
+/// use lazymatrix::{BufferedMatrix, ColumnNormalization, LazyMatrix, MatVec, ReadBlock};
 ///
-/// fn row_sums<M: ReadBlock<f64>>(reader: &M) -> Result<Vec<f64>, M::Error> {
+/// fn predict<M: ReadBlock<f64>>(reader: &M, coefficients: &Vec<f64>) -> Result<Vec<f64>, M::Error> {
 ///     let matrix = BufferedMatrix::new(reader, [256, 32]);
-///     matrix.matvec(&vec![1.0; reader.ncols()])
+///     let design = LazyMatrix::new(matrix, ColumnNormalization::standardize())?;
+///     design.matvec(coefficients)
 /// }
 /// ```
 pub struct BufferedMatrix<M, F = f64, B = Vec<F>> {
@@ -114,17 +123,26 @@ impl<M: ReadBlock<F>, F: Scalar, B: AsMut<[F]>> BufferedMatrix<M, F, B> {
     /// Panics if a scan is already active or the reader returns the wrong shape.
     pub fn scan<T>(
         &self,
+        visit: impl FnMut(usize, usize, DenseBlock<'_, F>) -> ControlFlow<T>,
+    ) -> Result<ControlFlow<T>, M::Error> {
+        self.scan_in(0..self.nrows(), 0..self.ncols(), visit)
+    }
+
+    fn scan_in<T>(
+        &self,
+        row_range: Range<usize>,
+        col_range: Range<usize>,
         mut visit: impl FnMut(usize, usize, DenseBlock<'_, F>) -> ControlFlow<T>,
     ) -> Result<ControlFlow<T>, M::Error> {
-        let (n, p) = (self.nrows(), self.ncols());
+        let (n, p) = (row_range.end, col_range.end);
         let [height, width] = self.block_shape;
         let mut buffer = self.buffer.borrow_mut();
-        if p == 0 {
+        if col_range.is_empty() {
             return Ok(ControlFlow::Continue(()));
         }
-        for row in (0..n).step_by(height) {
+        for row in row_range.step_by(height) {
             let rows = row..row.saturating_add(height).min(n);
-            for col in (0..p).step_by(width) {
+            for col in col_range.clone().step_by(width) {
                 let cols = col..col.saturating_add(width).min(p);
                 let shape = (rows.len(), cols.len());
                 let block = self
@@ -206,5 +224,29 @@ impl<M: ReadBlock<F>, F: Scalar, B: AsMut<[F]>, V: VectorOwned<F, Owned = V> + V
         let mut out = V::owned_from_fn(self.ncols(), |_| F::zero());
         self.mat_transpose_vec_into(x, &mut out)?;
         Ok(out)
+    }
+}
+
+impl<M: ReadBlock<F>, F: Scalar, B: AsMut<[F]>> MatrixTraversal<F> for BufferedMatrix<M, F, B> {
+    fn traversal_layout(&self) -> crate::TraversalLayout {
+        crate::TraversalLayout::Full
+    }
+
+    fn for_each_entry(
+        &self,
+        rows: Range<usize>,
+        columns: Range<usize>,
+        mut visit: impl FnMut(usize, usize, F),
+    ) -> Result<(), Self::Error> {
+        crate::traits::validate_traversal(self, &rows, &columns);
+        let _ = self.scan_in::<()>(rows, columns, |row, col, block| {
+            for (i, values) in block.values().chunks_exact(block.ncols()).enumerate() {
+                for (j, &value) in values.iter().enumerate() {
+                    visit(row + i, col + j, value);
+                }
+            }
+            ControlFlow::Continue(())
+        })?;
+        Ok(())
     }
 }
