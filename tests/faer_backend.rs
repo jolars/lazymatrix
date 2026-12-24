@@ -20,6 +20,29 @@ macro_rules! backend_suite {
                 Centering, ColumnNormalization, LazyMatrix, MatrixShape, Scaling, SparseRows,
             };
 
+            #[test]
+            fn supplied_column_uses_fitted_parameters_without_reading_the_design() {
+                let x = Mat::<f64>::zeros(3, 2);
+                let matrix =
+                    LazyMatrix::from_column_parts(&x, Some(vec![1., 5.]), Some(vec![3., -2.]));
+                let values = [3., 5., 9.];
+                let column = matrix.normalize_column(1, faer::ColRef::from_slice(&values));
+                approx::assert_abs_diff_eq!(column.sum(), -1.);
+                approx::assert_abs_diff_eq!(column.norm_squared(), 5.);
+                assert!(
+                    std::panic::catch_unwind(
+                        || matrix.normalize_column(1, faer::ColRef::from_slice(&values[..2]))
+                    )
+                    .is_err()
+                );
+                assert!(
+                    std::panic::catch_unwind(
+                        || matrix.normalize_column(2, faer::ColRef::from_slice(&values))
+                    )
+                    .is_err()
+                );
+            }
+
             fn build(tm: &TestMatrix) -> SparseColMat<usize, f64> {
                 let triplets: Vec<Triplet<usize, usize, f64>> = tm
                     .triplets

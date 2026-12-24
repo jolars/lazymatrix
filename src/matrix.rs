@@ -195,8 +195,21 @@ impl<M: MatrixShape, F: Scalar, S: AsRef<[F]>> LazyMatrix<M, ColumnNormalization
         M: RawColumns<F>,
     {
         assert!(j < self.ncols(), "column index out of bounds");
+        self.normalize_column(j, self.data.raw_column(j))
+    }
+
+    /// Apply column `j`'s fitted parameters to a raw column supplied by the caller.
+    ///
+    /// For example, a block reader can load one column into reusable storage
+    /// and pass a view of it here. This method performs no reads or allocation.
+    ///
+    /// # Panics
+    /// Panics if `j` is out of bounds or the column has the wrong length.
+    pub fn normalize_column<C: crate::RawColumn<F>>(&self, j: usize, raw: C) -> LazyColumn<C, F> {
+        assert!(j < self.ncols(), "column index out of bounds");
+        assert_eq!(raw.len(), self.nrows(), "column length mismatch");
         LazyColumn::new(
-            self.data.raw_column(j),
+            raw,
             self.normalization.centers().map_or_else(F::zero, |c| c[j]),
             self.normalization.scales().map_or_else(F::one, |s| s[j]),
             self.data.execution_policy().simd(),
