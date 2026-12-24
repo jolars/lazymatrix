@@ -25,12 +25,21 @@ pub trait RawColumn<F: Scalar> {
         None
     }
 
+    /// Borrow a dense source and its logical-to-source row indices in O(1).
+    ///
+    /// When present, `values[indices[i]]` is the complete raw value at local
+    /// row `i`. Indices can repeat or be unordered and must have length
+    /// [`Self::len`]. This does not imply a contiguous logical column.
+    fn indexed_values(&self) -> Option<(&[F], &[usize])> {
+        None
+    }
+
     /// Report that traversal visits every logical row exactly once.
     ///
-    /// The default recognizes dense slices. Strided dense views can override
-    /// it. This must take constant time and must not read any entries.
+    /// The default recognizes dense slices and indexed dense values. Strided
+    /// views can override it. This must take constant time and must not read any entries.
     fn is_dense(&self) -> bool {
-        self.dense_values().is_some()
+        self.dense_values().is_some() || self.indexed_values().is_some()
     }
 
     /// Sum raw entries in O(nnz) time, without materializing the column.

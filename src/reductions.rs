@@ -16,7 +16,7 @@ pub(crate) fn centered_sum_squares<F: Scalar>(values: &[F], center: F) -> F {
 }
 
 #[inline]
-pub(crate) fn sum_map<F: Scalar>(values: &[F], term: impl Fn(F) -> F) -> F {
+pub(crate) fn sum_map<F: Scalar, T: Copy>(values: &[T], term: impl Fn(T) -> F) -> F {
     // Independent accumulators permit packed arithmetic without fast-math.
     let mut sums = [F::zero(); 8];
     let mut chunks = values.chunks_exact(8);
@@ -38,7 +38,7 @@ pub(crate) fn dot<F: Scalar>(left: &[F], right: &[F]) -> F {
 }
 
 #[inline]
-pub(crate) fn sum_map2<F: Scalar>(left: &[F], right: &[F], term: impl Fn(F, F) -> F) -> F {
+pub(crate) fn sum_map2<F: Scalar, T: Copy>(left: &[T], right: &[F], term: impl Fn(T, F) -> F) -> F {
     assert_eq!(left.len(), right.len(), "reduction: length mismatch");
     let mut sums = [F::zero(); 8];
     let mut left = left.chunks_exact(8);

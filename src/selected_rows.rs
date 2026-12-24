@@ -1,9 +1,85 @@
 //! Logical row selections over fallible rectangular readers.
 
 use crate::{
-    BlockAccess, BlockLayout, DenseBlock, MatrixErrorType, MatrixShape, ReadBlock, Scalar,
+    BlockAccess, BlockLayout, DenseBlock, MatrixErrorType, MatrixShape, RawColumn, ReadBlock,
+    Scalar,
 };
 use std::{ops::Range, sync::Mutex};
+
+/// A dense column borrowed from a block reader or its caller's buffer.
+///
+/// [`SelectedRows`] can attach a row index without gathering values. Traversal
+/// visits every logical row in order, including repeated source rows, in
+/// O(nrows) time and constant workspace.
+#[derive(Clone, Copy, Debug)]
+pub struct BlockColumn<'a, F> {
+    values: &'a [F],
+    rows: Option<&'a [usize]>,
+}
+
+impl<'a, F> BlockColumn<'a, F> {
+    /// Borrow all values in slice order.
+    pub fn new(values: &'a [F]) -> Self {
+        Self { values, rows: None }
+    }
+}
+
+impl<F: Scalar> RawColumn<F> for BlockColumn<'_, F> {
+    fn len(&self) -> usize {
+        self.rows.map_or(self.values.len(), <[usize]>::len)
+    }
+
+    fn stored_len(&self) -> usize {
+        self.len()
+    }
+    fn is_dense(&self) -> bool {
+        true
+    }
+
+    fn dense_values(&self) -> Option<&[F]> {
+        self.rows.is_none().then_some(self.values)
+    }
+
+    fn indexed_values(&self) -> Option<(&[F], &[usize])> {
+        Some((self.values, self.rows?))
+    }
+
+    fn for_each_stored(&self, mut visit: impl FnMut(usize, F)) {
+        if let Some(rows) = self.rows {
+            for (i, &row) in rows.iter().enumerate() {
+                visit(i, self.values[row]);
+            }
+        } else {
+            for (i, &value) in self.values.iter().enumerate() {
+                visit(i, value);
+            }
+        }
+    }
+
+    fn raw_sum(&self) -> F {
+        match self.rows {
+            Some(rows) => crate::reductions::sum_map(rows, |i| self.values[i]),
+            None => crate::reductions::sum(self.values),
+        }
+    }
+
+    fn centered_sum(&self, center: F) -> Option<F> {
+        Some(match self.rows {
+            Some(rows) => crate::reductions::sum_map(rows, |i| self.values[i] - center),
+            None => crate::dense_kernels::centered_sum(self.values, center),
+        })
+    }
+
+    fn centered_sum_squares(&self, center: F) -> Option<F> {
+        Some(match self.rows {
+            Some(rows) => crate::reductions::sum_map(rows, |i| {
+                let x = self.values[i] - center;
+                x * x
+            }),
+            None => crate::dense_kernels::centered_sum_squares(self.values, center),
+        })
+    }
+}
 
 /// A block reader whose logical row `i` is source row `indices[i]`.
 ///
@@ -83,6 +159,19 @@ impl<M: MatrixErrorType, F> MatrixErrorType for SelectedRows<'_, M, F> {
 }
 
 impl<M: ReadBlock<F>, F: Scalar> ReadBlock<F> for SelectedRows<'_, M, F> {
+    fn borrow_column(&self, j: usize) -> Option<BlockColumn<'_, F>> {
+        let column = self.reader.borrow_column(j)?;
+        // Composing two index slices would require a gather.
+        let BlockColumn { values, rows: None } = column else {
+            return None;
+        };
+        assert_eq!(values.len(), self.reader.nrows(), "invalid column length");
+        Some(BlockColumn {
+            values,
+            rows: Some(self.indices),
+        })
+    }
+
     fn visit_product_block(
         &self,
         rows: Range<usize>,

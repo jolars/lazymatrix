@@ -57,20 +57,54 @@ pub(crate) fn dot_with_dispatch<F: Scalar>(left: &[F], right: &[F], dispatch: Di
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "avx2,fma")]
 unsafe fn dot_avx2<F: Scalar>(left: &[F], right: &[F]) -> F {
+    // SAFETY: this function already requires both target features.
+    unsafe { mapped_dot_avx2(left, right, |x| x) }
+}
+
+pub(crate) fn indexed_dot<F: Scalar>(
+    rows: &[usize],
+    values: &[F],
+    vector: &[F],
+    dispatch: Dispatch,
+) -> F {
+    assert_eq!(rows.len(), vector.len(), "reduction: length mismatch");
+    #[cfg(target_arch = "x86_64")]
+    if rows.len() >= 32
+        && std::mem::size_of::<F>() == 8
+        && dispatch.supports(InstructionSet::Avx2Fma)
+    {
+        // SAFETY: runtime detection checked both target features.
+        let sum = unsafe { mapped_dot_avx2(rows, vector, |i| values[i]) };
+        if sum.is_finite() {
+            return sum;
+        }
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    let _ = dispatch;
+    crate::reductions::sum_map2(rows, vector, |i, v| values[i] * v)
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2,fma")]
+unsafe fn mapped_dot_avx2<F: Scalar, T: Copy>(
+    left: &[T],
+    right: &[F],
+    value: impl Fn(T) -> F,
+) -> F {
     // Independent accumulators keep multiple packed multiply-adds in flight.
     let mut sums = [F::zero(); 16];
     let mut left = left.chunks_exact(sums.len());
     let mut right = right.chunks_exact(sums.len());
     for (x, y) in left.by_ref().zip(right.by_ref()) {
         for lane in 0..sums.len() {
-            sums[lane] = x[lane].mul_add(y[lane], sums[lane]);
+            sums[lane] = value(x[lane]).mul_add(y[lane], sums[lane]);
         }
     }
     let mut left = left.remainder().chunks_exact(4);
     let mut right = right.remainder().chunks_exact(4);
     for (x, y) in left.by_ref().zip(right.by_ref()) {
         for lane in 0..4 {
-            sums[lane] = x[lane].mul_add(y[lane], sums[lane]);
+            sums[lane] = value(x[lane]).mul_add(y[lane], sums[lane]);
         }
     }
     let [a, b, c, d] = std::array::from_fn(|lane| {
@@ -78,7 +112,7 @@ unsafe fn dot_avx2<F: Scalar>(left: &[F], right: &[F]) -> F {
     });
     let mut sum = (a + b) + (c + d);
     for (&x, &y) in left.remainder().iter().zip(right.remainder()) {
-        sum = sum + x * y;
+        sum = sum + value(x) * y;
     }
     sum
 }

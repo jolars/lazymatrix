@@ -146,6 +146,17 @@ pub type ProductBlockVisitor<'a, F> = dyn FnMut(DenseBlock<'_, F>, Option<&[usiz
 /// }
 /// ```
 pub trait ReadBlock<F: Scalar>: MatrixShape + MatrixErrorType {
+    /// Borrow a dense column, optionally with a logical row selection.
+    ///
+    /// Return `None` if this would require a read, decoding, gathering, or
+    /// allocation. A successful borrow takes constant time and has exactly
+    /// `self.nrows()` logical values. The caller must pass `j < self.ncols()`.
+    /// Readers without this capability use the default and callers can fall
+    /// back to [`Self::read_block`].
+    fn borrow_column(&self, _j: usize) -> Option<crate::BlockColumn<'_, F>> {
+        None
+    }
+
     /// Describe efficient reads without fetching matrix values.
     ///
     /// The default is `None` for unknown or irregular storage. A hint never
@@ -207,6 +218,10 @@ pub trait ReadBlock<F: Scalar>: MatrixShape + MatrixErrorType {
 }
 
 impl<M: ReadBlock<F> + ?Sized, F: Scalar> ReadBlock<F> for &M {
+    fn borrow_column(&self, j: usize) -> Option<crate::BlockColumn<'_, F>> {
+        (**self).borrow_column(j)
+    }
+
     fn block_access(&self) -> Option<BlockAccess> {
         (**self).block_access()
     }
@@ -258,6 +273,10 @@ pub(crate) fn validate_rectangle(
 }
 
 impl<M: ReadBlock<F> + ?Sized, F: Scalar> ReadBlock<F> for &mut M {
+    fn borrow_column(&self, j: usize) -> Option<crate::BlockColumn<'_, F>> {
+        (**self).borrow_column(j)
+    }
+
     fn block_access(&self) -> Option<BlockAccess> {
         (**self).block_access()
     }

@@ -697,3 +697,86 @@ fn selected_products_use_logical_order_across_gaps_and_block_edges() {
         }
     }
 }
+
+#[cfg(feature = "mmap")]
+#[test]
+fn mapped_columns_require_aligned_native_column_major_storage() {
+    use lazymatrix::RawColumn;
+    let mut file = NamedTempFile::new().unwrap();
+    for x in 0..7 {
+        file.write_all(&(x as f32).to_ne_bytes()).unwrap();
+    }
+    let foreign = if cfg!(target_endian = "little") {
+        ByteOrder::BigEndian
+    } else {
+        ByteOrder::LittleEndian
+    };
+    for (layout, order, offset) in [
+        (RowMajor, ByteOrder::Native, 4),
+        (ColumnMajor, foreign, 4),
+        (ColumnMajor, ByteOrder::Native, 1),
+        (ColumnMajor, ByteOrder::Native, 4),
+    ] {
+        let reader =
+            BinaryMatrix::<f32>::open_with_options(file.path(), [3, 2], layout, order, offset)
+                .unwrap();
+        assert!(reader.borrow_column(1).is_none());
+        // SAFETY: this test never changes the private fixture after writing it.
+        let mapped = unsafe { reader.into_mapped().unwrap() };
+        let column = mapped.borrow_column(1);
+        if layout == ColumnMajor && order == ByteOrder::Native && offset == 4 {
+            assert_eq!(column.unwrap().dense_values().unwrap(), &[4., 5., 6.]);
+        } else {
+            assert!(column.is_none());
+        }
+    }
+}
+
+#[cfg(feature = "mmap")]
+#[test]
+fn indexed_mapped_columns_match_gathered_arithmetic() {
+    use lazymatrix::{BlockColumn, RawColumn, SelectedRows};
+    let mut file = NamedTempFile::new().unwrap();
+    let center = 1e12;
+    let values: Vec<f64> = (0..89).map(|i| center + (i % 19) as f64 / 7.).collect();
+    for x in &values {
+        file.write_all(&x.to_ne_bytes()).unwrap();
+    }
+    let reader = BinaryMatrix::<f64>::open_with_options(
+        file.path(),
+        [89, 1],
+        ColumnMajor,
+        ByteOrder::Native,
+        0,
+    )
+    .unwrap();
+    // SAFETY: the private fixture remains unchanged throughout the test.
+    let mapped = unsafe { reader.into_mapped().unwrap() };
+    let source = mapped.borrow_column(0).unwrap();
+    let indices: Vec<_> = (0..107).map(|i| (i * 13 + 5) % 89).collect();
+    for n in [0, 1, 7, 8, 31, 32, 63, 64, 107] {
+        let rows = &indices[..n];
+        let selected = SelectedRows::new(&mapped, rows);
+        let raw = selected.borrow_column(0).unwrap();
+        assert!(raw.dense_values().is_none());
+        let (data, map) = raw.indexed_values().unwrap();
+        assert!(std::ptr::eq(data, source.dense_values().unwrap()));
+        assert!(std::ptr::eq(map, rows));
+        assert!(SelectedRows::new(&selected, &[]).borrow_column(0).is_none());
+        let packed: Vec<_> = rows.iter().map(|&i| values[i]).collect();
+        let vector: Vec<_> = (0..n).map(|i| (i as f64 - 17.) / 13.).collect();
+        for c in [0., center] {
+            let matrix = LazyMatrix::from_column_parts(&selected, Some(vec![c]), Some(vec![-2.]));
+            let a = matrix.normalize_column(0, raw);
+            let b = matrix.normalize_column(0, BlockColumn::new(&packed));
+            assert_eq!(a.sum().to_bits(), b.sum().to_bits());
+            assert_eq!(a.norm_squared().to_bits(), b.norm_squared().to_bits());
+            assert_eq!(a.dot(&vector).to_bits(), b.dot(&vector).to_bits());
+            let mut x = vector.clone();
+            let mut y = vector.clone();
+            assert!(a.raw().affine_add_to_checked(0.25, 0., &mut x));
+            assert!(b.raw().affine_add_to_checked(0.25, 0., &mut y));
+            assert_eq!(x, y);
+        }
+    }
+}

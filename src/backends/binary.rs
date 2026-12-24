@@ -22,6 +22,16 @@ pub enum ByteOrder {
     Native,
 }
 
+impl ByteOrder {
+    fn is_native(self) -> bool {
+        match self {
+            Self::Native => true,
+            Self::LittleEndian => cfg!(target_endian = "little"),
+            Self::BigEndian => cfg!(target_endian = "big"),
+        }
+    }
+}
+
 /// A read-only file of packed IEEE 754 `f32` or `f64` values.
 ///
 /// Supply the shape as `[rows, columns]` regardless of storage order. The
@@ -122,6 +132,10 @@ where
     /// Available with the `mmap` feature. Blocks still copy into the caller's
     /// buffer and honor the original byte order and layout. An empty payload
     /// needs no mapping. Mapping an already mapped matrix is a no-op.
+    ///
+    /// For aligned, native-endian, column-major data, [`ReadBlock::borrow_column`]
+    /// can borrow each column directly. Other layouts, unaligned payloads and
+    /// byte-swapped values require [`ReadBlock::read_block`].
     ///
     /// # Safety
     /// The caller must ensure that no process or thread modifies the backing
@@ -258,11 +272,7 @@ impl<F> BinaryMatrix<F> {
             inner.len() * size_of::<F>()
         };
         let size = size_of::<F>();
-        let native = match self.byte_order {
-            ByteOrder::Native => true,
-            ByteOrder::LittleEndian => cfg!(target_endian = "little"),
-            ByteOrder::BigEndian => cfg!(target_endian = "big"),
-        };
+        let native = self.byte_order.is_native();
         for (lane, dst) in outer.take(runs).zip(output.chunks_exact_mut(run_len)) {
             let start = lane as u64 * stride as u64 + inner.start as u64;
             read(start * size as u64, dst)?;
@@ -310,6 +320,27 @@ macro_rules! binary_reader {
         }
 
         impl ReadBlock<$float> for BinaryMatrix<$float> {
+            #[cfg(feature = "mmap")]
+            fn borrow_column(&self, j: usize) -> Option<crate::BlockColumn<'_, $float>> {
+                let Storage::Mapped(map) = &self.storage else {
+                    return None;
+                };
+                if self.layout != BinaryLayout::ColumnMajor || !self.byte_order.is_native() {
+                    return None;
+                }
+                // SAFETY: all bit patterns are valid floats. The immutable
+                // mapping outlives the slice. Reject unaligned payloads.
+                let (prefix, values, suffix) = unsafe { map.align_to::<$float>() };
+                if !prefix.is_empty() || !suffix.is_empty() {
+                    return None;
+                }
+                assert!(j < self.ncols(), "column index out of bounds");
+                let start = j * self.nrows();
+                Some(crate::BlockColumn::new(
+                    &values[start..start + self.nrows()],
+                ))
+            }
+
             fn block_access(&self) -> Option<crate::BlockAccess> {
                 Some(crate::BlockAccess::Packed(self.layout))
             }

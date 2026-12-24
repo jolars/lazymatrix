@@ -279,6 +279,19 @@ impl<C: RawColumn<F>, F: Scalar> LazyColumn<C, F> {
                 - self.center * sum)
                 / self.scale;
         }
+        if let (Some((values, rows)), Some(vector)) =
+            (self.raw.indexed_values(), vector.contiguous_values())
+        {
+            if self.center != F::zero() {
+                return crate::reductions::sum_map2(rows, vector, |i, v| {
+                    (values[i] - self.center) * v
+                }) / self.scale;
+            }
+            let sum = vector_sum();
+            return (crate::dense_kernels::indexed_dot(rows, values, vector, self.simd)
+                - self.center * sum)
+                / self.scale;
+        }
         if self.centers_entries_directly() {
             let mut dot = F::zero();
             self.raw.for_each_stored(|row, value| {
