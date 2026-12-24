@@ -24,11 +24,27 @@ in shrinkage.
   offset arithmetic, truncated files, and partial reads.
 - [x] Prototype `BufferedMatrix` in shrinkage's experimental adapter. Compare
   file-backed and in-memory fits and verify the R build on Rust 1.84.
-- [ ] Switch shrinkage to the published buffered API after release and remove
-  the prototype's local Cargo override from the benchmark instructions.
+- [x] Preserve packed row-major and column-major order through block reads,
+  traversal, fitting, and products. Support direct reads of complete columns
+  from R matrices without a transpose buffer.
+- [ ] Describe efficient scans, preferred block shapes, and expensive selections
+  for binary and chunked readers. Expose optional hints so consumers can size
+  blocks for their memory budgets. Verify the hints with instrumented reads.
 - [ ] Benchmark full scans and individual column reads separately. Vary block
-  shape and storage order, track bytes read and peak memory, and evaluate
-  fallible buffered column access for coordinate descent.
+  shape and storage order and track bytes read and peak memory. Start with
+  single-column `ReadBlock` requests in shrinkage. Generalize fallible column
+  access only where those requests fall short. Keep `RawColumns` free of I/O.
+- [ ] Decode `f32` storage into `f64` computation buffers with bounded workspace.
+  Extend to integer storage with explicit handling of encoded and missing
+  values. Test both byte orders and partial blocks.
+- [ ] Stream selected rows through fitting and products without materializing
+  fold matrices. Preserve source coordinates and logical selection order.
+- [ ] Benchmark optional read-only memory mapping against buffered reads for
+  full scans and repeated column access. Address file mutation, truncation,
+  and mapping lifetimes before exposing borrowed columns.
+- [ ] Evaluate an optional dense HDF5 reader and fallible sparse column and row
+  reads for CSC and CSR datasets in HDF5 and Zarr. Preserve sparsity and
+  coalesce duplicates before normalization.
 
 ## Normalization methods
 
