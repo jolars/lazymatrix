@@ -397,6 +397,19 @@ fn selected_rows_preserve_order_repetitions_and_clipped_bounds() {
 }
 
 #[test]
+fn selected_rows_split_sorted_spans_without_splitting_consecutive_runs() {
+    let source = Reader::new([16, 1], (0..16).map(f64::from).collect());
+    let selection = lazymatrix::SelectedRows::new(&source, &[1, 3, 4, 5, 6, 7, 8, 9, 11, 14])
+        .with_read_ahead(4);
+    let mut buffer = [0.; 10];
+    let block = selection.read_block(0..10, 0..1, &mut buffer).unwrap();
+    assert_eq!(block.values(), &[1., 3., 4., 5., 6., 7., 8., 9., 11., 14.]);
+    // Read 1..5, 5..10 and 11..15.
+    assert_eq!(source.reads.get(), 3);
+    assert_eq!(source.cells.get(), 13);
+}
+
+#[test]
 fn selected_rows_bridge_only_permitted_gaps_and_recover_after_failure() {
     use lazymatrix::SelectedRows;
     for (limit, reads, cells) in [(0, 2, 4), (5, 2, 4), (6, 1, 6)] {

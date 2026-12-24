@@ -226,6 +226,14 @@ impl<M: ReadBlock<F>, F: Scalar> ReadBlock<F> for SelectedRows<'_, M, F> {
             let block = self
                 .reader
                 .read_block(source, columns.clone(), &mut scratch[..needed])?;
+            if width == 1 {
+                // A single column is contiguous in either storage order.
+                let values = block.values();
+                for (dst, &row) in out[start..end].iter_mut().zip(selected) {
+                    *dst = values[row - first];
+                }
+                continue;
+            }
             match layout {
                 BlockLayout::ColumnMajor => {
                     for (j, col) in out.chunks_exact_mut(height).enumerate() {
@@ -257,10 +265,15 @@ fn runs(
     std::iter::from_fn(move || {
         let start = end;
         let first = *indices.get(start)?;
-        // Fold indices are sorted. When their whole span fits, avoid
-        // rescanning them for every column block and every solver iteration.
-        if increasing && indices[indices.len() - 1] - first < limit {
-            end = indices.len();
+        // Locate the read-ahead boundary without walking the same sorted
+        // training rows for every column. The loop below still extends a
+        // consecutive run past the limit when it contains no gaps.
+        if increasing && limit > 0 {
+            end = if indices[indices.len() - 1] - first < limit {
+                indices.len()
+            } else {
+                start + indices[start..].partition_point(|&row| row - first < limit)
+            };
         } else {
             end += 1;
         }
