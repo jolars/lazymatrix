@@ -73,6 +73,7 @@ fn reader() -> Reader<f64> {
 #[test]
 fn scans_clip_edges_reuse_storage_and_stop_early() {
     let source = reader();
+    assert_eq!(source.block_access(), None);
     let mut buffer = [-1.; 5];
     let ptr = buffer.as_ptr();
     let matrix = BufferedMatrix::with_buffer(&source, [2, 2], &mut buffer);

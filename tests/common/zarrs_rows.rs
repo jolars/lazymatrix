@@ -201,6 +201,10 @@ fn row_scans_use_outer_shards_and_preserve_missing_subchunks() {
         let array = Array::open(store.clone(), "/row-shards").unwrap();
         store.reset();
         let matrix = ZarrMatrix::<_, f64>::try_new(array).unwrap();
+        assert_eq!(
+            lazymatrix::ReadBlock::block_access(&matrix),
+            Some(lazymatrix::BlockAccess::Chunked([4, 4]))
+        );
         let mut raw = vec![vec![7.; 5]; 5];
         raw[0][0] = 1.;
         raw[0][1] = 3.;

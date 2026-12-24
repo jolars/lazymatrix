@@ -593,6 +593,8 @@
 //! For custom storage, implement [`ReadBlock`] and wrap the reader in
 //! [`BufferedMatrix`]. No optional features are required. The adapter reuses
 //! one block buffer for products, rectangular traversal, and column fitting.
+//! Use [`ReadBlock::block_access`] to choose a block shape that fits your
+//! buffer and follows the file layout or storage chunk boundaries.
 //! Streaming statistics need O(ncols) additional workspace. Exact medians
 //! and quantile ranges may require many passes over the data.
 //!
@@ -842,15 +844,16 @@ pub use submatrix::{FilteredRawColumn, Submatrix, SubmatrixRow, SubmatrixSparseC
 /// Storage order of the values in a [`BinaryMatrix`].
 pub use traits::BlockLayout as BinaryLayout;
 pub use traits::{
-    BlockLayout, ColumnStats, Columns, DenseBlock, DenseNormalize, DotProduct, DotSlice,
-    ElemDivAssign, IndexedRowSource, L2Norm, LogicalColumn, MatMat, MatMatInto, MatTransposeMat,
-    MatTransposeMatInto, MatTransposeVec, MatTransposeVecInto, MatTransposeVecScaledInto, MatVec,
-    MatVecInto, MatVecScaledInto, MaterializeDense, MatrixErrorType, MatrixOwned, MatrixRead,
-    MatrixShape, MatrixTraversal, MatrixWrite, RawColumn, RawColumns, ReadBlock,
-    RectangularProducts, RowNormalizationKernel, RowStats, Scalar, ScaleAssign, ScaledAddAssign,
-    ScaledSubSlice, SparseColumns, SparseRows, SubScalarAssign, SubmatrixKernel, SumEntries,
-    TraversalLayout, VectorOwned, VectorView, VectorViewMut, WeightedColumnSumsInto,
-    WeightedColumnSumsKernel, WeightedGramInto, WeightedGramKernel, dense_for_each_entry,
+    BlockAccess, BlockLayout, ColumnStats, Columns, DenseBlock, DenseNormalize, DotProduct,
+    DotSlice, ElemDivAssign, IndexedRowSource, L2Norm, LogicalColumn, MatMat, MatMatInto,
+    MatTransposeMat, MatTransposeMatInto, MatTransposeVec, MatTransposeVecInto,
+    MatTransposeVecScaledInto, MatVec, MatVecInto, MatVecScaledInto, MaterializeDense,
+    MatrixErrorType, MatrixOwned, MatrixRead, MatrixShape, MatrixTraversal, MatrixWrite, RawColumn,
+    RawColumns, ReadBlock, RectangularProducts, RowNormalizationKernel, RowStats, Scalar,
+    ScaleAssign, ScaledAddAssign, ScaledSubSlice, SparseColumns, SparseRows, SubScalarAssign,
+    SubmatrixKernel, SumEntries, TraversalLayout, VectorOwned, VectorView, VectorViewMut,
+    WeightedColumnSumsInto, WeightedColumnSumsKernel, WeightedGramInto, WeightedGramKernel,
+    dense_for_each_entry,
 };
 pub use transpose::Transpose;
 pub use weighted_columns::WeightedColumnWorkspace;

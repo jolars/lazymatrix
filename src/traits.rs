@@ -91,7 +91,7 @@ pub use crate::normalization::{
     NormalizationRecipe, PrepareNewSamples, QuantileRange, RowNormalization,
     RowNormalizationParams, RowNormalizationParamsView, RowNormalizationStats, Scaling,
 };
-pub use blocks::{BlockLayout, DenseBlock, ReadBlock};
+pub use blocks::{BlockAccess, BlockLayout, DenseBlock, ReadBlock};
 pub use columns::{Columns, LogicalColumn, RawColumn, RawColumns, SparseColumns};
 pub use gram::{MatrixWrite, WeightedGramInto, WeightedGramKernel};
 pub use indexed_rows::IndexedRowSource;

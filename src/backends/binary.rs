@@ -195,6 +195,10 @@ where
 macro_rules! binary_reader {
     ($float:ty) => {
         impl ReadBlock<$float> for BinaryMatrix<$float> {
+            fn block_access(&self) -> Option<crate::BlockAccess> {
+                Some(crate::BlockAccess::Packed(self.layout))
+            }
+
             fn read_block<'a>(
                 &self,
                 rows: Range<usize>,

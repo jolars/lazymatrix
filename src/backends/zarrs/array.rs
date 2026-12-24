@@ -40,6 +40,21 @@ impl<
         Ok(())
     }
 
+    fn regular_chunk_shape(&self) -> Option<[usize; 2]> {
+        // V2 grids are regular. Other V3 grids can vary by chunk, so
+        // sampling their first chunk would misrepresent the whole array.
+        if let zarrs::array::ArrayMetadata::V3(metadata) = self.metadata() {
+            if metadata.chunk_grid.name() != "regular" {
+                return None;
+            }
+        }
+        let shape = self.chunk_shape(&[0, 0]).ok()?;
+        Some([
+            shape[0].get().try_into().ok()?,
+            shape[1].get().try_into().ok()?,
+        ])
+    }
+
     fn chunk_shape(&self, indices: &[u64]) -> Result<[u64; 2], ZarrMatrixError> {
         let shape = self.chunk_shape(indices)?;
         Ok([shape[0].get(), shape[1].get()])

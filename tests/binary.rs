@@ -290,3 +290,21 @@ fn column_blocks_preserve_order_across_clipped_products_and_traversal() {
         }
     }
 }
+
+#[test]
+fn packed_access_hints_survive_reader_wrappers() {
+    use lazymatrix::BlockAccess;
+    fn hint(reader: impl ReadBlock<f64>) -> Option<BlockAccess> {
+        reader.block_access()
+    }
+    let file = NamedTempFile::new().unwrap();
+    file.as_file().set_len(60 * 8).unwrap();
+    for layout in [RowMajor, ColumnMajor] {
+        let mut reader = BinaryMatrix::<f64>::open(file.path(), [10, 6], layout).unwrap();
+        let expected = Some(BlockAccess::Packed(layout));
+        assert_eq!(hint(&reader), expected);
+        assert_eq!(hint(&mut reader), expected);
+        let wrapped = lazymatrix::WithExecution::new(reader, lazymatrix::Execution::serial());
+        assert_eq!(hint(wrapped), expected);
+    }
+}

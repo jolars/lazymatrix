@@ -1620,3 +1620,20 @@ fn buffered_matrix_forwards_fitting_and_streams_products() {
         1e-12,
     );
 }
+
+#[test]
+fn access_hint_aligns_scans_to_storage_chunks_without_reading_data() {
+    use lazymatrix::{BlockAccess, BufferedMatrix, ReadBlock};
+    for compressed in [false, true] {
+        let (matrix, store) = tracked(compressed);
+        let Some(BlockAccess::Chunked(shape)) = matrix.block_access() else {
+            panic!("expected a regular chunk grid");
+        };
+        assert_eq!(shape, [2, 2]);
+        assert!(store.keys.lock().unwrap().is_empty());
+        let _ = BufferedMatrix::new(&matrix, shape)
+            .scan(|_, _, _| std::ops::ControlFlow::<()>::Continue(()))
+            .unwrap();
+        assert_scans(&store, &matrix, 1);
+    }
+}

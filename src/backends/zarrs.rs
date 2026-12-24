@@ -64,6 +64,7 @@ mod private {
         fn serial_options() -> Self::ReadOptions;
         fn shape(&self) -> &[u64];
         fn validate_scalar(&self) -> Result<(), ZarrMatrixError>;
+        fn regular_chunk_shape(&self) -> Option<[usize; 2]>;
         fn chunk_shape(&self, indices: &[u64]) -> Result<[u64; 2], ZarrMatrixError>;
         fn chunk_origin(&self, indices: &[u64]) -> Result<[u64; 2], ZarrMatrixError>;
         fn chunk_ranges(
@@ -354,6 +355,12 @@ where
     A: ZarrArray<F>,
     F: Scalar,
 {
+    fn block_access(&self) -> Option<crate::BlockAccess> {
+        self.array
+            .regular_chunk_shape()
+            .map(crate::BlockAccess::Chunked)
+    }
+
     fn native_column_stats(&self) -> Option<&dyn crate::ColumnStats<F, Error = Self::Error>> {
         Some(self)
     }

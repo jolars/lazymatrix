@@ -11,6 +11,25 @@ pub enum BlockLayout {
     ColumnMajor,
 }
 
+/// Physical access patterns for planning rectangular reads.
+///
+/// These hints describe the source. Always use [`DenseBlock::layout`] to
+/// interpret a returned block, even when the reader advertises packed storage.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum BlockAccess {
+    /// Consecutive complete rows (row-major) or columns (column-major) can
+    /// be read as a single run. Selecting a narrow slice across many rows
+    /// or columns can require a separate read for each one.
+    Packed(BlockLayout),
+    /// A regular grid of storage chunks with shape `[rows, columns]`.
+    /// Both dimensions are positive. Align reads to chunk boundaries
+    /// starting at the origin to avoid decoding a chunk more than once.
+    /// Even a single value can require decoding a full chunk. For sharded
+    /// arrays this shape describes the outer shard, including edge padding.
+    Chunked([usize; 2]),
+}
+
 /// A packed block borrowing caller-owned read storage.
 ///
 /// Dimensions describe the logical rectangle, without storage-chunk padding.
@@ -123,6 +142,14 @@ impl<F> MatrixShape for DenseBlock<'_, F> {
 /// }
 /// ```
 pub trait ReadBlock<F: Scalar>: MatrixShape + MatrixErrorType {
+    /// Describe efficient reads without fetching matrix values.
+    ///
+    /// The default is `None` for unknown or irregular storage. A hint never
+    /// restricts valid rectangles or bounds the reader's decoding workspace.
+    fn block_access(&self) -> Option<BlockAccess> {
+        None
+    }
+
     /// Provide specialized column statistics for [`crate::BufferedMatrix`].
     ///
     /// Readers implementing [`crate::ColumnStats`] can return `Some(self)` to
@@ -151,6 +178,10 @@ pub trait ReadBlock<F: Scalar>: MatrixShape + MatrixErrorType {
 }
 
 impl<M: ReadBlock<F> + ?Sized, F: Scalar> ReadBlock<F> for &M {
+    fn block_access(&self) -> Option<BlockAccess> {
+        (**self).block_access()
+    }
+
     fn native_column_stats(&self) -> Option<&dyn crate::ColumnStats<F, Error = Self::Error>> {
         (**self).native_column_stats()
     }
@@ -188,6 +219,10 @@ pub(crate) fn validate_rectangle(
 }
 
 impl<M: ReadBlock<F> + ?Sized, F: Scalar> ReadBlock<F> for &mut M {
+    fn block_access(&self) -> Option<BlockAccess> {
+        (**self).block_access()
+    }
+
     fn native_column_stats(&self) -> Option<&dyn crate::ColumnStats<F, Error = Self::Error>> {
         (**self).native_column_stats()
     }

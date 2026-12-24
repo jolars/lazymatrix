@@ -27,9 +27,9 @@ in shrinkage.
 - [x] Preserve packed row-major and column-major order through block reads,
   traversal, fitting, and products. Support direct reads of complete columns
   from R matrices without a transpose buffer.
-- [ ] Describe efficient scans, preferred block shapes, and expensive selections
-  for binary and chunked readers. Expose optional hints so consumers can size
-  blocks for their memory budgets. Verify the hints with instrumented reads.
+- [x] Expose optional `ReadBlock::block_access` hints for packed files and
+  regular Zarr grids. Describe efficient scans and expensive selections.
+  Verify chunk reads and the outer shard shape.
 - [ ] Benchmark full scans and individual column reads separately. Vary block
   shape and storage order and track bytes read and peak memory. Start with
   single-column `ReadBlock` requests in shrinkage. Generalize fallible column
