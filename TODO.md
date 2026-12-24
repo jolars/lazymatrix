@@ -37,7 +37,9 @@ in shrinkage.
   of I/O.
 - [x] Widen `f32` storage to `f64` in the caller's block buffer with
   `WidenF32`. Test both byte orders, partial reads, and missing values.
-- [ ] Decode integer storage into floating-point blocks. Require explicit
+- [x] Decode packed byte codes in place with `ByteLookupMatrix` and an
+  explicit table of 256 double-precision values.
+- [ ] Decode other integer storage into floating-point blocks. Require explicit
   handling of encoded and missing values.
 - [ ] Stream selected rows through fitting and products without materializing
   fold matrices. Preserve source coordinates and logical selection order.

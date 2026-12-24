@@ -590,6 +590,7 @@
 //! to specify the byte order and skip a file header. Blocks preserve the file's
 //! storage order. For column-major files, read complete columns when possible.
 //! Wrap an `f32` reader in [`WidenF32`] for double-precision statistics and products.
+//! For one-byte codes with an explicit table of 256 values, open a [`ByteLookupMatrix`].
 //!
 //! For custom storage, implement [`ReadBlock`] and wrap the reader in
 //! [`BufferedMatrix`]. No optional features are required. The adapter reuses
@@ -819,7 +820,7 @@ mod weighted_panels;
 mod weighted_sums;
 mod widen;
 
-pub use backends::binary::{BinaryMatrix, ByteOrder};
+pub use backends::binary::{BinaryMatrix, ByteLookupMatrix, ByteOrder};
 #[cfg(feature = "sprs_all")]
 pub use backends::sprs::{SprsCsc, SprsCsr};
 #[cfg(feature = "zarrs_all")]

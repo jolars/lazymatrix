@@ -399,3 +399,77 @@ fn widening_retries_a_partial_read_without_touching_the_tail() {
     assert_eq!(block.values(), &[1., 2., 3., 4., 5., 6., 7., 8., 9.]);
     assert_eq!(&buffer[9..], &[42.; 2]);
 }
+
+#[test]
+fn byte_lookup_decodes_all_codes_and_clipped_rectangles_in_file_order() {
+    use lazymatrix::{BlockAccess, ByteLookupMatrix};
+    let mut table = std::array::from_fn(|i| (255 - i) as f64 * 0.125 - 2.);
+    table[0] = -0.;
+    table[128] = f64::NAN;
+    table[254] = f64::INFINITY;
+    table[255] = table[1];
+    let mut file = NamedTempFile::new().unwrap();
+    file.write_all(&[5, 6, 7]).unwrap();
+    file.write_all(&std::array::from_fn::<_, 256, _>(|i| i as u8))
+        .unwrap();
+    for layout in [RowMajor, ColumnMajor] {
+        let reader =
+            ByteLookupMatrix::open_with_offset(file.path(), [16, 16], layout, 3, table).unwrap();
+        assert_eq!(reader.block_access(), Some(BlockAccess::Packed(layout)));
+        for (rows, cols) in [
+            (0..16, 0..16),
+            (1..14, 3..10),
+            (15..16, 15..16),
+            (0..0, 0..16),
+        ] {
+            let mut buf = [99.; 258];
+            let block = reader
+                .read_block(rows.clone(), cols.clone(), &mut buf)
+                .unwrap();
+            assert_eq!(block.layout(), layout);
+            for (i, row) in rows.clone().enumerate() {
+                for (j, col) in cols.clone().enumerate() {
+                    let code = match layout {
+                        RowMajor => row * 16 + col,
+                        ColumnMajor => col * 16 + row,
+                    };
+                    assert_eq!(block.get(i, j).to_bits(), table[code].to_bits());
+                }
+            }
+            assert!(buf[rows.len() * cols.len()..].iter().all(|&x| x == 99.));
+        }
+    }
+}
+
+#[test]
+fn byte_lookup_checks_extents_and_recovers_after_a_short_read() {
+    use lazymatrix::ByteLookupMatrix;
+    let mut file = NamedTempFile::new().unwrap();
+    let table = std::array::from_fn(|i| (i * i) as f64);
+    file.write_all(&[1, 2, 3, 4, 5, 6]).unwrap();
+    assert_eq!(
+        ByteLookupMatrix::open(file.path(), [3, 3], RowMajor, table)
+            .unwrap_err()
+            .kind(),
+        ErrorKind::UnexpectedEof
+    );
+    assert_eq!(
+        ByteLookupMatrix::open_with_offset(file.path(), [2, 3], RowMajor, u64::MAX, table)
+            .unwrap_err()
+            .kind(),
+        ErrorKind::InvalidInput
+    );
+    let reader = ByteLookupMatrix::open(file.path(), [2, 3], RowMajor, table).unwrap();
+    let mut buf = [42.; 8];
+    file.as_file().set_len(4).unwrap();
+    assert_eq!(
+        reader.read_block(0..2, 0..3, &mut buf).unwrap_err().kind(),
+        ErrorKind::UnexpectedEof
+    );
+    assert_eq!(&buf[6..], &[42.; 2]);
+    file.seek(SeekFrom::Start(4)).unwrap();
+    file.write_all(&[5, 6]).unwrap();
+    let block = reader.read_block(0..2, 0..3, &mut buf).unwrap();
+    assert_eq!(block.values(), &[1., 4., 9., 16., 25., 36.]);
+    assert_eq!(&buf[6..], &[42.; 2]);
+}

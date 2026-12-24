@@ -1,4 +1,4 @@
-//! Packed floating-point files with explicit dimensions and storage order.
+//! Packed floating-point and byte-encoded files with explicit dimensions and storage order.
 
 use std::{
     fs::File,
@@ -107,6 +107,33 @@ where
         byte_order: ByteOrder,
         offset: u64,
     ) -> io::Result<Self> {
+        Self::open_storage(path, shape, layout, byte_order, offset)
+    }
+
+    /// Storage order of the file payload.
+    pub fn layout(&self) -> BinaryLayout {
+        self.layout
+    }
+
+    /// Byte order selected when opening the file.
+    pub fn byte_order(&self) -> ByteOrder {
+        self.byte_order
+    }
+
+    /// Byte position of the start of the payload.
+    pub fn offset(&self) -> u64 {
+        self.offset
+    }
+}
+
+impl<F> BinaryMatrix<F> {
+    fn open_storage(
+        path: impl AsRef<Path>,
+        shape: [usize; 2],
+        layout: BinaryLayout,
+        byte_order: ByteOrder,
+        offset: u64,
+    ) -> io::Result<Self> {
         // File positions can exceed usize on 32-bit hosts even for small reads.
         let end = (shape[0] as u64)
             .checked_mul(shape[1] as u64)
@@ -130,21 +157,6 @@ where
             offset,
             scalar: PhantomData,
         })
-    }
-
-    /// Storage order of the file payload.
-    pub fn layout(&self) -> BinaryLayout {
-        self.layout
-    }
-
-    /// Byte order selected when opening the file.
-    pub fn byte_order(&self) -> ByteOrder {
-        self.byte_order
-    }
-
-    /// Byte position of the start of the payload.
-    pub fn offset(&self) -> u64 {
-        self.offset
     }
 
     fn read_rect<'a>(
@@ -194,6 +206,16 @@ where
 
 macro_rules! binary_reader {
     ($float:ty) => {
+        impl BinaryMatrix<$float> {
+            fn as_bytes(values: &mut [$float]) -> &mut [u8] {
+                // SAFETY: f32 and f64 have no padding and accept every bit
+                // pattern, including after a partial read. The byte slice
+                // reborrows the same storage for the same lifetime.
+                let bytes = std::mem::size_of_val(values);
+                unsafe { std::slice::from_raw_parts_mut(values.as_mut_ptr().cast(), bytes) }
+            }
+        }
+
         impl ReadBlock<$float> for BinaryMatrix<$float> {
             fn block_access(&self) -> Option<crate::BlockAccess> {
                 Some(crate::BlockAccess::Packed(self.layout))
@@ -205,14 +227,7 @@ macro_rules! binary_reader {
                 columns: Range<usize>,
                 buffer: &'a mut [$float],
             ) -> io::Result<DenseBlock<'a, $float>> {
-                fn as_bytes(values: &mut [$float]) -> &mut [u8] {
-                    // SAFETY: f32 and f64 have no padding and accept every bit
-                    // pattern, including after a partial read. The byte slice
-                    // reborrows the same storage for the same lifetime.
-                    let bytes = std::mem::size_of_val(values);
-                    unsafe { std::slice::from_raw_parts_mut(values.as_mut_ptr().cast(), bytes) }
-                }
-                self.read_rect(rows, columns, buffer, as_bytes)
+                self.read_rect(rows, columns, buffer, Self::as_bytes)
             }
         }
     };
@@ -220,3 +235,102 @@ macro_rules! binary_reader {
 
 binary_reader!(f32);
 binary_reader!(f64);
+
+/// A packed file of unsigned bytes decoded through a table of 256 doubles.
+///
+/// Each byte `b` represents `table[b]`. All codes are valid, including 0 and
+/// 255. Map missing codes to NaN if appropriate for the file format. Unused
+/// entries have no effect. Reads preserve the file layout and expand codes
+/// in place in the caller's buffer. Keep the file unchanged while in use.
+///
+/// ```no_run
+/// use lazymatrix::{BinaryLayout, ByteLookupMatrix, ReadBlock};
+/// # fn main() -> std::io::Result<()> {
+/// let mut table = [f64::NAN; 256];
+/// table[..3].copy_from_slice(&[0., 0.5, 1.]);
+/// let reader = ByteLookupMatrix::open("codes.bin", [100, 8], BinaryLayout::ColumnMajor, table)?;
+/// let mut column = [0.; 100];
+/// reader.read_block(0..100, 2..3, &mut column)?;
+/// # Ok(())
+/// # }
+/// ```
+#[derive(Debug)]
+pub struct ByteLookupMatrix {
+    codes: BinaryMatrix<u8>,
+    table: [f64; 256],
+}
+
+impl ByteLookupMatrix {
+    /// Open a file with one byte per cell starting at the first byte.
+    ///
+    /// # Errors
+    /// Returns the same errors as [`Self::open_with_offset`].
+    pub fn open(
+        path: impl AsRef<Path>,
+        shape: [usize; 2],
+        layout: BinaryLayout,
+        table: [f64; 256],
+    ) -> io::Result<Self> {
+        Self::open_with_offset(path, shape, layout, 0, table)
+    }
+
+    /// Open a file with `offset` header bytes before the first code.
+    ///
+    /// # Errors
+    /// Returns an I/O error if the file cannot be opened, the payload is
+    /// truncated, or its end offset overflows `u64`.
+    pub fn open_with_offset(
+        path: impl AsRef<Path>,
+        shape: [usize; 2],
+        layout: BinaryLayout,
+        offset: u64,
+        table: [f64; 256],
+    ) -> io::Result<Self> {
+        let codes = BinaryMatrix::open_storage(path, shape, layout, ByteOrder::Native, offset)?;
+        Ok(Self { codes, table })
+    }
+}
+
+impl MatrixShape for ByteLookupMatrix {
+    fn nrows(&self) -> usize {
+        self.codes.nrows()
+    }
+    fn ncols(&self) -> usize {
+        self.codes.ncols()
+    }
+}
+
+impl MatrixErrorType for ByteLookupMatrix {
+    type Error = io::Error;
+}
+
+impl ReadBlock<f64> for ByteLookupMatrix {
+    fn block_access(&self) -> Option<crate::BlockAccess> {
+        Some(crate::BlockAccess::Packed(self.codes.layout))
+    }
+
+    fn read_block<'a>(
+        &self,
+        rows: Range<usize>,
+        columns: Range<usize>,
+        buffer: &'a mut [f64],
+    ) -> io::Result<DenseBlock<'a, f64>> {
+        let len = crate::traits::validate_rectangle(self, &rows, &columns, buffer.len());
+        let (height, width) = (rows.len(), columns.len());
+        let output = &mut buffer[..len];
+        let bytes = BinaryMatrix::<f64>::as_bytes(output);
+        self.codes
+            .read_rect(rows, columns, &mut bytes[..len], |b| b)?;
+        // Expanding backwards leaves all codes before i intact.
+        for i in (0..len).rev() {
+            let value = self.table[usize::from(bytes[i])];
+            bytes[i * 8..][..8].copy_from_slice(&value.to_ne_bytes());
+        }
+        Ok(DenseBlock::with_layout(
+            output,
+            height,
+            width,
+            self.codes.layout,
+        ))
+    }
+}
