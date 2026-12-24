@@ -463,3 +463,48 @@ fn sorted_products_bridge_gaps_only_within_both_budgets() {
         assert_eq!(source.cells.get(), cells);
     }
 }
+
+#[test]
+fn paired_transpose_reads_once_and_matches_individual_products() {
+    use lazymatrix::ColumnNormalizationParams;
+    let x = vec![1e16, -1e16, 0.125];
+    let y = vec![1., -2., 3.];
+    for centers in [None, Some(vec![1., 2., 3.])] {
+        for scales in [None, Some(vec![3., -7., 13.])] {
+            let params = ColumnNormalizationParams::from_parts(3, centers.clone(), scales);
+            let source = reader();
+            let matrix = BufferedMatrix::new(&source, [2, 2]);
+            let (mut u, mut v) = ([f64::NAN; 3], [f64::NAN; 3]);
+            matrix
+                .mat_transpose_vec_pair_into(&params.view(), [&x, &y], [&mut u, &mut v])
+                .unwrap();
+            assert_eq!(source.reads.get(), 4);
+            assert_eq!(source.cells.get(), 9);
+            let design = params.apply(matrix);
+            assert_eq!(design.mat_transpose_vec(&x).unwrap(), u);
+            assert_eq!(design.mat_transpose_vec(&y).unwrap(), v);
+        }
+    }
+}
+
+#[test]
+fn paired_transpose_defers_scale_only_corrections_and_recovers_after_failure() {
+    let params = lazymatrix::ColumnNormalizationParams::from_parts(3, None, Some(vec![2.; 3]));
+    let mut source = reader();
+    source.fail_at = Some(2);
+    let matrix = BufferedMatrix::new(source, [2, 2]);
+    let (mut u, mut v) = ([0.; 3], [0.; 3]);
+    let inputs = [&[1., 0., 0.][..], &[0., 1., 0.][..]];
+    assert!(
+        matrix
+            .mat_transpose_vec_pair_into(&params, inputs, [&mut u, &mut v])
+            .is_err()
+    );
+    assert_eq!(u, [1., 2., 0.]);
+    assert_eq!(v, [4., 5., 0.]);
+    matrix
+        .mat_transpose_vec_pair_into(&params, inputs, [&mut u, &mut v])
+        .unwrap();
+    assert_eq!(u, [0.5, 1., 1.5]);
+    assert_eq!(v, [2., 2.5, 3.]);
+}

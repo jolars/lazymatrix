@@ -641,6 +641,18 @@ fn selected_products_use_logical_order_across_gaps_and_block_edges() {
                     .unwrap(),
                 transpose
             );
+            let params = lazymatrix::ColumnNormalizationParams::from_parts(
+                5,
+                Some(centers.to_vec()),
+                Some(scales.to_vec()),
+            );
+            let other = vec![0.125; ids.len()];
+            let (mut a, mut b) = ([0.; 5], [0.; 5]);
+            matrix
+                .mat_transpose_vec_pair_into(&params, [&y, &other], [&mut a, &mut b])
+                .unwrap();
+            assert_eq!(a.as_slice(), transpose);
+            assert_eq!(params.apply(matrix).mat_transpose_vec(&other).unwrap(), b);
         }
     }
 }

@@ -179,6 +179,118 @@ impl<M: ReadBlock<F>, F: Scalar, B: AsMut<[F]>> BufferedMatrix<M, F, B> {
         for i in 0..len {
             out.set(i, F::zero());
         }
+        self.visit_products(|row, col, block, n, indices| {
+            let product = Product {
+                transpose,
+                x,
+                out: &mut *out,
+                centers,
+                scales,
+                row,
+                col,
+            };
+            if let Some(ids) = indices {
+                product.accumulate(block, n, |i| ids[i] - ids[0]);
+            } else {
+                product.accumulate(block, n, |i| i);
+            }
+        })
+    }
+
+    /// Compute two column-normalized transpose products in a single scan.
+    ///
+    /// Each input has one entry per row and each output has one per column.
+    /// Both products use the same normalized entries and accumulate independently
+    /// in logical row order. No additional block or vector storage is allocated.
+    ///
+    /// # Errors
+    /// Returns the first read error. Both outputs may be partially written.
+    ///
+    /// # Panics
+    /// Panics if the parameters or vectors have the wrong dimensions.
+    pub fn mat_transpose_vec_pair_into<S: AsRef<[F]>>(
+        &self,
+        params: &crate::ColumnNormalizationParams<F, S>,
+        [x, y]: [&[F]; 2],
+        [u, v]: [&mut [F]; 2],
+    ) -> Result<(), M::Error> {
+        assert_eq!(
+            params.ncols(),
+            self.ncols(),
+            "normalization dimension mismatch"
+        );
+        assert_eq!(
+            [x.len(), y.len()],
+            [self.nrows(); 2],
+            "product input dimension mismatch"
+        );
+        assert_eq!(
+            [u.len(), v.len()],
+            [self.ncols(); 2],
+            "product output dimension mismatch"
+        );
+        u.fill(F::zero());
+        v.fill(F::zero());
+        let centers = params.centers();
+        let scales = params.scales();
+        self.visit_products(|row, col, block, n, indices| {
+            let x = &x[row..row + n];
+            let y = &y[row..row + n];
+            let source = |i: usize| indices.map_or(i, |ids| ids[i] - ids[0]);
+            let entry = |raw: F, j: usize| match centers {
+                Some(c) => {
+                    let centered = raw - c[j];
+                    scales.map_or(centered, |s| centered / s[j])
+                }
+                None => raw,
+            };
+            match block.layout() {
+                BlockLayout::ColumnMajor => {
+                    for (j, values) in block.values().chunks_exact(block.nrows()).enumerate() {
+                        let j = col + j;
+                        let (mut a, mut b) = (u[j], v[j]);
+                        for i in 0..n {
+                            let z = entry(values[source(i)], j);
+                            a = a + z * x[i];
+                            b = b + z * y[i];
+                        }
+                        u[j] = a;
+                        v[j] = b;
+                    }
+                }
+                BlockLayout::RowMajor => {
+                    for i in 0..n {
+                        let start = source(i) * block.ncols();
+                        for (j, &raw) in block.values()[start..start + block.ncols()]
+                            .iter()
+                            .enumerate()
+                        {
+                            let j = col + j;
+                            let z = entry(raw, j);
+                            u[j] = u[j] + z * x[i];
+                            v[j] = v[j] + z * y[i];
+                        }
+                    }
+                }
+            }
+        })?;
+        // Match single products: without centering, divide only after
+        // accumulating the full raw dot and only after all reads succeed.
+        if centers.is_none() {
+            if let Some(scales) = scales {
+                for (j, &scale) in scales.iter().enumerate() {
+                    u[j] = u[j] / scale;
+                    v[j] = v[j] / scale;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn visit_products(
+        &self,
+        mut visit: impl FnMut(usize, usize, DenseBlock<'_, F>, usize, Option<&[usize]>),
+    ) -> Result<(), M::Error> {
         if self.ncols() == 0 {
             return Ok(());
         }
@@ -200,20 +312,7 @@ impl<M: ReadBlock<F>, F: Scalar, B: AsMut<[F]>> BufferedMatrix<M, F, B> {
                             n <= end - next && block.ncols() == count,
                             "invalid block shape"
                         );
-                        let product = Product {
-                            transpose,
-                            x,
-                            out: &mut *out,
-                            centers,
-                            scales,
-                            row: next,
-                            col,
-                        };
-                        if let Some(ids) = indices {
-                            product.accumulate(block, n, |i| ids[i] - ids[0]);
-                        } else {
-                            product.accumulate(block, n, |i| i);
-                        }
+                        visit(next, col, block, n, indices);
                         next += n;
                     },
                 )?;
