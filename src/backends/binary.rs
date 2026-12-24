@@ -1,11 +1,11 @@
 //! Packed floating-point and byte-encoded files with explicit dimensions and storage order.
 
+#[cfg(unix)]
+use std::os::unix::fs::FileExt;
+use std::{fs::File, io, marker::PhantomData, ops::Range, path::Path};
+#[cfg(not(unix))]
 use std::{
-    fs::File,
-    io::{self, Read, Seek, SeekFrom},
-    marker::PhantomData,
-    ops::Range,
-    path::Path,
+    io::{Read, Seek, SeekFrom},
     sync::Mutex,
 };
 
@@ -39,9 +39,11 @@ impl ByteOrder {
 /// ignored. Keep the file unchanged while the matrix is in use.
 ///
 /// [`ReadBlock`] reads only the selected cells directly into the caller's
-/// buffer in file order. A block spanning the contiguous axis needs one seek.
-/// Other blocks need one seek per selected row for row-major files or per
-/// selected column for column-major files. Reads on one handle are serialized.
+/// buffer in file order. A block spanning the contiguous axis uses one
+/// contiguous read. Other blocks use one read per selected row for row-major
+/// files or per selected column for column-major files. On Unix, positioned
+/// reads allow concurrent calls on the same handle. Other platforms serialize
+/// access to the file cursor.
 /// Wrap the reader in [`crate::BufferedMatrix`] for fitting and products.
 ///
 /// For example, write a numeric matrix with 10,000 rows and 128 columns in
@@ -75,6 +77,9 @@ pub struct BinaryMatrix<F = f64> {
 
 #[derive(Debug)]
 enum Storage {
+    #[cfg(unix)]
+    File(File),
+    #[cfg(not(unix))]
     File(Mutex<File>),
     #[cfg(feature = "mmap")]
     Mapped(memmap2::Mmap),
@@ -127,7 +132,7 @@ where
         Self::open_storage(path, shape, layout, byte_order, offset)
     }
 
-    /// Map the payload read-only instead of seeking and reading on each request.
+    /// Map the payload read-only instead of reading the file on each request.
     ///
     /// Available with the `mmap` feature. Blocks still copy into the caller's
     /// buffer and honor the original byte order and layout. An empty payload
@@ -155,6 +160,7 @@ where
         if bytes == 0 {
             return Ok(self);
         }
+        #[cfg(not(unix))]
         let file = file.get_mut().unwrap_or_else(|e| e.into_inner());
         if file.metadata()?.len() < self.offset + bytes {
             return Err(io::Error::new(
@@ -215,8 +221,10 @@ impl<F> BinaryMatrix<F> {
                 "file shorter than declared matrix",
             ));
         }
+        #[cfg(not(unix))]
+        let file = Mutex::new(file);
         Ok(Self {
-            storage: Storage::File(Mutex::new(file)),
+            storage: Storage::File(file),
             shape,
             layout,
             byte_order,
@@ -235,6 +243,11 @@ impl<F> BinaryMatrix<F> {
             return Ok(());
         }
         match &self.storage {
+            #[cfg(unix)]
+            Storage::File(file) => self.read_runs(rows, columns, output, |position, dst| {
+                file.read_exact_at(dst, self.offset + position)
+            }),
+            #[cfg(not(unix))]
             Storage::File(file) => {
                 let mut file = file.lock().unwrap_or_else(|e| e.into_inner());
                 self.read_runs(rows, columns, output, |position, dst| {
@@ -262,7 +275,7 @@ impl<F> BinaryMatrix<F> {
             BinaryLayout::RowMajor => (rows, columns, self.ncols()),
             BinaryLayout::ColumnMajor => (columns, rows, self.nrows()),
         };
-        // Adjacent complete rows or columns need only one seek. The checked
+        // Adjacent complete rows or columns form a single run. The checked
         // end offset bounds all positions within the requested rectangle.
         let contiguous = inner.len() == stride;
         let runs = if contiguous { 1 } else { outer.len() };

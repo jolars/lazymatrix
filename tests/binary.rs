@@ -35,6 +35,49 @@ fn write_matrix(tm: &common::TestMatrix, layout: BinaryLayout) -> NamedTempFile 
 }
 
 #[test]
+fn shared_reader_keeps_overlapping_and_strided_reads_independent() {
+    let mut file = NamedTempFile::new().unwrap();
+    file.write_all(b"hdr").unwrap();
+    for i in 0..64 * 64 {
+        file.write_all(&(i as f64).to_be_bytes()).unwrap();
+    }
+    for layout in [RowMajor, ColumnMajor] {
+        let reader = BinaryMatrix::<f64>::open_with_options(
+            file.path(),
+            [64, 64],
+            layout,
+            ByteOrder::BigEndian,
+            3,
+        )
+        .unwrap();
+        let start = std::sync::Barrier::new(4);
+        std::thread::scope(|scope| {
+            for worker in 0..4 {
+                let reader = &reader;
+                let start = &start;
+                scope.spawn(move || {
+                    let mut buffer = [0.; 64 * 4];
+                    start.wait();
+                    for step in 0..64 {
+                        let first = (step + worker * 11) % 61;
+                        let outer = first..first + 4;
+                        let inner = if step % 2 == 0 { 0..64 } else { 5..37 };
+                        let (rows, cols) = match layout {
+                            RowMajor => (outer.clone(), inner.clone()),
+                            ColumnMajor => (inner.clone(), outer.clone()),
+                        };
+                        let block = reader.read_block(rows, cols, &mut buffer).unwrap();
+                        let expected = outer
+                            .flat_map(|lane| inner.clone().map(move |i| (lane * 64 + i) as f64));
+                        assert!(block.values().iter().copied().eq(expected));
+                    }
+                });
+            }
+        });
+    }
+}
+
+#[test]
 fn file_backed_normalization_and_products_match_dense_oracle() {
     run_file_suite(|reader| reader);
 }
