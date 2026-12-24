@@ -589,6 +589,7 @@
 //! the matrix dimensions and [`BinaryLayout`]. Use [`BinaryMatrix::open_with_options`]
 //! to specify the byte order and skip a file header. Blocks preserve the file's
 //! storage order. For column-major files, read complete columns when possible.
+//! Wrap an `f32` reader in [`WidenF32`] for double-precision statistics and products.
 //!
 //! For custom storage, implement [`ReadBlock`] and wrap the reader in
 //! [`BufferedMatrix`]. No optional features are required. The adapter reuses
@@ -816,6 +817,7 @@ mod weight_sums;
 mod weighted_columns;
 mod weighted_panels;
 mod weighted_sums;
+mod widen;
 
 pub use backends::binary::{BinaryMatrix, ByteOrder};
 #[cfg(feature = "sprs_all")]
@@ -858,3 +860,4 @@ pub use traits::{
 pub use transpose::Transpose;
 pub use weighted_columns::WeightedColumnWorkspace;
 pub use weighted_panels::WeightedGramWorkspace;
+pub use widen::WidenF32;

@@ -35,9 +35,10 @@ in shrinkage.
   orders, bytes read, and peak memory. Existing rectangular reads support
   both direct columns and gathering from full rows. Keep `RawColumns` free
   of I/O.
-- [ ] Decode `f32` storage into `f64` computation buffers with bounded workspace.
-  Extend to integer storage with explicit handling of encoded and missing
-  values. Test both byte orders and partial blocks.
+- [x] Widen `f32` storage to `f64` in the caller's block buffer with
+  `WidenF32`. Test both byte orders, partial reads, and missing values.
+- [ ] Decode integer storage into floating-point blocks. Require explicit
+  handling of encoded and missing values.
 - [ ] Stream selected rows through fitting and products without materializing
   fold matrices. Preserve source coordinates and logical selection order.
 - [ ] Benchmark optional read-only memory mapping against buffered reads for

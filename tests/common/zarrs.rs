@@ -273,6 +273,19 @@ fn rectangular_reads_preserve_fill_values_and_f32_edge_values() {
         .unwrap();
     store_chunk(&array, &[1, 1], &[3.0_f32, f32::NAN, f32::NAN, f32::NAN]).unwrap();
     let matrix = ZarrMatrix::<_, f32>::try_new(array).unwrap();
+    let widened = lazymatrix::WidenF32::new(&matrix);
+    assert!(widened.native_column_stats().is_none());
+    assert_eq!(widened.block_access(), matrix.block_access());
+    let buffered = lazymatrix::BufferedMatrix::new(widened, [2, 2]);
+    let centered = LazyMatrix::new(
+        buffered,
+        ColumnNormalization::new(lazymatrix::Centering::Mean, lazymatrix::Scaling::None),
+    )
+    .unwrap();
+    let result = centered.matvec(&vec![0.0, 0.0, 1.0]).unwrap();
+    for (actual, expected) in result.iter().zip([4.0 / 3.0, 4.0 / 3.0, -8.0 / 3.0]) {
+        approx::assert_abs_diff_eq!(*actual, expected, epsilon = 1e-14);
+    }
     let fitted = lazymatrix::MinMaxNormalization::new(-2.0, 2.0)
         .unwrap()
         .fit_apply(&matrix)

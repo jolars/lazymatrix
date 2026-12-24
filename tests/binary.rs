@@ -308,3 +308,94 @@ fn packed_access_hints_survive_reader_wrappers() {
         assert_eq!(hint(wrapped), expected);
     }
 }
+
+#[test]
+fn widening_preserves_layout_values_and_unused_storage() {
+    use lazymatrix::{BlockAccess, WidenF32};
+    let values = [
+        0.1_f32,
+        -0.0,
+        f32::MIN_POSITIVE,
+        f32::from_bits(1),
+        f32::MAX,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        f32::NAN,
+        -2.5,
+        1.,
+        3.,
+        4.,
+        5.,
+        6.,
+        7.,
+    ];
+    for layout in [RowMajor, ColumnMajor] {
+        for order in [ByteOrder::LittleEndian, ByteOrder::BigEndian] {
+            let mut file = NamedTempFile::new().unwrap();
+            file.write_all(&[1, 2, 3]).unwrap();
+            for k in 0..15 {
+                let x = values[if layout == RowMajor {
+                    k
+                } else {
+                    (k % 3) * 5 + k / 3
+                }];
+                let bytes = if order == ByteOrder::LittleEndian {
+                    x.to_le_bytes()
+                } else {
+                    x.to_be_bytes()
+                };
+                file.write_all(&bytes).unwrap();
+            }
+            let source =
+                BinaryMatrix::<f32>::open_with_options(file.path(), [3, 5], layout, order, 3)
+                    .unwrap();
+            let reader = WidenF32::new(&source);
+            assert_eq!(reader.block_access(), Some(BlockAccess::Packed(layout)));
+            for (rows, cols) in [(0..3, 0..5), (1..3, 1..4), (0..1, 2..3), (0..0, 0..5)] {
+                let mut buf = [99.; 17];
+                let block = reader
+                    .read_block(rows.clone(), cols.clone(), &mut buf)
+                    .unwrap();
+                assert_eq!(block.layout(), layout);
+                for (i, r) in rows.clone().enumerate() {
+                    for (j, c) in cols.clone().enumerate() {
+                        let expected = f64::from(values[5 * r + c]);
+                        let actual = block.get(i, j);
+                        assert!(
+                            actual.to_bits() == expected.to_bits()
+                                || actual.is_nan() && expected.is_nan()
+                        );
+                    }
+                }
+                assert!(buf[rows.len() * cols.len()..].iter().all(|&x| x == 99.));
+            }
+            let missing = reader.with_missing_value(f32::MIN_POSITIVE);
+            assert!(
+                missing
+                    .read_block(0..1, 2..3, &mut [0.])
+                    .unwrap()
+                    .get(0, 0)
+                    .is_nan()
+            );
+        }
+    }
+}
+
+#[test]
+fn widening_retries_a_partial_read_without_touching_the_tail() {
+    let mut file = NamedTempFile::new().unwrap();
+    let bytes: Vec<_> = (1..=9).flat_map(|x| (x as f32).to_le_bytes()).collect();
+    file.write_all(&bytes).unwrap();
+    let source = BinaryMatrix::<f32>::open(file.path(), [3, 3], ColumnMajor).unwrap();
+    let reader = lazymatrix::WidenF32::new(source);
+    file.as_file().set_len(27).unwrap();
+    let mut buffer = [42.; 11];
+    let error = reader.read_block(0..3, 0..3, &mut buffer).unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::UnexpectedEof);
+    assert_eq!(&buffer[9..], &[42.; 2]);
+    file.rewind().unwrap();
+    file.write_all(&bytes).unwrap();
+    let block = reader.read_block(0..3, 0..3, &mut buffer).unwrap();
+    assert_eq!(block.values(), &[1., 2., 3., 4., 5., 6., 7., 8., 9.]);
+    assert_eq!(&buffer[9..], &[42.; 2]);
+}
