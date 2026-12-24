@@ -280,3 +280,44 @@ fn fitting_shares_passes_and_retries_failed_quantile_scans() {
     assert_eq!(fitted.normalization().centers().unwrap(), [7., 8., 9.]);
     assert_eq!(fitted.normalization().scales().unwrap(), [6.; 3]);
 }
+
+#[test]
+fn centered_products_preserve_variation_before_summation() {
+    // At this offset, adding the raw entries first loses the difference of two.
+    let base = 1e16;
+    for shape in [[1, 1], [2, 2]] {
+        let source = Reader::new([2, 2], vec![base, base + 2., base + 2., base]);
+        let matrix = BufferedMatrix::new(source, shape);
+        for (spec, expected) in [
+            (ColumnNormalization::min_max(), 1.0),
+            (ColumnNormalization::new(Centering::Min, Scaling::None), 2.0),
+        ] {
+            let design = LazyMatrix::new(&matrix, spec).unwrap();
+            let x = vec![1., 1.];
+            let y = vec![1., 1.];
+            let ax = design.matvec(&x).unwrap();
+            let aty = design.mat_transpose_vec(&y).unwrap();
+            assert_abs_diff_eq!(&ax[..], &[expected; 2][..]);
+            assert_abs_diff_eq!(&aty[..], &[expected; 2][..]);
+            let mut out = vec![f64::NAN; 2];
+            design.matvec_into(&x, &mut out).unwrap();
+            assert_eq!(out, ax);
+            design.mat_transpose_vec_into(&y, &mut out).unwrap();
+            assert_eq!(out, aty);
+        }
+    }
+}
+
+#[test]
+#[should_panic(expected = "input dimension mismatch")]
+fn forward_checks_length_before_allocating() {
+    let matrix = BufferedMatrix::new(Reader::<f64>::new([usize::MAX, 0], vec![]), [1, 1]);
+    matrix.matvec(&vec![1.]).unwrap();
+}
+
+#[test]
+#[should_panic(expected = "input dimension mismatch")]
+fn transpose_checks_length_before_allocating() {
+    let matrix = BufferedMatrix::new(Reader::<f64>::new([0, usize::MAX], vec![]), [1, 1]);
+    matrix.mat_transpose_vec(&vec![1.]).unwrap();
+}

@@ -16,10 +16,13 @@ use crate::{
 /// shape with storage chunks to avoid repeated decoding. The reader may need
 /// additional storage for I/O and decoding. Keep the data stable across scans.
 ///
-/// Products and column fitting require only [`ReadBlock`]. Unless the reader
-/// supplies [`ReadBlock::native_column_stats`], fitting uses O(ncols) additional
-/// workspace. Means, extrema and uncentered norms take one scan. Standard
-/// deviations and mean- or minimum-centered norms take two. Exact medians
+/// Products and column fitting require only [`ReadBlock`]. Centered products
+/// subtract centers and apply scales before summing each block's contributions
+/// to preserve small differences between large values.
+///
+/// Unless the reader supplies [`ReadBlock::native_column_stats`], fitting uses
+/// O(ncols) additional workspace. Means, extrema and uncentered norms take one scan.
+/// Standard deviations and mean- or minimum-centered norms take two. Exact medians
 /// and quantile ranges share repeated scans whose count depends on the data.
 /// The shared buffer makes this adapter single-threaded (`!Sync`). Scans
 /// cannot be nested. Rectangular traversal reads only the selected cells
@@ -156,28 +159,95 @@ impl<M: ReadBlock<F>, F: Scalar, B: AsMut<[F]>> BufferedMatrix<M, F, B> {
         }
         Ok(ControlFlow::Continue(()))
     }
+
+    fn product_into<X: VectorView<F>, Y: VectorViewMut<F>>(
+        &self,
+        transpose: bool,
+        x: &X,
+        out: &mut Y,
+        entry: impl Fn(usize, F) -> F,
+    ) -> Result<(), M::Error> {
+        let len = self.output_len(transpose, x.len());
+        assert_eq!(out.len(), len, "product output dimension mismatch");
+        for i in 0..len {
+            out.set(i, F::zero());
+        }
+        let _ = self.scan::<()>(|row, col, block| {
+            for (i, values) in block.values().chunks_exact(block.ncols()).enumerate() {
+                if transpose {
+                    let weight = x.get(row + i);
+                    for (j, &v) in values.iter().enumerate() {
+                        let j = col + j;
+                        out.set(j, out.get(j) + entry(j, v) * weight);
+                    }
+                } else {
+                    let sum = values
+                        .iter()
+                        .enumerate()
+                        .fold(out.get(row + i), |acc, (j, &v)| {
+                            acc + entry(col + j, v) * x.get(col + j)
+                        });
+                    out.set(row + i, sum);
+                }
+            }
+            ControlFlow::Continue(())
+        })?;
+        Ok(())
+    }
+
+    fn output_len(&self, transpose: bool, input: usize) -> usize {
+        let (expected, output) = if transpose {
+            (self.nrows(), self.ncols())
+        } else {
+            (self.ncols(), self.nrows())
+        };
+        assert_eq!(input, expected, "product input dimension mismatch");
+        output
+    }
+
+    fn centered_product<N: Scalar, X: VectorView<F>, Y: VectorViewMut<F>>(
+        &self,
+        transpose: bool,
+        x: &X,
+        centers: &[N],
+        scales: Option<&[N]>,
+        out: &mut Y,
+    ) -> Result<(), M::Error> {
+        crate::gram::validate_normalization(self.ncols(), Some(centers), scales);
+        // Correcting a raw dot product after the scan can erase all variation.
+        self.product_into(transpose, x, out, |j, value| {
+            let centered =
+                value - F::from(centers[j]).expect("center must convert to the matrix scalar");
+            scales.map_or(centered, |s| {
+                centered / F::from(s[j]).expect("scale must convert to the matrix scalar")
+            })
+        })
+    }
 }
 
 impl<M: ReadBlock<F>, F: Scalar, B: AsMut<[F]>, X: VectorView<F>, Y: VectorViewMut<F>>
     MatVecInto<X, Y> for BufferedMatrix<M, F, B>
 {
     fn matvec_into(&self, x: &X, out: &mut Y) -> Result<(), M::Error> {
-        assert_eq!(x.len(), self.ncols(), "matvec input dimension mismatch");
-        assert_eq!(out.len(), self.nrows(), "matvec output dimension mismatch");
-        for i in 0..out.len() {
-            out.set(i, F::zero());
+        self.product_into(false, x, out, |_, value| value)
+    }
+
+    fn matvec_normalized_into<N: Scalar>(
+        &self,
+        x: &X,
+        centers: Option<&[N]>,
+        scales: Option<&[N]>,
+        out: &mut Y,
+    ) -> Result<(), M::Error>
+    where
+        X: Clone + crate::ElemDivAssign<N> + crate::DotSlice<N>,
+        Y: crate::SubScalarAssign<N>,
+    {
+        if let Some(centers) = centers {
+            self.centered_product(false, x, centers, scales, out)
+        } else {
+            crate::traits::matvec_normalized_into(self, x, None, scales, out)
         }
-        let _ = self.scan::<()>(|row, col, block| {
-            for (i, values) in block.values().chunks_exact(block.ncols()).enumerate() {
-                let sum = values
-                    .iter()
-                    .enumerate()
-                    .fold(out.get(row + i), |acc, (j, &v)| acc + v * x.get(col + j));
-                out.set(row + i, sum);
-            }
-            ControlFlow::Continue(())
-        })?;
-        Ok(())
     }
 }
 
@@ -185,25 +255,25 @@ impl<M: ReadBlock<F>, F: Scalar, B: AsMut<[F]>, X: VectorView<F>, Y: VectorViewM
     MatTransposeVecInto<X, Y> for BufferedMatrix<M, F, B>
 {
     fn mat_transpose_vec_into(&self, x: &X, out: &mut Y) -> Result<(), M::Error> {
-        assert_eq!(x.len(), self.nrows(), "transpose input dimension mismatch");
-        assert_eq!(
-            out.len(),
-            self.ncols(),
-            "transpose output dimension mismatch"
-        );
-        for j in 0..out.len() {
-            out.set(j, F::zero());
+        self.product_into(true, x, out, |_, value| value)
+    }
+
+    fn mat_transpose_vec_normalized_into<N: Scalar>(
+        &self,
+        x: &X,
+        centers: Option<&[N]>,
+        scales: Option<&[N]>,
+        out: &mut Y,
+    ) -> Result<(), M::Error>
+    where
+        X: crate::SumEntries<N>,
+        Y: crate::ScaledSubSlice<N> + crate::ElemDivAssign<N>,
+    {
+        if let Some(centers) = centers {
+            self.centered_product(true, x, centers, scales, out)
+        } else {
+            crate::traits::mat_transpose_vec_normalized_into(self, x, None, scales, out)
         }
-        let _ = self.scan::<()>(|row, col, block| {
-            for (i, values) in block.values().chunks_exact(block.ncols()).enumerate() {
-                let weight = x.get(row + i);
-                for (j, &v) in values.iter().enumerate() {
-                    out.set(col + j, out.get(col + j) + v * weight);
-                }
-            }
-            ControlFlow::Continue(())
-        })?;
-        Ok(())
     }
 }
 
@@ -211,8 +281,22 @@ impl<M: ReadBlock<F>, F: Scalar, B: AsMut<[F]>, V: VectorOwned<F, Owned = V> + V
     MatVec<V> for BufferedMatrix<M, F, B>
 {
     fn matvec(&self, x: &V) -> Result<V, M::Error> {
-        let mut out = V::owned_from_fn(self.nrows(), |_| F::zero());
+        let mut out = V::owned_from_fn(self.output_len(false, x.len()), |_| F::zero());
         self.matvec_into(x, &mut out)?;
+        Ok(out)
+    }
+
+    fn matvec_normalized<N: Scalar>(
+        &self,
+        x: &V,
+        centers: Option<&[N]>,
+        scales: Option<&[N]>,
+    ) -> Result<V, M::Error>
+    where
+        V: Clone + crate::ElemDivAssign<N> + crate::DotSlice<N> + crate::SubScalarAssign<N>,
+    {
+        let mut out = V::owned_from_fn(self.output_len(false, x.len()), |_| F::zero());
+        self.matvec_normalized_into(x, centers, scales, &mut out)?;
         Ok(out)
     }
 }
@@ -221,8 +305,22 @@ impl<M: ReadBlock<F>, F: Scalar, B: AsMut<[F]>, V: VectorOwned<F, Owned = V> + V
     MatTransposeVec<V> for BufferedMatrix<M, F, B>
 {
     fn mat_transpose_vec(&self, x: &V) -> Result<V, M::Error> {
-        let mut out = V::owned_from_fn(self.ncols(), |_| F::zero());
+        let mut out = V::owned_from_fn(self.output_len(true, x.len()), |_| F::zero());
         self.mat_transpose_vec_into(x, &mut out)?;
+        Ok(out)
+    }
+
+    fn mat_transpose_vec_normalized<N: Scalar>(
+        &self,
+        x: &V,
+        centers: Option<&[N]>,
+        scales: Option<&[N]>,
+    ) -> Result<V, M::Error>
+    where
+        V: crate::SumEntries<N> + crate::ScaledSubSlice<N> + crate::ElemDivAssign<N>,
+    {
+        let mut out = V::owned_from_fn(self.output_len(true, x.len()), |_| F::zero());
+        self.mat_transpose_vec_normalized_into(x, centers, scales, &mut out)?;
         Ok(out)
     }
 }
