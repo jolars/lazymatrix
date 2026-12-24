@@ -43,9 +43,9 @@ in shrinkage.
   missing-value sentinel.
 - [x] Stream selected rows through fitting and products without materializing
   fold matrices. Preserve source coordinates and logical selection order.
-- [ ] Benchmark optional read-only memory mapping against buffered reads for
-  full scans and repeated column access. Address file mutation, truncation,
-  and mapping lifetimes before exposing borrowed columns.
+- [x] Benchmark [read-only mapping against buffered reads](benches/binary_mmap.md)
+  for full scans and repeated column access. Require an immutable file for
+  the mapping lifetime and copy blocks into caller-provided storage.
 - [ ] Evaluate an optional dense HDF5 reader and fallible sparse column and row
   reads for CSC and CSR datasets in HDF5 and Zarr. Preserve sparsity and
   coalesce duplicates before normalization.

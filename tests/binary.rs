@@ -36,13 +36,24 @@ fn write_matrix(tm: &common::TestMatrix, layout: BinaryLayout) -> NamedTempFile 
 
 #[test]
 fn file_backed_normalization_and_products_match_dense_oracle() {
+    run_file_suite(|reader| reader);
+}
+
+#[cfg(feature = "mmap")]
+#[test]
+fn mapped_normalization_and_products_match_dense_oracle() {
+    // SAFETY: the suite owns the private fixture and never changes its contents.
+    run_file_suite(|reader| unsafe { reader.into_mapped().unwrap() });
+}
+
+fn run_file_suite(prepare: impl Fn(BinaryMatrix) -> BinaryMatrix + Copy) {
     for layout in [RowMajor, ColumnMajor] {
         common::run_backend_suite(
             |tm| {
                 let file = write_matrix(tm, layout);
                 let reader =
                     BinaryMatrix::<f64>::open(file.path(), [tm.nrows, tm.ncols], layout).unwrap();
-                BufferedMatrix::new(reader, [3, 2])
+                BufferedMatrix::new(prepare(reader), [3, 2])
             },
             |v| v.to_vec(),
             |v| v.clone(),
@@ -52,6 +63,35 @@ fn file_backed_normalization_and_products_match_dense_oracle() {
 
 #[test]
 fn packed_rectangles_preserve_bits_and_buffer_tail() {
+    check_rectangles(|reader| reader);
+    #[cfg(feature = "mmap")]
+    // SAFETY: the private fixture is complete before mapping and remains unchanged.
+    check_rectangles(|reader| unsafe { reader.into_mapped().unwrap() });
+}
+
+#[cfg(feature = "mmap")]
+#[test]
+fn mapping_rechecks_extent_and_handles_empty_payloads() {
+    let file = NamedTempFile::new().unwrap();
+    file.as_file().set_len(8).unwrap();
+    let reader = BinaryMatrix::<f64>::open(file.path(), [1, 1], ColumnMajor).unwrap();
+    file.as_file().set_len(0).unwrap();
+    // SAFETY: all changes to this private file precede the mapping attempts.
+    let result = unsafe { reader.into_mapped() };
+    assert_eq!(result.unwrap_err().kind(), ErrorKind::UnexpectedEof);
+    let empty = BinaryMatrix::<f64>::open(file.path(), [0, 3], RowMajor).unwrap();
+    // SAFETY: the file remains empty.
+    let empty = unsafe { empty.into_mapped().unwrap() };
+    assert!(
+        empty
+            .read_block(0..0, 0..3, &mut [])
+            .unwrap()
+            .values()
+            .is_empty()
+    );
+}
+
+fn check_rectangles(prepare: impl Fn(BinaryMatrix<f32>) -> BinaryMatrix<f32>) {
     // Includes signed zero, nonfinite values, and a NaN payload.
     let values = [
         1.25f32,
@@ -86,6 +126,7 @@ fn packed_rectangles_preserve_bits_and_buffer_tail() {
             let matrix =
                 BinaryMatrix::<f32>::open_with_options(file.path(), [2, 3], layout, order, 3)
                     .unwrap();
+            let matrix = prepare(matrix);
             assert_eq!((matrix.nrows(), matrix.ncols()), (2, 3));
             assert_eq!(
                 (matrix.layout(), matrix.byte_order(), matrix.offset()),

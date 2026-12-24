@@ -17,9 +17,10 @@ keywords = ["matrix", "sparse", "linear-algebra", "centering", "scaling"]
 categories = ["mathematics", "science", "algorithms"]
 
 [package.metadata.docs.rs]
-features = ["faer", "nalgebra", "ndarray", "sprs", "zarrs", "parallel"]
+features = ["faer", "nalgebra", "ndarray", "sprs", "zarrs", "parallel", "mmap"]
 
 [dependencies]
+memmap2 = { version = "0.9", optional = true }
 num-traits = { version = "0.2", default-features = false, features = ["std"] }
 nalgebra_0_32 = { package = "nalgebra", version = "0.32", optional = true }
 nalgebra_0_33 = { package = "nalgebra", version = "0.33", optional = true }
@@ -56,6 +57,7 @@ zarrs_0_22 = { package = "zarrs", version = "0.22.10", optional = true, default-
 zarrs = { version = "0.23.14", optional = true, default-features = false, features = ["filesystem", "gzip", "sharding", "crc32c"] }
 
 [features]
+mmap = ["dep:memmap2"]
 default = []
 zarrs = ["zarrs_v0_23"]
 zarrs_v0_22 = ["zarrs_all", "dep:zarrs_0_22"]
@@ -361,3 +363,8 @@ required-features = ["ndarray_v0_17", "sprs_v0_11", "parallel"]
 name = "dense_normalization"
 harness = false
 required-features = ["ndarray_all"]
+
+[[bench]]
+name = "binary_mmap"
+harness = false
+required-features = ["mmap"]

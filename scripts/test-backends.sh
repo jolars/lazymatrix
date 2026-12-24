@@ -38,6 +38,7 @@ test_core() {
     cargo test --manifest-path tests/core_consumer/Cargo.toml --locked
     test_features
     test_features --features parallel
+    test_features --features mmap --test binary
 }
 
 test_mixed_zarr() {

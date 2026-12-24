@@ -55,12 +55,19 @@ pub enum ByteOrder {
 /// ```
 #[derive(Debug)]
 pub struct BinaryMatrix<F = f64> {
-    file: Mutex<File>,
+    storage: Storage,
     shape: [usize; 2],
     layout: BinaryLayout,
     byte_order: ByteOrder,
     offset: u64,
     scalar: PhantomData<F>,
+}
+
+#[derive(Debug)]
+enum Storage {
+    File(Mutex<File>),
+    #[cfg(feature = "mmap")]
+    Mapped(memmap2::Mmap),
 }
 
 impl<F> MatrixShape for BinaryMatrix<F> {
@@ -110,6 +117,51 @@ where
         Self::open_storage(path, shape, layout, byte_order, offset)
     }
 
+    /// Map the payload read-only instead of seeking and reading on each request.
+    ///
+    /// Available with the `mmap` feature. Blocks still copy into the caller's
+    /// buffer and honor the original byte order and layout. An empty payload
+    /// needs no mapping. Mapping an already mapped matrix is a no-op.
+    ///
+    /// # Safety
+    /// The caller must ensure that no process or thread modifies the backing
+    /// file or truncates it from the start of this call until the matrix is
+    /// dropped. A read-only file handle alone does not ensure this.
+    ///
+    /// # Errors
+    /// Returns an error if the payload no longer fits in the file, cannot
+    /// fit in the address space, or the operating system rejects the mapping.
+    #[cfg(feature = "mmap")]
+    pub unsafe fn into_mapped(mut self) -> io::Result<Self> {
+        let Storage::File(file) = &mut self.storage else {
+            return Ok(self);
+        };
+        // Opening already checked the payload end against u64 overflow.
+        let bytes = self.shape[0] as u64 * self.shape[1] as u64 * size_of::<F>() as u64;
+        if bytes == 0 {
+            return Ok(self);
+        }
+        let file = file.get_mut().unwrap_or_else(|e| e.into_inner());
+        if file.metadata()?.len() < self.offset + bytes {
+            return Err(io::Error::new(
+                io::ErrorKind::UnexpectedEof,
+                "file shorter than declared matrix",
+            ));
+        }
+        let len = usize::try_from(bytes)
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "matrix too large to map"))?;
+        // SAFETY: the caller guarantees the file remains immutable, and
+        // the checked range covers only the declared payload.
+        let map = unsafe {
+            memmap2::MmapOptions::new()
+                .offset(self.offset)
+                .len(len)
+                .map(&*file)?
+        };
+        self.storage = Storage::Mapped(map);
+        Ok(self)
+    }
+
     /// Storage order of the file payload.
     pub fn layout(&self) -> BinaryLayout {
         self.layout
@@ -150,7 +202,7 @@ impl<F> BinaryMatrix<F> {
             ));
         }
         Ok(Self {
-            file: Mutex::new(file),
+            storage: Storage::File(Mutex::new(file)),
             shape,
             layout,
             byte_order,
@@ -168,6 +220,30 @@ impl<F> BinaryMatrix<F> {
         if output.is_empty() {
             return Ok(());
         }
+        match &self.storage {
+            Storage::File(file) => {
+                let mut file = file.lock().unwrap_or_else(|e| e.into_inner());
+                self.read_runs(rows, columns, output, |position, dst| {
+                    file.seek(SeekFrom::Start(self.offset + position))?;
+                    file.read_exact(dst)
+                })
+            }
+            #[cfg(feature = "mmap")]
+            Storage::Mapped(map) => self.read_runs(rows, columns, output, |position, dst| {
+                let start = position as usize;
+                dst.copy_from_slice(&map[start..start + dst.len()]);
+                Ok(())
+            }),
+        }
+    }
+
+    fn read_runs(
+        &self,
+        rows: Range<usize>,
+        columns: Range<usize>,
+        output: &mut [u8],
+        mut read: impl FnMut(u64, &mut [u8]) -> io::Result<()>,
+    ) -> io::Result<()> {
         let (outer, inner, stride) = match self.layout {
             BinaryLayout::RowMajor => (rows, columns, self.ncols()),
             BinaryLayout::ColumnMajor => (columns, rows, self.nrows()),
@@ -181,7 +257,6 @@ impl<F> BinaryMatrix<F> {
         } else {
             inner.len() * size_of::<F>()
         };
-        let mut file = self.file.lock().unwrap_or_else(|e| e.into_inner());
         let size = size_of::<F>();
         let native = match self.byte_order {
             ByteOrder::Native => true,
@@ -190,8 +265,7 @@ impl<F> BinaryMatrix<F> {
         };
         for (lane, dst) in outer.take(runs).zip(output.chunks_exact_mut(run_len)) {
             let start = lane as u64 * stride as u64 + inner.start as u64;
-            file.seek(SeekFrom::Start(self.offset + start * size as u64))?;
-            file.read_exact(dst)?;
+            read(start * size as u64, dst)?;
             if !native {
                 for value in dst.chunks_exact_mut(size) {
                     value.reverse();
