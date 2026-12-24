@@ -2,7 +2,16 @@ use std::ops::Range;
 
 use super::{MatrixErrorType, MatrixShape, Scalar};
 
-/// A packed, row-major block borrowing caller-owned read storage.
+/// Storage order of a packed matrix or block.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BlockLayout {
+    /// Each row occupies consecutive values.
+    RowMajor,
+    /// Each column occupies consecutive values, as in an R matrix.
+    ColumnMajor,
+}
+
+/// A packed block borrowing caller-owned read storage.
 ///
 /// Dimensions describe the logical rectangle, without storage-chunk padding.
 /// Entries are raw matrix values, including fill values and nonfinite values.
@@ -11,25 +20,53 @@ pub struct DenseBlock<'a, F> {
     values: &'a [F],
     nrows: usize,
     ncols: usize,
+    layout: BlockLayout,
 }
 
 impl<'a, F> DenseBlock<'a, F> {
-    /// Borrow packed values with the given logical dimensions.
+    /// Borrow packed row-major values with the given logical dimensions.
     ///
     /// # Panics
     /// Panics if the dimensions overflow or their product differs from the
     /// length of `values`.
     pub fn new(values: &'a [F], nrows: usize, ncols: usize) -> Self {
+        Self::with_layout(values, nrows, ncols, BlockLayout::RowMajor)
+    }
+
+    /// Borrow packed values in the specified storage order.
+    ///
+    /// # Panics
+    /// Panics if the dimensions overflow or do not match the slice length.
+    pub fn with_layout(values: &'a [F], nrows: usize, ncols: usize, layout: BlockLayout) -> Self {
         let len = nrows.checked_mul(ncols).expect("block dimensions overflow");
         assert_eq!(values.len(), len, "block dimensions must match values");
         Self {
             values,
             nrows,
             ncols,
+            layout,
         }
     }
 
-    /// Borrow the packed row-major values.
+    /// Storage order of the packed values.
+    pub fn layout(&self) -> BlockLayout {
+        self.layout
+    }
+
+    /// Map an offset in [`Self::values`] to local (row, column) coordinates.
+    ///
+    /// # Panics
+    /// Panics if the offset is outside the block.
+    pub fn coordinates(&self, offset: usize) -> (usize, usize) {
+        assert!(offset < self.values.len(), "block offset out of bounds");
+        match self.layout {
+            BlockLayout::RowMajor => (offset / self.ncols, offset % self.ncols),
+            BlockLayout::ColumnMajor => (offset % self.nrows, offset / self.nrows),
+        }
+    }
+
+    /// Borrow packed values in [`Self::layout`] order.
+    /// Use [`Self::get`] for layout-independent indexing.
     pub fn values(&self) -> &'a [F] {
         self.values
     }
@@ -46,7 +83,10 @@ impl<'a, F> DenseBlock<'a, F> {
             row < self.nrows && column < self.ncols,
             "block index out of bounds"
         );
-        self.values[row * self.ncols + column]
+        self.values[match self.layout {
+            BlockLayout::RowMajor => row * self.ncols + column,
+            BlockLayout::ColumnMajor => column * self.nrows + row,
+        }]
     }
 }
 
@@ -64,7 +104,8 @@ impl<F> MatrixShape for DenseBlock<'_, F> {
 /// Unlike borrowed column and row capabilities, this capability may perform
 /// decoding and I/O. Callers choose rectangles and provide initialized buffer
 /// storage. Implementations overwrite exactly the first `rows.len() *
-/// columns.len()` elements and return a packed row-major view of that prefix.
+/// columns.len()` elements and return a packed view of that prefix.
+/// Each block reports its storage order through [`DenseBlock::layout`].
 /// The unused tail remains unchanged, including after an error. Empty
 /// rectangles return empty views without storage reads.
 ///

@@ -587,7 +587,8 @@
 //!
 //! For raw files of packed `f32` or `f64` values, open a [`BinaryMatrix`] with
 //! the matrix dimensions and [`BinaryLayout`]. Use [`BinaryMatrix::open_with_options`]
-//! to specify the byte order and skip a file header.
+//! to specify the byte order and skip a file header. Blocks preserve the file's
+//! storage order. For column-major files, read complete columns when possible.
 //!
 //! For custom storage, implement [`ReadBlock`] and wrap the reader in
 //! [`BufferedMatrix`]. No optional features are required. The adapter reuses
@@ -814,7 +815,7 @@ mod weighted_columns;
 mod weighted_panels;
 mod weighted_sums;
 
-pub use backends::binary::{BinaryLayout, BinaryMatrix, ByteOrder};
+pub use backends::binary::{BinaryMatrix, ByteOrder};
 #[cfg(feature = "sprs_all")]
 pub use backends::sprs::{SprsCsc, SprsCsr};
 #[cfg(feature = "zarrs_all")]
@@ -838,9 +839,11 @@ pub use normalization::{
 pub use row::LazyRow;
 pub use row_scaled::RowScaled;
 pub use submatrix::{FilteredRawColumn, Submatrix, SubmatrixRow, SubmatrixSparseColumn};
+/// Storage order of the values in a [`BinaryMatrix`].
+pub use traits::BlockLayout as BinaryLayout;
 pub use traits::{
-    ColumnStats, Columns, DenseBlock, DenseNormalize, DotProduct, DotSlice, ElemDivAssign,
-    IndexedRowSource, L2Norm, LogicalColumn, MatMat, MatMatInto, MatTransposeMat,
+    BlockLayout, ColumnStats, Columns, DenseBlock, DenseNormalize, DotProduct, DotSlice,
+    ElemDivAssign, IndexedRowSource, L2Norm, LogicalColumn, MatMat, MatMatInto, MatTransposeMat,
     MatTransposeMatInto, MatTransposeVec, MatTransposeVecInto, MatTransposeVecScaledInto, MatVec,
     MatVecInto, MatVecScaledInto, MaterializeDense, MatrixErrorType, MatrixOwned, MatrixRead,
     MatrixShape, MatrixTraversal, MatrixWrite, RawColumn, RawColumns, ReadBlock,

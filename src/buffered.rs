@@ -5,14 +5,16 @@ use std::{
 };
 
 use crate::{
-    DenseBlock, MatTransposeVec, MatTransposeVecInto, MatVec, MatVecInto, MatrixErrorType,
-    MatrixShape, MatrixTraversal, ReadBlock, Scalar, VectorOwned, VectorView, VectorViewMut,
+    BlockLayout, DenseBlock, MatTransposeVec, MatTransposeVecInto, MatVec, MatVecInto,
+    MatrixErrorType, MatrixShape, MatrixTraversal, ReadBlock, Scalar, VectorOwned, VectorView,
+    VectorViewMut,
 };
 
 /// A synchronous matrix operator that reuses one buffer for raw block reads.
 ///
 /// Wrap an owned reader or a reference to one. Each product scans blocks in
-/// row-major block order, clipping the last block on each axis. Align the block
+/// row-major block order, clipping the last block on each axis. Within each
+/// block, products and traversal follow the reader's storage order. Align the block
 /// shape with storage chunks to avoid repeated decoding. The reader may need
 /// additional storage for I/O and decoding. Keep the data stable across scans.
 ///
@@ -116,6 +118,7 @@ impl<M: MatrixErrorType, F, B> MatrixErrorType for BufferedMatrix<M, F, B> {
 
 impl<M: ReadBlock<F>, F: Scalar, B: AsMut<[F]>> BufferedMatrix<M, F, B> {
     /// Visit each raw block with its starting row and column in the matrix.
+    /// Check [`DenseBlock::layout`] before interpreting its flat values.
     /// Return [`ControlFlow::Break`] to stop before the next read. Empty matrices
     /// perform no reads. The block is valid only during the callback.
     ///
@@ -160,15 +163,58 @@ impl<M: ReadBlock<F>, F: Scalar, B: AsMut<[F]>> BufferedMatrix<M, F, B> {
         Ok(ControlFlow::Continue(()))
     }
 
-    fn product_into<X: VectorView<F>, Y: VectorViewMut<F>>(
+    fn product_into<N: Scalar, X: VectorView<F>, Y: VectorViewMut<F>>(
         &self,
         transpose: bool,
         x: &X,
         out: &mut Y,
-        entry: impl Fn(usize, F) -> F,
+        centers: Option<&[N]>,
+        scales: Option<&[N]>,
     ) -> Result<(), M::Error> {
-        self.prepare_output(transpose, x.len(), out);
+        let len = self.output_len(transpose, x.len());
+        assert_eq!(out.len(), len, "product output dimension mismatch");
+        if centers.is_some() {
+            crate::gram::validate_normalization(self.ncols(), centers, scales);
+        }
+        for i in 0..len {
+            out.set(i, F::zero());
+        }
+        // Center before multiplying. Correcting a raw dot product after the
+        // scan can erase all variation.
+        let entry = |j: usize, value: F| {
+            let centered = centers.map_or(value, |c| {
+                value - F::from(c[j]).expect("center must convert to the matrix scalar")
+            });
+            scales.map_or(centered, |s| {
+                centered / F::from(s[j]).expect("scale must convert to the matrix scalar")
+            })
+        };
         let _ = self.scan::<()>(|row, col, block| {
+            let columns = block.layout() == BlockLayout::ColumnMajor;
+            if columns == transpose {
+                if let (Some(weights), Some(c), Some(s)) = (x.contiguous_values(), centers, scales)
+                {
+                    scaled_dots(block, row, col, weights, c, s, out);
+                    return ControlFlow::Continue(());
+                }
+            }
+            if columns {
+                for (j, values) in block.values().chunks_exact(block.nrows()).enumerate() {
+                    let j = col + j;
+                    if transpose {
+                        let sum = values.iter().enumerate().fold(out.get(j), |acc, (i, &v)| {
+                            acc + entry(j, v) * x.get(row + i)
+                        });
+                        out.set(j, sum);
+                    } else {
+                        let weight = x.get(j);
+                        for (i, &v) in values.iter().enumerate() {
+                            out.set(row + i, out.get(row + i) + entry(j, v) * weight);
+                        }
+                    }
+                }
+                return ControlFlow::Continue(());
+            }
             for (i, values) in block.values().chunks_exact(block.ncols()).enumerate() {
                 if transpose {
                     let weight = x.get(row + i);
@@ -191,14 +237,6 @@ impl<M: ReadBlock<F>, F: Scalar, B: AsMut<[F]>> BufferedMatrix<M, F, B> {
         Ok(())
     }
 
-    fn prepare_output(&self, transpose: bool, input: usize, out: &mut impl VectorViewMut<F>) {
-        let len = self.output_len(transpose, input);
-        assert_eq!(out.len(), len, "product output dimension mismatch");
-        for i in 0..len {
-            out.set(i, F::zero());
-        }
-    }
-
     fn output_len(&self, transpose: bool, input: usize) -> usize {
         let (expected, output) = if transpose {
             (self.nrows(), self.ncols())
@@ -208,50 +246,13 @@ impl<M: ReadBlock<F>, F: Scalar, B: AsMut<[F]>> BufferedMatrix<M, F, B> {
         assert_eq!(input, expected, "product input dimension mismatch");
         output
     }
-
-    fn centered_product<N: Scalar, X: VectorView<F>, Y: VectorViewMut<F>>(
-        &self,
-        transpose: bool,
-        x: &X,
-        centers: &[N],
-        scales: Option<&[N]>,
-        out: &mut Y,
-    ) -> Result<(), M::Error> {
-        crate::gram::validate_normalization(self.ncols(), Some(centers), scales);
-        if !transpose {
-            if let (Some(x), Some(scales)) = (x.contiguous_values(), scales) {
-                self.prepare_output(false, x.len(), out);
-                let _ = self.scan::<()>(|row, col, block| {
-                    let range = col..col + block.ncols();
-                    let weights = &x[range.clone()];
-                    let centers = &centers[range.clone()];
-                    let scales = &scales[range];
-                    for (i, values) in block.values().chunks_exact(block.ncols()).enumerate() {
-                        let sum =
-                            centered_scaled_dot(values, centers, scales, weights, out.get(row + i));
-                        out.set(row + i, sum);
-                    }
-                    ControlFlow::Continue(())
-                })?;
-                return Ok(());
-            }
-        }
-        // Correcting a raw dot product after the scan can erase all variation.
-        self.product_into(transpose, x, out, |j, value| {
-            let centered =
-                value - F::from(centers[j]).expect("center must convert to the matrix scalar");
-            scales.map_or(centered, |s| {
-                centered / F::from(s[j]).expect("scale must convert to the matrix scalar")
-            })
-        })
-    }
 }
 
 impl<M: ReadBlock<F>, F: Scalar, B: AsMut<[F]>, X: VectorView<F>, Y: VectorViewMut<F>>
     MatVecInto<X, Y> for BufferedMatrix<M, F, B>
 {
     fn matvec_into(&self, x: &X, out: &mut Y) -> Result<(), M::Error> {
-        self.product_into(false, x, out, |_, value| value)
+        self.product_into(false, x, out, None::<&[F]>, None)
     }
 
     fn matvec_normalized_into<N: Scalar>(
@@ -266,7 +267,7 @@ impl<M: ReadBlock<F>, F: Scalar, B: AsMut<[F]>, X: VectorView<F>, Y: VectorViewM
         Y: crate::SubScalarAssign<N>,
     {
         if let Some(centers) = centers {
-            self.centered_product(false, x, centers, scales, out)
+            self.product_into(false, x, out, Some(centers), scales)
         } else {
             crate::traits::matvec_normalized_into(self, x, None, scales, out)
         }
@@ -277,7 +278,7 @@ impl<M: ReadBlock<F>, F: Scalar, B: AsMut<[F]>, X: VectorView<F>, Y: VectorViewM
     MatTransposeVecInto<X, Y> for BufferedMatrix<M, F, B>
 {
     fn mat_transpose_vec_into(&self, x: &X, out: &mut Y) -> Result<(), M::Error> {
-        self.product_into(true, x, out, |_, value| value)
+        self.product_into(true, x, out, None::<&[F]>, None)
     }
 
     fn mat_transpose_vec_normalized_into<N: Scalar>(
@@ -292,7 +293,7 @@ impl<M: ReadBlock<F>, F: Scalar, B: AsMut<[F]>, X: VectorView<F>, Y: VectorViewM
         Y: crate::ScaledSubSlice<N> + crate::ElemDivAssign<N>,
     {
         if let Some(centers) = centers {
-            self.centered_product(true, x, centers, scales, out)
+            self.product_into(true, x, out, Some(centers), scales)
         } else {
             crate::traits::mat_transpose_vec_normalized_into(self, x, None, scales, out)
         }
@@ -360,9 +361,20 @@ impl<M: ReadBlock<F>, F: Scalar, B: AsMut<[F]>> MatrixTraversal<F> for BufferedM
     ) -> Result<(), Self::Error> {
         crate::traits::validate_traversal(self, &rows, &columns);
         let _ = self.scan_in::<()>(rows, columns, |row, col, block| {
-            for (i, values) in block.values().chunks_exact(block.ncols()).enumerate() {
-                for (j, &value) in values.iter().enumerate() {
-                    visit(row + i, col + j, value);
+            match block.layout() {
+                BlockLayout::RowMajor => {
+                    for (i, values) in block.values().chunks_exact(block.ncols()).enumerate() {
+                        for (j, &value) in values.iter().enumerate() {
+                            visit(row + i, col + j, value);
+                        }
+                    }
+                }
+                BlockLayout::ColumnMajor => {
+                    for (j, values) in block.values().chunks_exact(block.nrows()).enumerate() {
+                        for (i, &value) in values.iter().enumerate() {
+                            visit(row + i, col + j, value);
+                        }
+                    }
                 }
             }
             ControlFlow::Continue(())
@@ -371,26 +383,56 @@ impl<M: ReadBlock<F>, F: Scalar, B: AsMut<[F]>> MatrixTraversal<F> for BufferedM
     }
 }
 
-#[inline(always)]
-fn centered_scaled_dot<F: Scalar, N: Scalar>(
-    values: &[F],
+// A forward product on packed rows and a transpose product on packed
+// columns each reduce contiguous lanes. Slice the weights once per block
+// and keep column parameters outside the inner loop when possible.
+fn scaled_dots<F: Scalar, N: Scalar>(
+    block: DenseBlock<'_, F>,
+    row: usize,
+    col: usize,
+    weights: &[F],
     centers: &[N],
     scales: &[N],
-    weights: &[F],
-    mut sum: F,
-) -> F {
-    // Equal slices let the compiler vectorize centering, division and
-    // multiplication. Add the products in column order, carrying the sum
-    // across blocks exactly as in the indexed kernel.
-    let n = values.len();
-    assert_eq!(centers.len(), n);
-    assert_eq!(scales.len(), n);
-    assert_eq!(weights.len(), n);
-    let term = |j: usize| {
-        let c = F::from(centers[j]).expect("center must convert to the matrix scalar");
-        let s = F::from(scales[j]).expect("scale must convert to the matrix scalar");
-        ((values[j] - c) / s) * weights[j]
-    };
+    out: &mut impl VectorViewMut<F>,
+) {
+    match block.layout() {
+        BlockLayout::RowMajor => {
+            let range = col..col + block.ncols();
+            let weights = &weights[range.clone()];
+            let centers = &centers[range.clone()];
+            let scales = &scales[range];
+            for (i, values) in block.values().chunks_exact(block.ncols()).enumerate() {
+                let n = values.len();
+                assert_eq!(centers.len(), n);
+                assert_eq!(scales.len(), n);
+                assert_eq!(weights.len(), n);
+                let sum = ordered_sum(n, out.get(row + i), |j| {
+                    let c = F::from(centers[j]).expect("center must convert to the matrix scalar");
+                    let s = F::from(scales[j]).expect("scale must convert to the matrix scalar");
+                    ((values[j] - c) / s) * weights[j]
+                });
+                out.set(row + i, sum);
+            }
+        }
+        BlockLayout::ColumnMajor => {
+            let weights = &weights[row..row + block.nrows()];
+            for (j, values) in block.values().chunks_exact(block.nrows()).enumerate() {
+                let j = col + j;
+                let c = F::from(centers[j]).expect("center must convert to the matrix scalar");
+                let s = F::from(scales[j]).expect("scale must convert to the matrix scalar");
+                assert_eq!(values.len(), weights.len());
+                let sum = ordered_sum(values.len(), out.get(j), |i| {
+                    ((values[i] - c) / s) * weights[i]
+                });
+                out.set(j, sum);
+            }
+        }
+    }
+}
+
+// Vectorize independent terms while adding in logical order across blocks.
+#[inline(always)]
+fn ordered_sum<F: Scalar>(n: usize, mut sum: F, term: impl Fn(usize) -> F) -> F {
     let mut j = 0;
     while n - j >= 4 {
         let terms: [F; 4] = std::array::from_fn(|k| term(j + k));

@@ -5,7 +5,8 @@ use std::{
 
 use lazymatrix::{
     BinaryLayout::{self, ColumnMajor, RowMajor},
-    BinaryMatrix, BufferedMatrix, ByteOrder, MatrixShape, ReadBlock,
+    BinaryMatrix, BufferedMatrix, ByteOrder, LazyMatrix, MatTransposeVec, MatVec, MatrixShape,
+    MatrixTraversal, ReadBlock,
 };
 use tempfile::NamedTempFile;
 
@@ -97,6 +98,21 @@ fn packed_rectangles_preserve_bits_and_buffer_tail() {
                         .read_block(rows.clone(), cols.clone(), &mut buffer)
                         .unwrap();
                     assert_eq!((block.nrows(), block.ncols()), (rows.len(), cols.len()));
+                    assert_eq!(block.layout(), layout);
+                    let packed: Vec<_> = indices
+                        .iter()
+                        .copied()
+                        .filter(|&k| rows.contains(&(k / 3)) && cols.contains(&(k % 3)))
+                        .map(|k| values[k].to_bits())
+                        .collect();
+                    assert_eq!(
+                        block
+                            .values()
+                            .iter()
+                            .map(|x| x.to_bits())
+                            .collect::<Vec<_>>(),
+                        packed
+                    );
                     for (i, row) in rows.clone().enumerate() {
                         for (j, col) in cols.clone().enumerate() {
                             assert_eq!(block.get(i, j).to_bits(), values[3 * row + col].to_bits());
@@ -110,7 +126,7 @@ fn packed_rectangles_preserve_bits_and_buffer_tail() {
 }
 
 #[test]
-fn reads_cross_scratch_boundaries_and_skip_unselected_lanes() {
+fn long_reads_preserve_file_order_and_skip_unselected_lanes() {
     for layout in [RowMajor, ColumnMajor] {
         let mut file = NamedTempFile::new().unwrap();
         let shape = if layout == RowMajor {
@@ -228,5 +244,49 @@ fn invalid_blocks_panic_before_touching_the_buffer() {
             .is_err()
         );
         assert_eq!(buffer, [42.; 5]);
+    }
+}
+
+#[test]
+fn column_blocks_preserve_order_across_clipped_products_and_traversal() {
+    let offsets = [1e16, -1e16, 0.];
+    let scales = [2., -2., 3.];
+    let mut file = NamedTempFile::new().unwrap();
+    let raw = |i: usize, j: usize| offsets[j] + 2. * ((i + 1) * (j + 1)) as f64;
+    for j in 0..3 {
+        for i in 0..11 {
+            file.write_all(&raw(i, j).to_le_bytes()).unwrap();
+        }
+    }
+    let reader = BinaryMatrix::<f64>::open(file.path(), [11, 3], ColumnMajor).unwrap();
+    let weights = vec![1e16, 0.5, -1e16, 1., 1., 3., 1., 1., -2., 2., 1.];
+    let coefficients = vec![0.4, -1., 3.];
+    let norm = |i, j: usize| (raw(i, j) - offsets[j]) / scales[j];
+    for height in [1, 4, 5, 11, 12] {
+        let matrix = BufferedMatrix::new(&reader, [height, 2]);
+        let mut entries = Vec::new();
+        matrix
+            .for_each_entry(2..9, 1..3, |i, j, v| entries.push((i, j, v)))
+            .unwrap();
+        entries.sort_by_key(|&(i, j, _)| (i, j));
+        let expected: Vec<_> = (2..9)
+            .flat_map(|i| (1..3).map(move |j| (i, j, raw(i, j))))
+            .collect();
+        assert_eq!(entries, expected);
+        let design =
+            LazyMatrix::from_column_parts(matrix, Some(offsets.to_vec()), Some(scales.to_vec()));
+        for (i, value) in design.matvec(&coefficients).unwrap().iter().enumerate() {
+            let expected = (0..3).fold(0., |s, j| s + norm(i, j) * coefficients[j]);
+            assert_eq!(value.to_bits(), expected.to_bits());
+        }
+        for (j, value) in design
+            .mat_transpose_vec(&weights)
+            .unwrap()
+            .iter()
+            .enumerate()
+        {
+            let expected = (0..11).fold(0., |s, i| s + norm(i, j) * weights[i]);
+            assert_eq!(value.to_bits(), expected.to_bits());
+        }
     }
 }
