@@ -364,3 +364,73 @@ fn scaled_forward_keeps_scalar_order_across_groups_and_block_edges() {
         assert!(product(&tiny, &x).is_nan());
     }
 }
+
+#[test]
+fn selected_rows_preserve_order_repetitions_and_clipped_bounds() {
+    use lazymatrix::SelectedRows;
+    let source = reader();
+    let selection = SelectedRows::new(&source, &[2, 0, 0, 1]);
+    assert_eq!(selection.indices(), &[2, 0, 0, 1]);
+    let mut buffer = [-1.; 10];
+    let b = selection.read_block(1..4, 1..3, &mut buffer).unwrap();
+    assert_eq!(b.values(), &[2., 3., 2., 3., 5., 6.]);
+    assert_eq!(buffer[6..], [-1.; 4]);
+    assert_eq!(source.reads.get(), 2);
+    assert_eq!(source.cells.get(), 6);
+    let matrix = BufferedMatrix::new(selection, [3, 2]);
+    assert_eq!(
+        matrix.matvec(&vec![1., 1., 1.]).unwrap(),
+        &[24., 6., 6., 15.]
+    );
+    assert_eq!(
+        matrix.mat_transpose_vec(&vec![1., 2., 3., 4.]).unwrap(),
+        &[28., 38., 48.]
+    );
+}
+
+#[test]
+fn selected_rows_bridge_only_permitted_gaps_and_recover_after_failure() {
+    use lazymatrix::SelectedRows;
+    for (limit, reads, cells) in [(0, 2, 4), (5, 2, 4), (6, 1, 6)] {
+        let source = reader();
+        let selection = SelectedRows::new(&source, &[0, 2]).with_read_ahead(limit);
+        let mut buf = [99.; 6];
+        let b = selection.read_block(0..2, 1..3, &mut buf).unwrap();
+        assert_eq!(b.values(), &[2., 3., 8., 9.]);
+        assert_eq!(buf[4..], [99.; 2]);
+        assert_eq!(source.reads.get(), reads);
+        assert_eq!(source.cells.get(), cells);
+    }
+    let mut source = reader();
+    source.fail_at = Some(2);
+    let selection = SelectedRows::new(&source, &[2, 0]);
+    let mut buf = [99.; 6];
+    assert!(selection.read_block(0..2, 0..2, &mut buf).is_err());
+    assert_eq!(buf[4..], [99.; 2]);
+    assert_eq!(
+        selection.read_block(0..2, 0..2, &mut buf).unwrap().values(),
+        &[7., 8., 1., 2.]
+    );
+}
+
+#[test]
+fn selected_rows_validate_before_io_and_skip_empty_reads() {
+    use lazymatrix::SelectedRows;
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+    let source = reader();
+    let selection = SelectedRows::new(&source, &[1]);
+    assert!(catch_unwind(AssertUnwindSafe(|| SelectedRows::new(&source, &[3]))).is_err());
+    for (rows, columns) in [(0..2, 0..1), (0..1, 0..4), (0..1, 0..2)] {
+        assert!(
+            catch_unwind(AssertUnwindSafe(|| {
+                let _ = selection.read_block(rows, columns, &mut [0.]);
+            }))
+            .is_err()
+        );
+    }
+    selection.read_block(0..1, 1..1, &mut []).unwrap();
+    SelectedRows::new(&source, &[])
+        .read_block(0..0, 0..3, &mut [])
+        .unwrap();
+    assert_eq!(source.reads.get(), 0);
+}

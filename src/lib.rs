@@ -593,6 +593,8 @@
 //! Use [`IntegerMatrix`] for packed integers with an optional missing-value sentinel.
 //! For one-byte codes with an explicit table of 256 values, open a [`ByteLookupMatrix`].
 //!
+//! Use [`SelectedRows`] to stream a subset in logical row order.
+//!
 //! For custom storage, implement [`ReadBlock`] and wrap the reader in
 //! [`BufferedMatrix`]. No optional features are required. The adapter reuses
 //! one block buffer for products, rectangular traversal, and column fitting.
@@ -793,6 +795,7 @@ mod row_scaled;
     )
 ))]
 mod selected_products;
+mod selected_rows;
 #[cfg(all(
     feature = "parallel",
     any(feature = "faer_all", feature = "nalgebra_all", feature = "sprs_all")
@@ -844,6 +847,7 @@ pub use normalization::{
 };
 pub use row::LazyRow;
 pub use row_scaled::RowScaled;
+pub use selected_rows::SelectedRows;
 pub use submatrix::{FilteredRawColumn, Submatrix, SubmatrixRow, SubmatrixSparseColumn};
 /// Storage order of the values in a [`BinaryMatrix`].
 pub use traits::BlockLayout as BinaryLayout;

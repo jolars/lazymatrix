@@ -41,7 +41,7 @@ in shrinkage.
   explicit table of 256 double-precision values.
 - [x] Decode packed integers exactly with `IntegerMatrix` and an optional
   missing-value sentinel.
-- [ ] Stream selected rows through fitting and products without materializing
+- [x] Stream selected rows through fitting and products without materializing
   fold matrices. Preserve source coordinates and logical selection order.
 - [ ] Benchmark optional read-only memory mapping against buffered reads for
   full scans and repeated column access. Address file mutation, truncation,

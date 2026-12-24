@@ -572,3 +572,23 @@ fn wide_integers_require_exact_conversion_except_for_missing_codes() {
         ErrorKind::UnexpectedEof
     );
 }
+
+#[test]
+fn selected_rows_keep_column_major_blocks_and_skip_unselected_codes() {
+    use lazymatrix::{IntegerMatrix, SelectedRows};
+    let mut file = NamedTempFile::new().unwrap();
+    for x in [1i64, i64::MAX, 3, 4, 5, 6, 7, 8] {
+        file.write_all(&x.to_le_bytes()).unwrap();
+    }
+    let reader = IntegerMatrix::<i64>::open(file.path(), [4, 2], ColumnMajor).unwrap();
+    let rows = SelectedRows::new(&reader, &[0, 2, 3, 0]);
+    let mut buf = [0.; 8];
+    let b = rows.read_block(0..4, 0..2, &mut buf).unwrap();
+    assert_eq!(b.layout(), ColumnMajor);
+    assert_eq!(b.values(), &[1., 3., 4., 1., 5., 7., 8., 5.]);
+    assert!(
+        rows.with_read_ahead(8)
+            .read_block(0..4, 0..2, &mut buf)
+            .is_err()
+    );
+}
