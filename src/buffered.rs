@@ -6,13 +6,13 @@ use std::{
 
 use crate::{
     BlockLayout, DenseBlock, MatTransposeVec, MatTransposeVecInto, MatVec, MatVecInto,
-    MatrixErrorType, MatrixShape, MatrixTraversal, ReadBlock, Scalar, VectorOwned, VectorView,
-    VectorViewMut,
+    MatrixErrorType, MatrixShape, MatrixTraversal, RawColumn, ReadBlock, Scalar, VectorOwned,
+    VectorView, VectorViewMut,
 };
 
 /// A synchronous matrix operator that reuses one buffer for raw block reads.
 ///
-/// Wrap an owned reader or a reference to one. Each product scans blocks in
+/// Wrap an owned reader or a reference to one. Block-based products scan in
 /// row-major block order, clipping the last block on each axis. Within each
 /// block, products and traversal follow the reader's storage order. Align the block
 /// shape with storage chunks to avoid repeated decoding. The reader may need
@@ -179,7 +179,7 @@ impl<M: ReadBlock<F>, F: Scalar, B: AsMut<[F]>> BufferedMatrix<M, F, B> {
         for i in 0..len {
             out.set(i, F::zero());
         }
-        self.visit_products(|row, col, block, n, indices| {
+        self.visit_products(0, |row, col, block, n, indices| {
             let product = Product {
                 transpose,
                 x,
@@ -201,7 +201,10 @@ impl<M: ReadBlock<F>, F: Scalar, B: AsMut<[F]>> BufferedMatrix<M, F, B> {
     ///
     /// Each input has one entry per row and each output has one per column.
     /// Both products use the same normalized entries and accumulate independently
-    /// in logical row order. No additional block or vector storage is allocated.
+    /// in logical row order. The scan uses [`ReadBlock::borrow_column`] until
+    /// the first unavailable column, then reads the remaining columns in blocks.
+    /// Indexed columns retain their logical row order without gathering.
+    /// No additional block or vector storage is allocated.
     ///
     /// # Errors
     /// Returns the first read error. Both outputs may be partially written.
@@ -233,17 +236,35 @@ impl<M: ReadBlock<F>, F: Scalar, B: AsMut<[F]>> BufferedMatrix<M, F, B> {
         v.fill(F::zero());
         let centers = params.centers();
         let scales = params.scales();
-        self.visit_products(|row, col, block, n, indices| {
+        let entry = |raw: F, j: usize| match centers {
+            Some(c) => {
+                let centered = raw - c[j];
+                scales.map_or(centered, |s| centered / s[j])
+            }
+            None => raw,
+        };
+        // A reader may lend only some columns. Stop at the first miss so
+        // the fallback still reads rectangular blocks without rescanning.
+        let mut first = 0;
+        while !x.is_empty() && first < self.ncols() {
+            let Some(column) = self.reader.borrow_column(first) else {
+                break;
+            };
+            assert_eq!(column.len(), x.len(), "invalid column length");
+            let (mut a, mut b) = (F::zero(), F::zero());
+            column.for_each_stored(|i, raw| {
+                let z = entry(raw, first);
+                a = a + z * x[i];
+                b = b + z * y[i];
+            });
+            u[first] = a;
+            v[first] = b;
+            first += 1;
+        }
+        self.visit_products(first, |row, col, block, n, indices| {
             let x = &x[row..row + n];
             let y = &y[row..row + n];
             let source = |i: usize| indices.map_or(i, |ids| ids[i] - ids[0]);
-            let entry = |raw: F, j: usize| match centers {
-                Some(c) => {
-                    let centered = raw - c[j];
-                    scales.map_or(centered, |s| centered / s[j])
-                }
-                None => raw,
-            };
             match block.layout() {
                 BlockLayout::ColumnMajor => {
                     for (j, values) in block.values().chunks_exact(block.nrows()).enumerate() {
@@ -289,16 +310,17 @@ impl<M: ReadBlock<F>, F: Scalar, B: AsMut<[F]>> BufferedMatrix<M, F, B> {
 
     fn visit_products(
         &self,
+        first_col: usize,
         mut visit: impl FnMut(usize, usize, DenseBlock<'_, F>, usize, Option<&[usize]>),
     ) -> Result<(), M::Error> {
-        if self.ncols() == 0 {
+        if first_col == self.ncols() {
             return Ok(());
         }
         let [height, width] = self.block_shape;
         let mut buffer = self.buffer.borrow_mut();
         for row in (0..self.nrows()).step_by(height) {
             let end = row.saturating_add(height).min(self.nrows());
-            for col in (0..self.ncols()).step_by(width) {
+            for col in (first_col..self.ncols()).step_by(width) {
                 let columns = col..col.saturating_add(width).min(self.ncols());
                 let count = columns.len();
                 let mut next = row;

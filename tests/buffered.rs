@@ -17,6 +17,7 @@ use lazymatrix::{
 struct Reader<F> {
     shape: [usize; 2],
     values: Vec<F>,
+    columns: Vec<Vec<F>>,
     reads: Cell<usize>,
     fail_at: Option<usize>,
     cells: Cell<usize>,
@@ -27,6 +28,7 @@ impl<F> Reader<F> {
         Self {
             shape,
             values,
+            columns: Vec::new(),
             reads: Cell::new(0),
             fail_at: None,
             cells: Cell::new(0),
@@ -45,6 +47,12 @@ impl<F> MatrixErrorType for Reader<F> {
     type Error = io::Error;
 }
 impl<F: Scalar> ReadBlock<F> for Reader<F> {
+    fn borrow_column(&self, j: usize) -> Option<lazymatrix::BlockColumn<'_, F>> {
+        self.columns
+            .get(j)
+            .map(|values| lazymatrix::BlockColumn::new(values))
+    }
+
     fn read_block<'a>(
         &self,
         rows: Range<usize>,
@@ -507,4 +515,59 @@ fn paired_transpose_defers_scale_only_corrections_and_recovers_after_failure() {
         .unwrap();
     assert_eq!(u, [0.5, 1., 1.5]);
     assert_eq!(v, [2., 2.5, 3.]);
+}
+
+#[test]
+fn paired_transpose_borrows_a_prefix_and_retries_only_the_block_suffix() {
+    let mut source = reader();
+    source.columns.push(vec![1., 4., 7.]);
+    source.fail_at = Some(2);
+    let matrix = BufferedMatrix::new(&source, [2, 2]);
+    let params =
+        lazymatrix::ColumnNormalizationParams::from_parts(3, None, Some(vec![2., -2., 4.]));
+    let inputs = [&[1., 0., 1.][..], &[0., 1., 1.][..]];
+    let (mut u, mut v) = ([f64::NAN; 3], [f64::NAN; 3]);
+    assert!(
+        matrix
+            .mat_transpose_vec_pair_into(&params, inputs, [&mut u, &mut v])
+            .is_err()
+    );
+    // Even the complete borrowed column must remain unscaled on failure.
+    assert_eq!(u, [8., 2., 3.]);
+    assert_eq!(v, [11., 5., 6.]);
+    assert_eq!(source.cells.get(), 6);
+    matrix
+        .mat_transpose_vec_pair_into(&params, inputs, [&mut u, &mut v])
+        .unwrap();
+    assert_eq!(source.cells.get(), 12);
+    assert_eq!(u, [4., -5., 3.]);
+    assert_eq!(v, [5.5, -6.5, 3.75]);
+}
+
+#[test]
+fn paired_transpose_borrows_indexed_columns_in_logical_order() {
+    use lazymatrix::{ColumnNormalizationParams, SelectedRows};
+    let mut source = reader();
+    source.columns = vec![vec![1., 4., 7.], vec![2., 5., 8.], vec![3., 6., 9.]];
+    let rows = [2, 0, 2, 1, 0];
+    let x = vec![1e16, 1., -1e16, 0.125, -1.];
+    let y = vec![1., -2., 3., 4., 5.];
+    let matrix = BufferedMatrix::new(SelectedRows::new(&source, &rows), [2, 2]);
+    for centers in [None, Some(vec![1., 2., 3.])] {
+        for scales in [None, Some(vec![3., -7., 13.])] {
+            let params = ColumnNormalizationParams::from_parts(3, centers.clone(), scales);
+            let (mut u, mut v) = ([f64::NAN; 3], [f64::NAN; 3]);
+            matrix
+                .mat_transpose_vec_pair_into(&params, [&x, &y], [&mut u, &mut v])
+                .unwrap();
+            let reference = reader();
+            let design = params.apply(BufferedMatrix::new(
+                SelectedRows::new(&reference, &rows),
+                [2, 2],
+            ));
+            assert_eq!(design.mat_transpose_vec(&x).unwrap(), u);
+            assert_eq!(design.mat_transpose_vec(&y).unwrap(), v);
+        }
+    }
+    assert_eq!(source.reads.get(), 0);
 }
