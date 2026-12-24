@@ -40,9 +40,9 @@ pub enum ByteOrder {
 /// [`ReadBlock`] reads only the selected cells and packs them in row-major
 /// order. A block spanning the contiguous axis needs one seek. Other blocks
 /// need one seek per selected row for row-major files or per selected column
-/// for column-major files. Reads on one handle are serialized and use an
-/// additional 8 KiB byte buffer. Wrap the reader in [`crate::BufferedMatrix`]
-/// to fit column normalization and compute products.
+/// for column-major files. Reads on one handle are serialized. Transposing
+/// column-major blocks uses an extra 8 KiB byte buffer. Wrap the reader
+/// in [`crate::BufferedMatrix`] to fit column normalization and compute products.
 ///
 /// For example, write a numeric matrix with 10,000 rows and 128 columns in
 /// R's column-major order. Missing values retain their IEEE NaN representation.
@@ -163,6 +163,7 @@ where
         columns: Range<usize>,
         buffer: &'a mut [F],
         decode: impl Fn([u8; N]) -> F,
+        as_bytes: impl Fn(&mut [F]) -> &mut [u8],
     ) -> io::Result<DenseBlock<'a, F>> {
         let len = crate::traits::validate_rectangle(self, &rows, &columns, buffer.len());
         let output = &mut buffer[..len];
@@ -182,23 +183,48 @@ where
         let run_len = if contiguous { len } else { inner.len() };
         let mut file = self.file.lock().unwrap_or_else(|e| e.into_inner());
         let mut bytes = [0u8; 8192];
-        let mut destinations = (0..width).flat_map(|j| (0..height).map(move |i| i * width + j));
+        let native = match self.byte_order {
+            ByteOrder::Native => true,
+            ByteOrder::LittleEndian => cfg!(target_endian = "little"),
+            ByteOrder::BigEndian => cfg!(target_endian = "big"),
+        };
         let mut next = 0;
         for lane in outer.take(runs) {
             let start = lane as u64 * stride as u64 + inner.start as u64;
             file.seek(SeekFrom::Start(self.offset + start * N as u64))?;
+            // In storage order, the caller's block is already the destination.
+            if self.layout == BinaryLayout::RowMajor || width == 1 || height == 1 {
+                let dst = as_bytes(&mut output[next..next + run_len]);
+                file.read_exact(dst)?;
+                if !native {
+                    for value in dst.chunks_exact_mut(N) {
+                        value.reverse();
+                    }
+                }
+                next += run_len;
+                continue;
+            }
             let mut remaining = run_len;
             while remaining != 0 {
                 let count = remaining.min(bytes.len() / N);
                 let chunk = &mut bytes[..count * N];
                 file.read_exact(chunk)?;
-                for value in chunk.chunks_exact(N) {
-                    let index = match self.layout {
-                        BinaryLayout::RowMajor => next,
-                        BinaryLayout::ColumnMajor => destinations.next().unwrap(),
-                    };
-                    output[index] = decode(value.try_into().unwrap());
-                    next += 1;
+                let mut values = chunk.chunks_exact(N).map(|v| decode(v.try_into().unwrap()));
+                // A scratch read can end partway through a column or span
+                // several columns. Scatter one column segment at a time.
+                while values.len() != 0 {
+                    let col = next / height;
+                    let row = next % height;
+                    let take = values.len().min(height - row);
+                    let dst = &mut output[row * width + col..];
+                    for (slot, v) in dst
+                        .iter_mut()
+                        .step_by(width)
+                        .zip(values.by_ref().take(take))
+                    {
+                        *slot = v;
+                    }
+                    next += take;
                 }
                 remaining -= count;
             }
@@ -216,15 +242,22 @@ macro_rules! binary_reader {
                 columns: Range<usize>,
                 buffer: &'a mut [$float],
             ) -> io::Result<DenseBlock<'a, $float>> {
+                fn as_bytes(values: &mut [$float]) -> &mut [u8] {
+                    // SAFETY: f32 and f64 have no padding and accept every bit
+                    // pattern, including after a partial read. The byte slice
+                    // reborrows the same storage for the same lifetime.
+                    let bytes = std::mem::size_of_val(values);
+                    unsafe { std::slice::from_raw_parts_mut(values.as_mut_ptr().cast(), bytes) }
+                }
                 match self.byte_order {
                     ByteOrder::LittleEndian => {
-                        self.read_rect(rows, columns, buffer, <$float>::from_le_bytes)
+                        self.read_rect(rows, columns, buffer, <$float>::from_le_bytes, as_bytes)
                     }
                     ByteOrder::BigEndian => {
-                        self.read_rect(rows, columns, buffer, <$float>::from_be_bytes)
+                        self.read_rect(rows, columns, buffer, <$float>::from_be_bytes, as_bytes)
                     }
                     ByteOrder::Native => {
-                        self.read_rect(rows, columns, buffer, <$float>::from_ne_bytes)
+                        self.read_rect(rows, columns, buffer, <$float>::from_ne_bytes, as_bytes)
                     }
                 }
             }

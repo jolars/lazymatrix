@@ -321,3 +321,45 @@ fn transpose_checks_length_before_allocating() {
     let matrix = BufferedMatrix::new(Reader::<f64>::new([0, usize::MAX], vec![]), [1, 1]);
     matrix.mat_transpose_vec(&vec![1.]).unwrap();
 }
+
+#[test]
+fn scaled_forward_keeps_scalar_order_across_groups_and_block_edges() {
+    // Reassociation changes the first four terms. Prescaling the coefficient
+    // of MAX underflows, and delaying division changes infinity times zero.
+    let values = vec![
+        1e16,
+        1.,
+        -1e16,
+        1.,
+        1e16 + 2.,
+        f64::MAX,
+        7.,
+        8.,
+        9.,
+        10.,
+        11.,
+    ];
+    let centers = vec![0., 0., 0., 0., 1e16, 0., 1., 2., 3., 4., 5.];
+    let scales = vec![1., 1., 1., 1., 2., f64::MAX, 3., -7., 11., 13., 17.];
+    let weights = vec![1., 1., 1., 1., 1., 1e-20, 2., 3., 5., 7., 11.];
+    let source = Reader::new([1, values.len()], values);
+    for width in 1..=12 {
+        let matrix = BufferedMatrix::new(&source, [1, width]);
+        let product = |s: &[f64], x: &Vec<f64>| {
+            matrix
+                .matvec_normalized(x, Some(&centers), Some(s))
+                .unwrap()[0]
+        };
+        let expected = (0..weights.len()).fold(0., |sum, j| {
+            sum + ((source.values[j] - centers[j]) / scales[j]) * weights[j]
+        });
+        assert_eq!(product(&scales, &weights).to_bits(), expected.to_bits());
+        let mut x = vec![0.; weights.len()];
+        x[5] = 1e-20;
+        assert_eq!(product(&scales, &x).to_bits(), x[5].to_bits());
+        let mut tiny = scales.clone();
+        tiny[5] = 0.5;
+        x[5] = 0.;
+        assert!(product(&tiny, &x).is_nan());
+    }
+}

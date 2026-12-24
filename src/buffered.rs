@@ -167,11 +167,7 @@ impl<M: ReadBlock<F>, F: Scalar, B: AsMut<[F]>> BufferedMatrix<M, F, B> {
         out: &mut Y,
         entry: impl Fn(usize, F) -> F,
     ) -> Result<(), M::Error> {
-        let len = self.output_len(transpose, x.len());
-        assert_eq!(out.len(), len, "product output dimension mismatch");
-        for i in 0..len {
-            out.set(i, F::zero());
-        }
+        self.prepare_output(transpose, x.len(), out);
         let _ = self.scan::<()>(|row, col, block| {
             for (i, values) in block.values().chunks_exact(block.ncols()).enumerate() {
                 if transpose {
@@ -195,6 +191,14 @@ impl<M: ReadBlock<F>, F: Scalar, B: AsMut<[F]>> BufferedMatrix<M, F, B> {
         Ok(())
     }
 
+    fn prepare_output(&self, transpose: bool, input: usize, out: &mut impl VectorViewMut<F>) {
+        let len = self.output_len(transpose, input);
+        assert_eq!(out.len(), len, "product output dimension mismatch");
+        for i in 0..len {
+            out.set(i, F::zero());
+        }
+    }
+
     fn output_len(&self, transpose: bool, input: usize) -> usize {
         let (expected, output) = if transpose {
             (self.nrows(), self.ncols())
@@ -214,6 +218,24 @@ impl<M: ReadBlock<F>, F: Scalar, B: AsMut<[F]>> BufferedMatrix<M, F, B> {
         out: &mut Y,
     ) -> Result<(), M::Error> {
         crate::gram::validate_normalization(self.ncols(), Some(centers), scales);
+        if !transpose {
+            if let (Some(x), Some(scales)) = (x.contiguous_values(), scales) {
+                self.prepare_output(false, x.len(), out);
+                let _ = self.scan::<()>(|row, col, block| {
+                    let range = col..col + block.ncols();
+                    let weights = &x[range.clone()];
+                    let centers = &centers[range.clone()];
+                    let scales = &scales[range];
+                    for (i, values) in block.values().chunks_exact(block.ncols()).enumerate() {
+                        let sum =
+                            centered_scaled_dot(values, centers, scales, weights, out.get(row + i));
+                        out.set(row + i, sum);
+                    }
+                    ControlFlow::Continue(())
+                })?;
+                return Ok(());
+            }
+        }
         // Correcting a raw dot product after the scan can erase all variation.
         self.product_into(transpose, x, out, |j, value| {
             let centered =
@@ -347,4 +369,38 @@ impl<M: ReadBlock<F>, F: Scalar, B: AsMut<[F]>> MatrixTraversal<F> for BufferedM
         })?;
         Ok(())
     }
+}
+
+#[inline(always)]
+fn centered_scaled_dot<F: Scalar, N: Scalar>(
+    values: &[F],
+    centers: &[N],
+    scales: &[N],
+    weights: &[F],
+    mut sum: F,
+) -> F {
+    // Equal slices let the compiler vectorize centering, division and
+    // multiplication. Add the products in column order, carrying the sum
+    // across blocks exactly as in the indexed kernel.
+    let n = values.len();
+    assert_eq!(centers.len(), n);
+    assert_eq!(scales.len(), n);
+    assert_eq!(weights.len(), n);
+    let term = |j: usize| {
+        let c = F::from(centers[j]).expect("center must convert to the matrix scalar");
+        let s = F::from(scales[j]).expect("scale must convert to the matrix scalar");
+        ((values[j] - c) / s) * weights[j]
+    };
+    let mut j = 0;
+    while n - j >= 4 {
+        let terms: [F; 4] = std::array::from_fn(|k| term(j + k));
+        for v in terms {
+            sum = sum + v;
+        }
+        j += 4;
+    }
+    for k in j..n {
+        sum = sum + term(k);
+    }
+    sum
 }
