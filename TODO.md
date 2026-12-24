@@ -39,8 +39,8 @@ in shrinkage.
   `WidenF32`. Test both byte orders, partial reads, and missing values.
 - [x] Decode packed byte codes in place with `ByteLookupMatrix` and an
   explicit table of 256 double-precision values.
-- [ ] Decode other integer storage into floating-point blocks. Require explicit
-  handling of encoded and missing values.
+- [x] Decode packed integers exactly with `IntegerMatrix` and an optional
+  missing-value sentinel.
 - [ ] Stream selected rows through fitting and products without materializing
   fold matrices. Preserve source coordinates and logical selection order.
 - [ ] Benchmark optional read-only memory mapping against buffered reads for

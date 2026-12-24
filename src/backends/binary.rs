@@ -159,20 +159,15 @@ impl<F> BinaryMatrix<F> {
         })
     }
 
-    fn read_rect<'a>(
+    fn read_bytes(
         &self,
         rows: Range<usize>,
         columns: Range<usize>,
-        buffer: &'a mut [F],
-        as_bytes: impl Fn(&mut [F]) -> &mut [u8],
-    ) -> io::Result<DenseBlock<'a, F>> {
-        let len = crate::traits::validate_rectangle(self, &rows, &columns, buffer.len());
-        let output = &mut buffer[..len];
-        let (height, width) = (rows.len(), columns.len());
-        if len == 0 {
-            return Ok(DenseBlock::with_layout(output, height, width, self.layout));
+        output: &mut [u8],
+    ) -> io::Result<()> {
+        if output.is_empty() {
+            return Ok(());
         }
-
         let (outer, inner, stride) = match self.layout {
             BinaryLayout::RowMajor => (rows, columns, self.ncols()),
             BinaryLayout::ColumnMajor => (columns, rows, self.nrows()),
@@ -181,7 +176,11 @@ impl<F> BinaryMatrix<F> {
         // end offset bounds all positions within the requested rectangle.
         let contiguous = inner.len() == stride;
         let runs = if contiguous { 1 } else { outer.len() };
-        let run_len = if contiguous { len } else { inner.len() };
+        let run_len = if contiguous {
+            output.len()
+        } else {
+            inner.len() * size_of::<F>()
+        };
         let mut file = self.file.lock().unwrap_or_else(|e| e.into_inner());
         let size = size_of::<F>();
         let native = match self.byte_order {
@@ -192,13 +191,33 @@ impl<F> BinaryMatrix<F> {
         for (lane, dst) in outer.take(runs).zip(output.chunks_exact_mut(run_len)) {
             let start = lane as u64 * stride as u64 + inner.start as u64;
             file.seek(SeekFrom::Start(self.offset + start * size as u64))?;
-            let bytes = as_bytes(dst);
-            file.read_exact(bytes)?;
+            file.read_exact(dst)?;
             if !native {
-                for value in bytes.chunks_exact_mut(size) {
+                for value in dst.chunks_exact_mut(size) {
                     value.reverse();
                 }
             }
+        }
+        Ok(())
+    }
+
+    fn decode_rect<'a>(
+        &self,
+        rows: Range<usize>,
+        columns: Range<usize>,
+        buffer: &'a mut [f64],
+        decode: impl Fn(&[u8]) -> io::Result<f64>,
+    ) -> io::Result<DenseBlock<'a, f64>> {
+        let len = crate::traits::validate_rectangle(self, &rows, &columns, buffer.len());
+        let (height, width) = (rows.len(), columns.len());
+        let output = &mut buffer[..len];
+        let bytes = BinaryMatrix::<f64>::as_bytes(output);
+        let size = size_of::<F>();
+        self.read_bytes(rows, columns, &mut bytes[..len * size])?;
+        // Expand backwards so unread integers remain intact.
+        for i in (0..len).rev() {
+            let value = decode(&bytes[i * size..][..size])?;
+            bytes[i * 8..][..8].copy_from_slice(&value.to_ne_bytes());
         }
         Ok(DenseBlock::with_layout(output, height, width, self.layout))
     }
@@ -227,7 +246,11 @@ macro_rules! binary_reader {
                 columns: Range<usize>,
                 buffer: &'a mut [$float],
             ) -> io::Result<DenseBlock<'a, $float>> {
-                self.read_rect(rows, columns, buffer, Self::as_bytes)
+                let len = crate::traits::validate_rectangle(self, &rows, &columns, buffer.len());
+                let (height, width) = (rows.len(), columns.len());
+                let output = &mut buffer[..len];
+                self.read_bytes(rows, columns, Self::as_bytes(output))?;
+                Ok(DenseBlock::with_layout(output, height, width, self.layout))
             }
         }
     };
@@ -315,22 +338,123 @@ impl ReadBlock<f64> for ByteLookupMatrix {
         columns: Range<usize>,
         buffer: &'a mut [f64],
     ) -> io::Result<DenseBlock<'a, f64>> {
-        let len = crate::traits::validate_rectangle(self, &rows, &columns, buffer.len());
-        let (height, width) = (rows.len(), columns.len());
-        let output = &mut buffer[..len];
-        let bytes = BinaryMatrix::<f64>::as_bytes(output);
         self.codes
-            .read_rect(rows, columns, &mut bytes[..len], |b| b)?;
-        // Expanding backwards leaves all codes before i intact.
-        for i in (0..len).rev() {
-            let value = self.table[usize::from(bytes[i])];
-            bytes[i * 8..][..8].copy_from_slice(&value.to_ne_bytes());
-        }
-        Ok(DenseBlock::with_layout(
-            output,
-            height,
-            width,
-            self.codes.layout,
-        ))
+            .decode_rect(rows, columns, buffer, |b| Ok(self.table[usize::from(b[0])]))
     }
 }
+
+/// Read packed signed or unsigned 8-, 16-, 32- or 64-bit integers as doubles.
+///
+/// Each block expands in place in the caller's buffer, preserving storage order.
+/// All integers are data unless a missing value is specified. A read returns
+/// [`io::ErrorKind::InvalidData`] if a value cannot be represented exactly as
+/// an `f64`. Keep the file unchanged while reading.
+///
+/// ```no_run
+/// use lazymatrix::{BinaryLayout, IntegerMatrix};
+/// # fn main() -> std::io::Result<()> {
+/// let matrix = IntegerMatrix::<i16>::open("counts.bin", [100, 4], BinaryLayout::ColumnMajor)?
+///     .with_missing_value(i16::MIN);
+/// # Ok(())
+/// # }
+/// ```
+#[derive(Debug)]
+pub struct IntegerMatrix<I> {
+    storage: BinaryMatrix<I>,
+    missing: Option<I>,
+}
+
+impl<I> IntegerMatrix<I>
+where
+    Self: ReadBlock<f64>,
+{
+    /// Open a little-endian matrix at byte zero.
+    ///
+    /// # Errors
+    /// Returns the same errors as [`Self::open_with_options`].
+    pub fn open(
+        path: impl AsRef<Path>,
+        shape: [usize; 2],
+        layout: BinaryLayout,
+    ) -> io::Result<Self> {
+        Self::open_with_options(path, shape, layout, ByteOrder::LittleEndian, 0)
+    }
+
+    /// Open packed integers starting at the given byte offset.
+    ///
+    /// # Errors
+    /// Returns an error for an overflowing extent, short file or I/O failure.
+    pub fn open_with_options(
+        path: impl AsRef<Path>,
+        shape: [usize; 2],
+        layout: BinaryLayout,
+        byte_order: ByteOrder,
+        offset: u64,
+    ) -> io::Result<Self> {
+        Ok(Self {
+            storage: BinaryMatrix::open_storage(path, shape, layout, byte_order, offset)?,
+            missing: None,
+        })
+    }
+
+    /// Decode this stored value as NaN before converting other integers.
+    pub fn with_missing_value(mut self, value: I) -> Self {
+        self.missing = Some(value);
+        self
+    }
+}
+
+impl<I> MatrixShape for IntegerMatrix<I> {
+    fn nrows(&self) -> usize {
+        self.storage.nrows()
+    }
+    fn ncols(&self) -> usize {
+        self.storage.ncols()
+    }
+}
+
+impl<I> MatrixErrorType for IntegerMatrix<I> {
+    type Error = io::Error;
+}
+
+macro_rules! integer_reader {
+    ($integer:ty) => {
+        impl ReadBlock<f64> for IntegerMatrix<$integer> {
+            fn block_access(&self) -> Option<crate::BlockAccess> {
+                Some(crate::BlockAccess::Packed(self.storage.layout))
+            }
+
+            fn read_block<'a>(
+                &self,
+                rows: Range<usize>,
+                columns: Range<usize>,
+                buffer: &'a mut [f64],
+            ) -> io::Result<DenseBlock<'a, f64>> {
+                self.storage.decode_rect(rows, columns, buffer, |bytes| {
+                    let value = <$integer>::from_ne_bytes(bytes.try_into().unwrap());
+                    if self.missing == Some(value) {
+                        return Ok(f64::NAN);
+                    }
+                    let result = value as f64;
+                    // A cast back to the source type would saturate at its maximum.
+                    if size_of::<$integer>() == 8 && result as i128 != i128::from(value) {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            "integer cannot be represented exactly as f64",
+                        ));
+                    }
+                    Ok(result)
+                })
+            }
+        }
+    };
+}
+
+integer_reader!(i8);
+integer_reader!(u8);
+integer_reader!(i16);
+integer_reader!(u16);
+integer_reader!(i32);
+integer_reader!(u32);
+integer_reader!(i64);
+integer_reader!(u64);

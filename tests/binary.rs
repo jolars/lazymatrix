@@ -473,3 +473,102 @@ fn byte_lookup_checks_extents_and_recovers_after_a_short_read() {
     assert_eq!(block.values(), &[1., 4., 9., 16., 25., 36.]);
     assert_eq!(&buf[6..], &[42.; 2]);
 }
+
+#[test]
+fn integer_blocks_preserve_layout_endpoints_and_missing_codes() {
+    use lazymatrix::{BlockAccess, IntegerMatrix};
+    macro_rules! check {
+        ($ty:ty, $max:expr) => {{
+            let data: [$ty; 6] = [1, 2, <$ty>::MIN, $max, 5, 6];
+            for order in [ByteOrder::BigEndian, ByteOrder::LittleEndian] {
+                let mut file = NamedTempFile::new().unwrap();
+                file.write_all(&[42]).unwrap();
+                for value in data {
+                    let bytes = if order == ByteOrder::BigEndian {
+                        value.to_be_bytes()
+                    } else {
+                        value.to_le_bytes()
+                    };
+                    file.write_all(&bytes).unwrap();
+                }
+                for layout in [RowMajor, ColumnMajor] {
+                    let reader = IntegerMatrix::<$ty>::open_with_options(
+                        file.path(),
+                        [2, 3],
+                        layout,
+                        order,
+                        1,
+                    )
+                    .unwrap();
+                    assert_eq!(reader.block_access(), Some(BlockAccess::Packed(layout)));
+                    let mut buf = [99.; 7];
+                    let block = reader.read_block(0..2, 0..3, &mut buf).unwrap();
+                    assert_eq!(block.values(), data.map(|v| v as f64));
+                    assert_eq!(buf[6], 99.);
+                    let reader = reader.with_missing_value(<$ty>::MIN);
+                    let block = reader.read_block(0..2, 1..3, &mut buf).unwrap();
+                    assert_eq!(block.layout(), layout);
+                    for i in 0..2 {
+                        for j in 1..3 {
+                            let index = if layout == RowMajor {
+                                3 * i + j
+                            } else {
+                                2 * j + i
+                            };
+                            let value = block.get(i, j - 1);
+                            if index == 2 {
+                                assert!(value.is_nan());
+                            } else {
+                                assert_eq!(value, data[index] as f64);
+                            }
+                        }
+                    }
+                    assert_eq!(buf[4..], [5., 6., 99.]);
+                }
+            }
+        }};
+    }
+    check!(i8, i8::MAX);
+    check!(u8, u8::MAX);
+    check!(i16, i16::MAX);
+    check!(u16, u16::MAX);
+    check!(i32, i32::MAX);
+    check!(u32, u32::MAX);
+    check!(i64, 1 << 62);
+    check!(u64, 1 << 63);
+}
+
+#[test]
+fn wide_integers_require_exact_conversion_except_for_missing_codes() {
+    use lazymatrix::IntegerMatrix;
+    for value in [i64::MAX, i64::MIN + 1, (1 << 53) + 1] {
+        let mut file = NamedTempFile::new().unwrap();
+        file.write_all(&value.to_le_bytes()).unwrap();
+        let reader = IntegerMatrix::<i64>::open(file.path(), [1, 1], RowMajor).unwrap();
+        let mut buf = [0.];
+        assert_eq!(
+            reader.read_block(0..1, 0..1, &mut buf).unwrap_err().kind(),
+            ErrorKind::InvalidData
+        );
+        let reader = reader.with_missing_value(value);
+        assert!(
+            reader
+                .read_block(0..1, 0..1, &mut buf)
+                .unwrap()
+                .get(0, 0)
+                .is_nan()
+        );
+    }
+    let mut file = NamedTempFile::new().unwrap();
+    file.write_all(&u64::MAX.to_le_bytes()).unwrap();
+    let reader = IntegerMatrix::<u64>::open(file.path(), [1, 1], RowMajor).unwrap();
+    assert_eq!(
+        reader.read_block(0..1, 0..1, &mut [0.]).unwrap_err().kind(),
+        ErrorKind::InvalidData
+    );
+    file.as_file().set_len(7).unwrap();
+    assert_eq!(
+        reader.read_block(0..1, 0..1, &mut [0.]).unwrap_err().kind(),
+        ErrorKind::UnexpectedEof
+    );
+}
