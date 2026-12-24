@@ -64,7 +64,6 @@ mod private {
         fn serial_options() -> Self::ReadOptions;
         fn shape(&self) -> &[u64];
         fn validate_scalar(&self) -> Result<(), ZarrMatrixError>;
-        fn chunk_grid_shape(&self) -> &[u64];
         fn chunk_shape(&self, indices: &[u64]) -> Result<[u64; 2], ZarrMatrixError>;
         fn chunk_origin(&self, indices: &[u64]) -> Result<[u64; 2], ZarrMatrixError>;
         fn chunk_ranges(
@@ -180,9 +179,6 @@ impl<A: ZarrArray<F>, F: Scalar> crate::normalization::pipeline::Source<F> for Z
         mut visit: impl FnMut(usize, usize, F),
     ) -> Result<(), Self::Error> {
         crate::traits::validate_traversal(self, &rows, &columns);
-        if rows == (0..self.nrows()) && columns == (0..self.ncols()) {
-            return self.for_each_value(visit);
-        }
         self.for_each_row_in(rows, columns, |i, first, values| {
             for (offset, &value) in values.iter().enumerate() {
                 visit(i, first + offset, value);
@@ -216,38 +212,8 @@ impl<A: ZarrArray<F>, F: Scalar> ZarrMatrix<A, F> {
         })
     }
 
-    fn for_each_value(
-        &self,
-        mut visit: impl FnMut(usize, usize, F),
-    ) -> Result<(), ZarrMatrixError> {
-        if self.nrows() == 0 || self.ncols() == 0 {
-            return Ok(());
-        }
-        let grid = self.array.chunk_grid_shape();
-        #[cfg(all(feature = "parallel", not(target_family = "wasm")))]
-        {
-            let selection = scan::Selection {
-                rows: 0..self.nrows(),
-                columns: 0..self.ncols(),
-                chunks: [0..grid[0], 0..grid[1]],
-            };
-            if let Some(result) = scan::overlap(&self.array, &selection, |chunk| {
-                chunk.visit_values(self.nrows(), self.ncols(), &mut visit);
-            }) {
-                return result;
-            }
-        }
-        let options = A::serial_options();
-        for i in 0..grid[0] {
-            for j in 0..grid[1] {
-                scan::decode(&self.array, [i, j], &options)?.visit_values(
-                    self.nrows(),
-                    self.ncols(),
-                    &mut visit,
-                );
-            }
-        }
-        Ok(())
+    fn for_each_value(&self, visit: impl FnMut(usize, usize, F)) -> Result<(), ZarrMatrixError> {
+        crate::MatrixTraversal::for_each_entry(self, 0..self.nrows(), 0..self.ncols(), visit)
     }
 
     fn for_each_row_in(
@@ -259,27 +225,14 @@ impl<A: ZarrArray<F>, F: Scalar> ZarrMatrix<A, F> {
         if rows.is_empty() || columns.is_empty() {
             return Ok(());
         }
+        // Rectilinear grids can extend past the array by whole chunks, even
+        // when the requested rectangle covers the entire logical matrix.
         let chunks = self.array.chunk_ranges(&rows, &columns)?;
         self.scan_rows(
             scan::Selection {
                 rows,
                 columns,
                 chunks,
-            },
-            visit,
-        )
-    }
-
-    fn for_each_row(&self, visit: impl FnMut(usize, usize, &[F])) -> Result<(), ZarrMatrixError> {
-        if self.nrows() == 0 || self.ncols() == 0 {
-            return Ok(());
-        }
-        let grid = self.array.chunk_grid_shape();
-        self.scan_rows(
-            scan::Selection {
-                rows: 0..self.nrows(),
-                columns: 0..self.ncols(),
-                chunks: [0..grid[0], 0..grid[1]],
             },
             visit,
         )
@@ -340,7 +293,7 @@ macro_rules! batched_products {
                 if rhs.ncols() == 0 || out.nrows() == 0 {
                     return Ok(());
                 }
-                self.for_each_row(|row, first, values| {
+                self.for_each_row_in(0..self.nrows(), 0..self.ncols(), |row, first, values| {
                     batch_row(row, first, values, $transpose, rhs, out);
                 })
             }

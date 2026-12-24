@@ -42,26 +42,6 @@ impl<F> Decoded<F> {
             visit(row, first, &self.values[start..start + width]);
         }
     }
-
-    #[inline(always)]
-    pub fn visit_values(&self, nrows: usize, ncols: usize, visit: &mut impl FnMut(usize, usize, F))
-    where
-        F: Copy,
-    {
-        let [row_start, col_start] = self.origin;
-        let [rows, cols] = self.shape;
-        let valid_rows = rows.min(nrows.saturating_sub(row_start));
-        let valid_cols = cols.min(ncols.saturating_sub(col_start));
-        for row in 0..valid_rows {
-            for col in 0..valid_cols {
-                visit(
-                    row_start + row,
-                    col_start + col,
-                    self.values[row * cols + col],
-                );
-            }
-        }
-    }
 }
 
 fn pair_usize([a, b]: [u64; 2]) -> Result<[usize; 2], ZarrMatrixError> {

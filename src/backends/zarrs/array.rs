@@ -40,10 +40,6 @@ impl<
         Ok(())
     }
 
-    fn chunk_grid_shape(&self) -> &[u64] {
-        self.chunk_grid_shape()
-    }
-
     fn chunk_shape(&self, indices: &[u64]) -> Result<[u64; 2], ZarrMatrixError> {
         let shape = self.chunk_shape(indices)?;
         Ok([shape[0].get(), shape[1].get()])
