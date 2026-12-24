@@ -592,3 +592,55 @@ fn selected_rows_keep_column_major_blocks_and_skip_unselected_codes() {
             .is_err()
     );
 }
+
+#[test]
+fn selected_products_use_logical_order_across_gaps_and_block_edges() {
+    use lazymatrix::SelectedRows;
+    let ids = [6, 0, 2, 3, 5, 6, 0, 0, 5];
+    let centers = [1e16, -2., 4., 1., 0.];
+    let scales = [2., -3., 1., 7., 13.];
+    let x = vec![1., 2., -1., 3., 0.5];
+    let y = vec![1e16, 1., -1e16, 0.25, 2., -1., 3., 4., 1.];
+    let raw = |i: usize, j: usize| {
+        if i == 1 || i == 4 {
+            f64::NAN
+        } else {
+            centers[j] + (2 * i + 3 * j) as f64
+        }
+    };
+    let normalized = |i: usize, j: usize| (raw(ids[i], j) - centers[j]) / scales[j];
+    let forward: Vec<_> = (0..ids.len())
+        .map(|i| (0..5).fold(0., |sum, j| sum + normalized(i, j) * x[j]))
+        .collect();
+    let transpose: Vec<_> = (0..5)
+        .map(|j| (0..ids.len()).fold(0., |sum, i| sum + normalized(i, j) * y[i]))
+        .collect();
+    for layout in [RowMajor, ColumnMajor] {
+        let mut file = NamedTempFile::new().unwrap();
+        for k in 0..35 {
+            let v = if layout == RowMajor {
+                raw(k / 5, k % 5)
+            } else {
+                raw(k % 7, k / 7)
+            };
+            file.write_all(&v.to_le_bytes()).unwrap();
+        }
+        let reader = BinaryMatrix::<f64>::open(file.path(), [7, 5], layout).unwrap();
+        for shape in [[1, 1], [4, 3], [7, 2], [9, 5]] {
+            let selected = SelectedRows::new(&reader, &ids).with_read_ahead(100);
+            let matrix = BufferedMatrix::new(&selected, shape);
+            assert_eq!(
+                matrix
+                    .matvec_normalized(&x, Some(&centers), Some(&scales))
+                    .unwrap(),
+                forward
+            );
+            assert_eq!(
+                matrix
+                    .mat_transpose_vec_normalized(&y, Some(&centers), Some(&scales))
+                    .unwrap(),
+                transpose
+            );
+        }
+    }
+}

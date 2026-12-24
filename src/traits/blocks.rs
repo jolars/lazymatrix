@@ -118,6 +118,10 @@ impl<F> MatrixShape for DenseBlock<'_, F> {
     }
 }
 
+/// Callback for [`ReadBlock::visit_product_block`]. The optional indices
+/// identify selected source rows relative to the first index in the slice.
+pub type ProductBlockVisitor<'a, F> = dyn FnMut(DenseBlock<'_, F>, Option<&[usize]>) + 'a;
+
 /// Experimental fallible access to raw rectangular matrix blocks.
 ///
 /// Unlike borrowed column and row capabilities, this capability may perform
@@ -158,6 +162,31 @@ pub trait ReadBlock<F: Scalar>: MatrixShape + MatrixErrorType {
         None
     }
 
+    /// Stream a rectangle for a vector product, optionally retaining skipped rows.
+    ///
+    /// The default visits one packed block. A row selection may visit several
+    /// blocks in logical order, each spanning all requested columns. With
+    /// `Some(indices)`, use only the listed source rows, in order, subtracting
+    /// `indices[0]` to index the block. With `None`, use every row. Together
+    /// the visits must cover the requested logical rows exactly once.
+    ///
+    /// # Errors
+    /// Propagates read failures. Earlier visits may already have completed.
+    ///
+    /// # Panics
+    /// The bounds and capacity requirements are the same as [`Self::read_block`].
+    fn visit_product_block(
+        &self,
+        rows: Range<usize>,
+        columns: Range<usize>,
+        buffer: &mut [F],
+        visit: &mut crate::ProductBlockVisitor<'_, F>,
+    ) -> Result<(), Self::Error> {
+        let block = self.read_block(rows, columns, buffer)?;
+        visit(block, None);
+        Ok(())
+    }
+
     /// Read an in-bounds rectangle into caller-owned storage.
     ///
     /// # Errors
@@ -184,6 +213,16 @@ impl<M: ReadBlock<F> + ?Sized, F: Scalar> ReadBlock<F> for &M {
 
     fn native_column_stats(&self) -> Option<&dyn crate::ColumnStats<F, Error = Self::Error>> {
         (**self).native_column_stats()
+    }
+
+    fn visit_product_block(
+        &self,
+        rows: Range<usize>,
+        columns: Range<usize>,
+        buffer: &mut [F],
+        visit: &mut crate::ProductBlockVisitor<'_, F>,
+    ) -> Result<(), Self::Error> {
+        (**self).visit_product_block(rows, columns, buffer, visit)
     }
 
     fn read_block<'buf>(
@@ -225,6 +264,16 @@ impl<M: ReadBlock<F> + ?Sized, F: Scalar> ReadBlock<F> for &mut M {
 
     fn native_column_stats(&self) -> Option<&dyn crate::ColumnStats<F, Error = Self::Error>> {
         (**self).native_column_stats()
+    }
+
+    fn visit_product_block(
+        &self,
+        rows: Range<usize>,
+        columns: Range<usize>,
+        buffer: &mut [F],
+        visit: &mut crate::ProductBlockVisitor<'_, F>,
+    ) -> Result<(), Self::Error> {
+        (**self).visit_product_block(rows, columns, buffer, visit)
     }
 
     fn read_block<'buf>(

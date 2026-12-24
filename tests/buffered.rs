@@ -434,3 +434,32 @@ fn selected_rows_validate_before_io_and_skip_empty_reads() {
         .unwrap();
     assert_eq!(source.reads.get(), 0);
 }
+
+#[test]
+fn selected_products_reuse_the_callers_buffer_and_retry_failed_runs() {
+    use lazymatrix::SelectedRows;
+    let mut source = reader();
+    source.fail_at = Some(2);
+    let selected = SelectedRows::new(&source, &[0, 2, 0]).with_read_ahead(99);
+    let mut buf = [99.; 10];
+    let mut out = [0.; 3];
+    let matrix = BufferedMatrix::with_buffer(&selected, [3, 3], &mut buf);
+    assert!(matrix.matvec_into(&[1.; 3], &mut out).is_err());
+    matrix.matvec_into(&[1.; 3], &mut out).unwrap();
+    assert_eq!(out, [6., 24., 6.]);
+    assert_eq!(source.cells.get(), 24);
+    assert_eq!(buf, [1., 2., 3., 4., 5., 6., 7., 8., 9., 99.]);
+}
+
+#[test]
+fn sorted_products_bridge_gaps_only_within_both_budgets() {
+    use lazymatrix::SelectedRows;
+    for (height, limit, reads, cells) in [(2, 9, 2, 6), (3, 8, 2, 6), (3, 9, 1, 9)] {
+        let source = reader();
+        let selection = SelectedRows::new(&source, &[0, 2]).with_read_ahead(limit);
+        let matrix = BufferedMatrix::new(&selection, [height, 3]);
+        assert_eq!(matrix.matvec(&vec![1.; 3]).unwrap(), &[6., 24.]);
+        assert_eq!(source.reads.get(), reads);
+        assert_eq!(source.cells.get(), cells);
+    }
+}

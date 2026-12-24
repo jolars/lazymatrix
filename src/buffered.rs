@@ -179,61 +179,47 @@ impl<M: ReadBlock<F>, F: Scalar, B: AsMut<[F]>> BufferedMatrix<M, F, B> {
         for i in 0..len {
             out.set(i, F::zero());
         }
-        // Center before multiplying. Correcting a raw dot product after the
-        // scan can erase all variation.
-        let entry = |j: usize, value: F| {
-            let centered = centers.map_or(value, |c| {
-                value - F::from(c[j]).expect("center must convert to the matrix scalar")
-            });
-            scales.map_or(centered, |s| {
-                centered / F::from(s[j]).expect("scale must convert to the matrix scalar")
-            })
-        };
-        let _ = self.scan::<()>(|row, col, block| {
-            let columns = block.layout() == BlockLayout::ColumnMajor;
-            if columns == transpose {
-                if let (Some(weights), Some(c), Some(s)) = (x.contiguous_values(), centers, scales)
-                {
-                    scaled_dots(block, row, col, weights, c, s, out);
-                    return ControlFlow::Continue(());
-                }
-            }
-            if columns {
-                for (j, values) in block.values().chunks_exact(block.nrows()).enumerate() {
-                    let j = col + j;
-                    if transpose {
-                        let sum = values.iter().enumerate().fold(out.get(j), |acc, (i, &v)| {
-                            acc + entry(j, v) * x.get(row + i)
-                        });
-                        out.set(j, sum);
-                    } else {
-                        let weight = x.get(j);
-                        for (i, &v) in values.iter().enumerate() {
-                            out.set(row + i, out.get(row + i) + entry(j, v) * weight);
+        if self.ncols() == 0 {
+            return Ok(());
+        }
+        let [height, width] = self.block_shape;
+        let mut buffer = self.buffer.borrow_mut();
+        for row in (0..self.nrows()).step_by(height) {
+            let end = row.saturating_add(height).min(self.nrows());
+            for col in (0..self.ncols()).step_by(width) {
+                let columns = col..col.saturating_add(width).min(self.ncols());
+                let count = columns.len();
+                let mut next = row;
+                self.reader.visit_product_block(
+                    row..end,
+                    columns,
+                    buffer.as_mut(),
+                    &mut |block, indices| {
+                        let n = indices.map_or(block.nrows(), <[usize]>::len);
+                        assert!(
+                            n <= end - next && block.ncols() == count,
+                            "invalid block shape"
+                        );
+                        let product = Product {
+                            transpose,
+                            x,
+                            out: &mut *out,
+                            centers,
+                            scales,
+                            row: next,
+                            col,
+                        };
+                        if let Some(ids) = indices {
+                            product.accumulate(block, n, |i| ids[i] - ids[0]);
+                        } else {
+                            product.accumulate(block, n, |i| i);
                         }
-                    }
-                }
-                return ControlFlow::Continue(());
+                        next += n;
+                    },
+                )?;
+                assert_eq!(next, end, "incomplete product block");
             }
-            for (i, values) in block.values().chunks_exact(block.ncols()).enumerate() {
-                if transpose {
-                    let weight = x.get(row + i);
-                    for (j, &v) in values.iter().enumerate() {
-                        let j = col + j;
-                        out.set(j, out.get(j) + entry(j, v) * weight);
-                    }
-                } else {
-                    let sum = values
-                        .iter()
-                        .enumerate()
-                        .fold(out.get(row + i), |acc, (j, &v)| {
-                            acc + entry(col + j, v) * x.get(col + j)
-                        });
-                    out.set(row + i, sum);
-                }
-            }
-            ControlFlow::Continue(())
-        })?;
+        }
         Ok(())
     }
 
@@ -383,48 +369,115 @@ impl<M: ReadBlock<F>, F: Scalar, B: AsMut<[F]>> MatrixTraversal<F> for BufferedM
     }
 }
 
-// A forward product on packed rows and a transpose product on packed
-// columns each reduce contiguous lanes. Slice the weights once per block
-// and keep column parameters outside the inner loop when possible.
-fn scaled_dots<F: Scalar, N: Scalar>(
-    block: DenseBlock<'_, F>,
+struct Product<'a, N, X, Y> {
+    transpose: bool,
+    x: &'a X,
+    out: &'a mut Y,
+    centers: Option<&'a [N]>,
+    scales: Option<&'a [N]>,
     row: usize,
     col: usize,
-    weights: &[F],
-    centers: &[N],
-    scales: &[N],
-    out: &mut impl VectorViewMut<F>,
-) {
-    match block.layout() {
-        BlockLayout::RowMajor => {
-            let range = col..col + block.ncols();
-            let weights = &weights[range.clone()];
-            let centers = &centers[range.clone()];
-            let scales = &scales[range];
-            for (i, values) in block.values().chunks_exact(block.ncols()).enumerate() {
-                let n = values.len();
-                assert_eq!(centers.len(), n);
-                assert_eq!(scales.len(), n);
-                assert_eq!(weights.len(), n);
-                let sum = ordered_sum(n, out.get(row + i), |j| {
-                    let c = F::from(centers[j]).expect("center must convert to the matrix scalar");
-                    let s = F::from(scales[j]).expect("scale must convert to the matrix scalar");
-                    ((values[j] - c) / s) * weights[j]
-                });
-                out.set(row + i, sum);
+}
+
+impl<N: Scalar, X, Y> Product<'_, N, X, Y> {
+    // Keep the row mapping static in the inner loops. Center before multiplying
+    // and add in logical order, including across source block boundaries.
+    fn accumulate<F: Scalar>(
+        self,
+        block: DenseBlock<'_, F>,
+        height: usize,
+        source: impl Fn(usize) -> usize,
+    ) where
+        X: VectorView<F>,
+        Y: VectorViewMut<F>,
+    {
+        let Self {
+            transpose,
+            x,
+            out,
+            centers,
+            scales,
+            row,
+            col,
+            ..
+        } = self;
+        let entry = |j: usize, value: F| {
+            let centered = centers.map_or(value, |c| {
+                value - F::from(c[j]).expect("center must convert to the matrix scalar")
+            });
+            scales.map_or(centered, |s| {
+                centered / F::from(s[j]).expect("scale must convert to the matrix scalar")
+            })
+        };
+        match block.layout() {
+            BlockLayout::ColumnMajor => {
+                for (j, values) in block.values().chunks_exact(block.nrows()).enumerate() {
+                    let j = col + j;
+                    if transpose {
+                        let sum = if let (Some(weights), Some(c), Some(s)) =
+                            (x.contiguous_values(), centers, scales)
+                        {
+                            let weights = &weights[row..row + height];
+                            let c =
+                                F::from(c[j]).expect("center must convert to the matrix scalar");
+                            let s = F::from(s[j]).expect("scale must convert to the matrix scalar");
+                            ordered_sum(height, out.get(j), |i| {
+                                ((values[source(i)] - c) / s) * weights[i]
+                            })
+                        } else {
+                            (0..height).fold(out.get(j), |acc, i| {
+                                acc + entry(j, values[source(i)]) * x.get(row + i)
+                            })
+                        };
+                        out.set(j, sum);
+                    } else {
+                        let weight = x.get(j);
+                        for i in 0..height {
+                            out.set(
+                                row + i,
+                                out.get(row + i) + entry(j, values[source(i)]) * weight,
+                            );
+                        }
+                    }
+                }
             }
-        }
-        BlockLayout::ColumnMajor => {
-            let weights = &weights[row..row + block.nrows()];
-            for (j, values) in block.values().chunks_exact(block.nrows()).enumerate() {
-                let j = col + j;
-                let c = F::from(centers[j]).expect("center must convert to the matrix scalar");
-                let s = F::from(scales[j]).expect("scale must convert to the matrix scalar");
-                assert_eq!(values.len(), weights.len());
-                let sum = ordered_sum(values.len(), out.get(j), |i| {
-                    ((values[i] - c) / s) * weights[i]
-                });
-                out.set(j, sum);
+            BlockLayout::RowMajor => {
+                let width = block.ncols();
+                for i in 0..height {
+                    let start = source(i) * width;
+                    let values = &block.values()[start..start + width];
+                    if transpose {
+                        let weight = x.get(row + i);
+                        for (j, &v) in values.iter().enumerate() {
+                            let j = col + j;
+                            out.set(j, out.get(j) + entry(j, v) * weight);
+                        }
+                    } else {
+                        let sum = if let (Some(weights), Some(c), Some(s)) =
+                            (x.contiguous_values(), centers, scales)
+                        {
+                            let range = col..col + width;
+                            let weights = &weights[range.clone()];
+                            let c = &c[range.clone()];
+                            let s = &s[range];
+                            ordered_sum(width, out.get(row + i), |j| {
+                                let center = F::from(c[j])
+                                    .expect("center must convert to the matrix scalar");
+                                let scale =
+                                    F::from(s[j]).expect("scale must convert to the matrix scalar");
+                                ((values[j] - center) / scale) * weights[j]
+                            })
+                        } else {
+                            values
+                                .iter()
+                                .enumerate()
+                                .fold(out.get(row + i), |acc, (j, &v)| {
+                                    acc + entry(col + j, v) * x.get(col + j)
+                                })
+                        };
+                        out.set(row + i, sum);
+                    }
+                }
             }
         }
     }

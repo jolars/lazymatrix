@@ -856,12 +856,12 @@ pub use traits::{
     DotSlice, ElemDivAssign, IndexedRowSource, L2Norm, LogicalColumn, MatMat, MatMatInto,
     MatTransposeMat, MatTransposeMatInto, MatTransposeVec, MatTransposeVecInto,
     MatTransposeVecScaledInto, MatVec, MatVecInto, MatVecScaledInto, MaterializeDense,
-    MatrixErrorType, MatrixOwned, MatrixRead, MatrixShape, MatrixTraversal, MatrixWrite, RawColumn,
-    RawColumns, ReadBlock, RectangularProducts, RowNormalizationKernel, RowStats, Scalar,
-    ScaleAssign, ScaledAddAssign, ScaledSubSlice, SparseColumns, SparseRows, SubScalarAssign,
-    SubmatrixKernel, SumEntries, TraversalLayout, VectorOwned, VectorView, VectorViewMut,
-    WeightedColumnSumsInto, WeightedColumnSumsKernel, WeightedGramInto, WeightedGramKernel,
-    dense_for_each_entry,
+    MatrixErrorType, MatrixOwned, MatrixRead, MatrixShape, MatrixTraversal, MatrixWrite,
+    ProductBlockVisitor, RawColumn, RawColumns, ReadBlock, RectangularProducts,
+    RowNormalizationKernel, RowStats, Scalar, ScaleAssign, ScaledAddAssign, ScaledSubSlice,
+    SparseColumns, SparseRows, SubScalarAssign, SubmatrixKernel, SumEntries, TraversalLayout,
+    VectorOwned, VectorView, VectorViewMut, WeightedColumnSumsInto, WeightedColumnSumsKernel,
+    WeightedGramInto, WeightedGramKernel, dense_for_each_entry,
 };
 pub use transpose::Transpose;
 pub use weighted_columns::WeightedColumnWorkspace;

@@ -272,6 +272,18 @@ impl<M: ReadBlock<F> + ?Sized, F: Scalar> ReadBlock<F> for WithExecution<M> {
         self.inner.native_column_stats()
     }
 
+    fn visit_product_block(
+        &self,
+        rows: Range<usize>,
+        columns: Range<usize>,
+        buffer: &mut [F],
+        visit: &mut crate::ProductBlockVisitor<'_, F>,
+    ) -> Result<(), Self::Error> {
+        with_serial_scope(&self.execution, || {
+            self.inner.visit_product_block(rows, columns, buffer, visit)
+        })
+    }
+
     fn read_block<'buf>(
         &self,
         rows: Range<usize>,
