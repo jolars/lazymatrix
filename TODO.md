@@ -30,10 +30,11 @@ in shrinkage.
 - [x] Expose optional `ReadBlock::block_access` hints for packed files and
   regular Zarr grids. Describe efficient scans and expensive selections.
   Verify chunk reads and the outer shard shape.
-- [ ] Benchmark full scans and individual column reads separately. Vary block
-  shape and storage order and track bytes read and peak memory. Start with
-  single-column `ReadBlock` requests in shrinkage. Generalize fallible column
-  access only where those requests fall short. Keep `RawColumns` free of I/O.
+- [x] Benchmark full scans and single-column `ReadBlock` requests in
+  Shrinkage's `benches/buffered_reads.rs`. Compare block shapes, storage
+  orders, bytes read, and peak memory. Existing rectangular reads support
+  both direct columns and gathering from full rows. Keep `RawColumns` free
+  of I/O.
 - [ ] Decode `f32` storage into `f64` computation buffers with bounded workspace.
   Extend to integer storage with explicit handling of encoded and missing
   values. Test both byte orders and partial blocks.
