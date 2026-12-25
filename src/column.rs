@@ -228,8 +228,8 @@ impl<C: RawColumn<F>, F: Scalar> LazyColumn<C, F> {
 
     /// Dot product of the logical normalized column with a dense vector.
     ///
-    /// Computing the vector sum takes O(n) time, after which the stored-entry
-    /// dot product takes O(nnz). Centered dense columns skip the vector sum
+    /// Centered sparse columns need an O(n) vector sum in addition to the
+    /// O(nnz) stored-entry product. Dense columns skip the vector sum
     /// and subtract the center before accumulating. They scale the result
     /// after summation. Use [`Self::dot_with_sum`] when the vector sum is
     /// already available.
@@ -246,7 +246,7 @@ impl<C: RawColumn<F>, F: Scalar> LazyColumn<C, F> {
     ///
     /// `vector_sum` must equal `vector.iter().sum()`. Supplying the cached sum
     /// keeps this operation O(nnz), which is useful when repeatedly taking
-    /// column products with the same vector. Centered dense columns ignore it.
+    /// column products with the same vector. Uncentered and dense columns ignore it.
     ///
     /// # Panics
     ///
@@ -274,10 +274,7 @@ impl<C: RawColumn<F>, F: Scalar> LazyColumn<C, F> {
                     self.simd,
                 ) / self.scale;
             }
-            let sum = vector_sum();
-            return (crate::dense_kernels::dot_with_dispatch(column, vector, self.simd)
-                - self.center * sum)
-                / self.scale;
+            return crate::dense_kernels::dot_with_dispatch(column, vector, self.simd) / self.scale;
         }
         if let (Some((values, rows)), Some(vector)) =
             (self.raw.indexed_values(), vector.contiguous_values())
@@ -287,10 +284,7 @@ impl<C: RawColumn<F>, F: Scalar> LazyColumn<C, F> {
                     (values[i] - self.center) * v
                 }) / self.scale;
             }
-            let sum = vector_sum();
-            return (crate::dense_kernels::indexed_dot(rows, values, vector, self.simd)
-                - self.center * sum)
-                / self.scale;
+            return crate::dense_kernels::indexed_dot(rows, values, vector, self.simd) / self.scale;
         }
         if self.centers_entries_directly() {
             let mut dot = F::zero();
@@ -299,7 +293,11 @@ impl<C: RawColumn<F>, F: Scalar> LazyColumn<C, F> {
             });
             return dot / self.scale;
         }
-        let vector_sum = vector_sum();
+        let vector_sum = if self.center == F::zero() {
+            F::zero()
+        } else {
+            vector_sum()
+        };
         let mut raw_dot = F::zero();
         self.raw
             .for_each_stored(|row, value| raw_dot = raw_dot + value * vector.get(row));
@@ -309,8 +307,8 @@ impl<C: RawColumn<F>, F: Scalar> LazyColumn<C, F> {
     /// Weighted dot product of the logical normalized column with a dense
     /// vector, `sum_i weights[i] * self[i] * vector[i]`.
     ///
-    /// Computing the weighted vector sum takes O(n) time, after which the
-    /// stored-entry product takes O(nnz). Centered dense columns skip this sum
+    /// Centered sparse columns need an O(n) weighted vector sum in addition
+    /// to the O(nnz) stored-entry product. Dense columns skip this sum
     /// and subtract the center before accumulating. They scale the result
     /// after summation. Use [`Self::weighted_dot_with_sum`] when
     /// `sum_i weights[i] * vector[i]` is already available.
@@ -342,7 +340,7 @@ impl<C: RawColumn<F>, F: Scalar> LazyColumn<C, F> {
     /// `weighted_vector_sum` must equal
     /// `sum_i weights[i] * vector[i]`. Supplying it keeps this operation
     /// O(nnz), which is useful for repeatedly computing weighted correlations
-    /// against different columns. Centered dense columns ignore it.
+    /// against different columns. Uncentered and dense columns ignore it.
     ///
     /// # Panics
     ///
@@ -390,15 +388,13 @@ impl<C: RawColumn<F>, F: Scalar> LazyColumn<C, F> {
                     self.simd,
                 ) / self.scale;
             }
-            let sum = weighted_vector_sum();
-            return (crate::dense_kernels::weighted_dot_with_dispatch::<F, false>(
+            return crate::dense_kernels::weighted_dot_with_dispatch::<F, false>(
                 column,
                 weights,
                 vector,
                 F::zero(),
                 self.simd,
-            ) - self.center * sum)
-                / self.scale;
+            ) / self.scale;
         }
         if self.centers_entries_directly() {
             let mut dot = F::zero();
@@ -407,7 +403,11 @@ impl<C: RawColumn<F>, F: Scalar> LazyColumn<C, F> {
             });
             return dot / self.scale;
         }
-        let weighted_vector_sum = weighted_vector_sum();
+        let weighted_vector_sum = if self.center == F::zero() {
+            F::zero()
+        } else {
+            weighted_vector_sum()
+        };
         let mut raw_weighted_dot = F::zero();
         self.raw.for_each_stored(|row, value| {
             raw_weighted_dot = raw_weighted_dot + value * weights.get(row) * vector.get(row);

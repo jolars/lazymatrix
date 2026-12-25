@@ -757,3 +757,28 @@ fn forward_batch_validates_before_io_and_overwrites_after_failure() {
     matrix.matmat_into(&rhs, &mut out).unwrap();
     assert_eq!(out.values, [1., 2., 4., 5., 7., 8.]);
 }
+
+#[test]
+fn selected_rows_keep_execution_restrictions() {
+    use lazymatrix::{Execution, SelectedRows, Simd};
+    let source = reader().with_execution(Execution::serial().with_simd(Simd::Portable));
+    let selected = SelectedRows::new(&source, &[2, 0]);
+    assert!(selected.execution_policy().is_serial());
+    assert_eq!(selected.execution_policy().simd(), Simd::Portable);
+}
+
+#[test]
+fn additive_batch_accumulates_from_each_output_entry() {
+    let large = 2_f64.powi(53);
+    let source = Reader::new([2, 2], vec![large, 1., large, -1.]);
+    let matrix = BufferedMatrix::new(&source, [2, 1]);
+    let rhs = DenseBlock::new(&[1., -1., 1., 2.], 2, 2);
+    let mut out = common::MaterializeOutput {
+        rows: 2,
+        columns: 2,
+        values: vec![-large, large, -large, large],
+    };
+    matrix.matmat_add_into(&rhs, &mut out).unwrap();
+    assert_eq!(out.values, [1., 2., -1., -2.]);
+    assert_eq!(source.reads.get(), 2);
+}

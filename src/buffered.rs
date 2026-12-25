@@ -416,12 +416,32 @@ impl<M: ReadBlock<F>, F: Scalar, B: AsMut<[F]>> BufferedMatrix<M, F, B> {
         Ok(())
     }
 
+    /// Add the raw product `self * rhs` to an initialized output matrix.
+    ///
+    /// Each entry starts from its existing value and accumulates terms in
+    /// column order. All right-hand sides share one scan. This lets callers
+    /// include an offset before summing terms that may cancel it.
+    ///
+    /// # Errors
+    /// Returns the first read error. The output may be partially updated.
+    ///
+    /// # Panics
+    /// Panics if the matrix dimensions are incompatible.
+    pub fn matmat_add_into<R, O>(&self, rhs: &R, out: &mut O) -> Result<(), M::Error>
+    where
+        R: MatrixRead<F> + ?Sized,
+        O: MatrixRead<F> + MatrixWrite<F> + ?Sized,
+    {
+        self.batch_into(rhs, None, None, out, true)
+    }
+
     fn batch_into<R, O>(
         &self,
         rhs: &R,
         centers: Option<&[F]>,
         scales: Option<&[F]>,
         out: &mut O,
+        add: bool,
     ) -> Result<(), M::Error>
     where
         R: MatrixRead<F> + ?Sized,
@@ -432,7 +452,9 @@ impl<M: ReadBlock<F>, F: Scalar, B: AsMut<[F]>> BufferedMatrix<M, F, B> {
         if rhs.ncols() == 0 {
             return Ok(());
         }
-        crate::matmat::zero(out);
+        if !add {
+            crate::matmat::zero(out);
+        }
         self.visit_products(0..self.ncols(), |row, col, block, n, indices| {
             for k in 0..rhs.ncols() {
                 let product = Product {
@@ -521,7 +543,7 @@ impl<M: ReadBlock<F>, F: Scalar, B: AsMut<[F]>> MatMatInto<F> for BufferedMatrix
         R: MatrixRead<F> + ?Sized,
         O: MatrixRead<F> + MatrixWrite<F> + ?Sized,
     {
-        self.batch_into(rhs, None, None, out)
+        self.batch_into(rhs, None, None, out, false)
     }
 
     fn matmat_normalized_into<R, O>(
@@ -561,7 +583,7 @@ impl<M: ReadBlock<F>, F: Scalar, B: AsMut<[F]>> MatMatInto<F> for BufferedMatrix
             return crate::matmat::normalized(self, rhs, centers, scales, out, execution);
         }
         crate::execution::with_serial_scope(execution, || {
-            self.batch_into(rhs, centers, scales, out)
+            self.batch_into(rhs, centers, scales, out, false)
         })
     }
 }

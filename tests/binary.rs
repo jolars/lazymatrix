@@ -851,3 +851,36 @@ fn indexed_mapped_columns_match_gathered_arithmetic() {
         }
     }
 }
+
+#[cfg(feature = "mmap")]
+#[test]
+fn uncentered_mapped_dots_ignore_overflowing_vector_sums() {
+    use lazymatrix::SelectedRows;
+    let mut file = NamedTempFile::new().unwrap();
+    file.write_all(&[0; 16]).unwrap();
+    let reader = BinaryMatrix::<f64>::open_with_options(
+        file.path(),
+        [2, 1],
+        ColumnMajor,
+        ByteOrder::Native,
+        0,
+    )
+    .unwrap();
+    // SAFETY: this private fixture stays unchanged while mapped.
+    let mapped = unsafe { reader.into_mapped().unwrap() };
+    let selected = SelectedRows::new(&mapped, &[1, 0]);
+    let matrix =
+        LazyMatrix::from_column_parts(BufferedMatrix::new(&selected, [1, 1]), None, Some(vec![2.]));
+    let x = vec![f64::MAX; 2];
+    let expected = matrix.mat_transpose_vec(&x).unwrap()[0];
+    assert_eq!(expected, 0.);
+    for raw in [
+        selected.borrow_column(0).unwrap(),
+        mapped.borrow_column(0).unwrap(),
+    ] {
+        let column = matrix.normalize_column(0, raw);
+        assert_eq!(column.dot(&x), expected);
+        assert_eq!(column.dot_with_sum(&x, f64::INFINITY), expected);
+        assert_eq!(column.weighted_dot(&x, &vec![1.; 2]), expected);
+    }
+}

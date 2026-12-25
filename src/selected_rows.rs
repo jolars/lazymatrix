@@ -192,6 +192,9 @@ impl<'a, M: ReadBlock<F>, F: Scalar> SelectedRows<'a, M, F> {
 }
 
 impl<M: MatrixShape, F> MatrixShape for SelectedRows<'_, M, F> {
+    fn execution_policy(&self) -> crate::Execution {
+        self.reader.execution_policy()
+    }
     fn nrows(&self) -> usize {
         self.indices.len()
     }
