@@ -284,6 +284,38 @@ impl<M: ReadBlock<F>, F: Scalar, B: AsMut<[F]>> BufferedMatrix<M, F, B> {
     where
         F: 'a,
     {
+        self.mat_transpose_vec_pair_range(params, 0..self.ncols(), [x, y], [u, v], columns)
+    }
+
+    /// Compute paired transpose products for a contiguous range of columns.
+    ///
+    /// Normalization parameters and supplied column indices refer to the full
+    /// matrix. Each output has length `range.len()` and starts at `range.start`.
+    /// As in [`Self::mat_transpose_vec_pair_with_columns`], supply raw columns
+    /// in strictly increasing order. Pass an empty iterator to read every
+    /// column in the range from storage.
+    ///
+    /// # Errors
+    /// Returns the first block read error. Both outputs may be partially written.
+    ///
+    /// # Panics
+    /// Panics on dimension mismatches, an invalid range, or supplied indices
+    /// outside the range or out of order.
+    pub fn mat_transpose_vec_pair_range<'a, S: AsRef<[F]>>(
+        &self,
+        params: &crate::ColumnNormalizationParams<F, S>,
+        range: Range<usize>,
+        [x, y]: [&[F]; 2],
+        [u, v]: [&mut [F]; 2],
+        columns: impl IntoIterator<Item = (usize, crate::BlockColumn<'a, F>)>,
+    ) -> Result<(), M::Error>
+    where
+        F: 'a,
+    {
+        assert!(
+            range.start <= range.end && range.end <= self.ncols(),
+            "invalid column range"
+        );
         assert_eq!(
             params.ncols(),
             self.ncols(),
@@ -296,13 +328,13 @@ impl<M: ReadBlock<F>, F: Scalar, B: AsMut<[F]>> BufferedMatrix<M, F, B> {
         );
         assert_eq!(
             [u.len(), v.len()],
-            [self.ncols(); 2],
+            [range.len(); 2],
             "product output dimension mismatch"
         );
         u.fill(F::zero());
         v.fill(F::zero());
-        let centers = params.centers();
-        let scales = params.scales();
+        let centers = params.centers().map(|c| &c[range.clone()]);
+        let scales = params.scales().map(|s| &s[range.clone()]);
         let entry = |raw: F, j: usize| match centers {
             Some(c) => {
                 let centered = raw - c[j];
@@ -310,6 +342,7 @@ impl<M: ReadBlock<F>, F: Scalar, B: AsMut<[F]>> BufferedMatrix<M, F, B> {
             }
             None => raw,
         };
+        let offset = range.start;
         let scan = |range: Range<usize>, u: &mut [F], v: &mut [F]| {
             self.visit_products(range, |row, col, block, n, indices| {
                 if n == 0 {
@@ -321,7 +354,7 @@ impl<M: ReadBlock<F>, F: Scalar, B: AsMut<[F]>> BufferedMatrix<M, F, B> {
                 match block.layout() {
                     BlockLayout::ColumnMajor => {
                         for (j, values) in block.values().chunks_exact(block.nrows()).enumerate() {
-                            let j = col + j;
+                            let j = col + j - offset;
                             [u[j], v[j]] = paired_column(
                                 values,
                                 indices.map(|ids| (ids, ids[0])),
@@ -339,7 +372,7 @@ impl<M: ReadBlock<F>, F: Scalar, B: AsMut<[F]>> BufferedMatrix<M, F, B> {
                                 .iter()
                                 .enumerate()
                             {
-                                let j = col + j;
+                                let j = col + j - offset;
                                 let z = entry(raw, j);
                                 u[j] = u[j] + z * x[i];
                                 v[j] = v[j] + z * y[i];
@@ -349,13 +382,12 @@ impl<M: ReadBlock<F>, F: Scalar, B: AsMut<[F]>> BufferedMatrix<M, F, B> {
                 }
             })
         };
-        let mut first = 0;
+        let mut first = offset;
         for (j, column) in columns {
-            assert!(
-                j >= first && j < self.ncols(),
-                "invalid supplied column index"
-            );
+            assert!(j >= first && j < range.end, "invalid supplied column index");
             scan(first..j, u, v)?;
+            first = j + 1;
+            let j = j - offset;
             assert_eq!(column.len(), x.len(), "invalid column length");
             let (values, rows) = match column.indexed_values() {
                 Some((values, ids)) => (values, Some((ids, 0))),
@@ -369,9 +401,8 @@ impl<M: ReadBlock<F>, F: Scalar, B: AsMut<[F]>> BufferedMatrix<M, F, B> {
                 centers.map(|c| c[j]),
                 scales.map(|s| s[j]),
             );
-            first = j + 1;
         }
-        scan(first..self.ncols(), u, v)?;
+        scan(first..range.end, u, v)?;
         // Match single products: without centering, divide only after
         // accumulating the full raw dot and only after all reads succeed.
         if centers.is_none() {

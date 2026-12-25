@@ -520,7 +520,8 @@ fn supplied_columns_skip_only_their_own_reads_and_preserve_both_sums() {
         (3, BlockColumn::new(&[4., 9., 14.])),
     ];
     for centers in [None, Some(vec![1., 2., 3., 4., 5.])] {
-        let params = ColumnNormalizationParams::from_parts(5, centers, Some(vec![-3.; 5]));
+        let params =
+            ColumnNormalizationParams::from_parts(5, centers, Some(vec![-3., 1., 2., 4., 5.]));
         let (mut u, mut v) = ([0.; 5], [0.; 5]);
         source.cells.set(0);
         matrix
@@ -531,6 +532,20 @@ fn supplied_columns_skip_only_their_own_reads_and_preserve_both_sums() {
         matrix
             .mat_transpose_vec_pair_into(&params, [&x, &y], [&mut a, &mut b])
             .unwrap();
+        assert_eq!((u, v), (a, b));
+        u[1..4].fill(f64::NAN);
+        v[1..4].fill(f64::NAN);
+        source.cells.set(0);
+        matrix
+            .mat_transpose_vec_pair_range(
+                &params,
+                1..4,
+                [&x, &y],
+                [&mut u[1..4], &mut v[1..4]],
+                columns,
+            )
+            .unwrap();
+        assert_eq!(source.cells.get(), 3);
         assert_eq!((u, v), (a, b));
     }
 }
