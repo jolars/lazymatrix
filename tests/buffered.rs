@@ -668,3 +668,77 @@ fn update_prefetch_respects_selected_rows() {
     assert!(raw.affine_add_to_checked(2., 0., &mut output));
     assert_eq!(output, [15., 3., 15.]);
 }
+
+#[test]
+fn forward_batch_reads_each_selected_block_once_and_matches_vector_order() {
+    use lazymatrix::{MatMatInto, MatVec, SelectedRows};
+    let mut source = reader();
+    for x in &mut source.values {
+        *x += 1e15;
+    }
+    let indices = [0, 2, 1, 1, 2];
+    let matrix = BufferedMatrix::new(
+        SelectedRows::new(&source, &indices).with_read_ahead(6),
+        [3, 2],
+    );
+    let rhs = DenseBlock::new(&[1., -2., 3., 1., -1., 0.5], 3, 2);
+    let mut output = common::MaterializeOutput {
+        rows: indices.len(),
+        columns: 2,
+        values: vec![f64::NAN; indices.len() * 2],
+    };
+    for centers in [None, Some(vec![1e15; 3])] {
+        for scales in [None, Some(vec![3., -2., 7.])] {
+            let mut expected = Vec::new();
+            source.reads.set(0);
+            for k in 0..2 {
+                let x = (0..3).map(|i| rhs.get(i, k)).collect::<Vec<_>>();
+                expected.push(
+                    matrix
+                        .matvec_normalized(&x, centers.as_deref(), scales.as_deref())
+                        .unwrap(),
+                );
+            }
+            let reads = source.reads.replace(0);
+            output.values.fill(f64::NAN);
+            matrix
+                .matmat_normalized_into(&rhs, centers.as_deref(), scales.as_deref(), &mut output)
+                .unwrap();
+            assert!(reads > 0);
+            assert_eq!(source.reads.get() * 2, reads);
+            for (i, row) in output.values.chunks_exact(2).enumerate() {
+                assert_eq!(row, [expected[0][i], expected[1][i]]);
+            }
+        }
+    }
+}
+
+#[test]
+fn forward_batch_validates_before_io_and_overwrites_after_failure() {
+    use lazymatrix::MatMatInto;
+    let mut source = reader();
+    source.fail_at = Some(2);
+    let matrix = BufferedMatrix::new(&source, [2, 2]);
+    let mut out = common::MaterializeOutput {
+        rows: 3,
+        columns: 0,
+        values: vec![],
+    };
+    matrix
+        .matmat_into(&DenseBlock::new(&[], 3, 0), &mut out)
+        .unwrap();
+    let invalid = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        matrix
+            .matmat_into(&DenseBlock::new(&[], 2, 0), &mut out)
+            .unwrap();
+    }));
+    assert!(invalid.is_err());
+    assert_eq!(source.reads.get(), 0);
+    out.columns = 2;
+    out.values.resize(6, f64::NAN);
+    let rhs = DenseBlock::new(&[1., 0., 0., 1., 0., 0.], 3, 2);
+    assert!(matrix.matmat_into(&rhs, &mut out).is_err());
+    assert_eq!(source.reads.get(), 2);
+    matrix.matmat_into(&rhs, &mut out).unwrap();
+    assert_eq!(out.values, [1., 2., 4., 5., 7., 8.]);
+}

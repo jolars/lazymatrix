@@ -5,9 +5,9 @@ use std::{
 };
 
 use crate::{
-    BlockLayout, DenseBlock, MatTransposeVec, MatTransposeVecInto, MatVec, MatVecInto,
-    MatrixErrorType, MatrixShape, MatrixTraversal, RawColumn, ReadBlock, Scalar, VectorOwned,
-    VectorView, VectorViewMut,
+    BlockLayout, DenseBlock, MatMatInto, MatTransposeVec, MatTransposeVecInto, MatVec, MatVecInto,
+    MatrixErrorType, MatrixRead, MatrixShape, MatrixTraversal, MatrixWrite, RawColumn, ReadBlock,
+    Scalar, VectorOwned, VectorView, VectorViewMut,
 };
 
 // A product block can span a subset of the source rows, while a borrowed
@@ -58,7 +58,9 @@ fn paired_column<F: Scalar>(
 ///
 /// Products and column fitting require only [`ReadBlock`]. Centered products
 /// subtract centers and apply scales before summing each block's contributions
-/// to preserve small differences between large values.
+/// to preserve small differences between large values. [Batched forward
+/// products](MatMatInto) stream the blocks once for all right-hand sides,
+/// using only the caller's output and the existing block buffer.
 ///
 /// Unless the reader supplies [`ReadBlock::native_column_stats`], fitting uses
 /// O(ncols) additional workspace. Means, extrema and uncentered norms take one scan.
@@ -227,11 +229,7 @@ impl<M: ReadBlock<F>, F: Scalar, B: AsMut<[F]>> BufferedMatrix<M, F, B> {
                 row,
                 col,
             };
-            if let Some(ids) = indices {
-                product.accumulate(block, n, |i| ids[i] - ids[0]);
-            } else {
-                product.accumulate(block, n, |i| i);
-            }
+            product.accumulate_selected(block, n, indices);
         })
     }
 
@@ -387,6 +385,39 @@ impl<M: ReadBlock<F>, F: Scalar, B: AsMut<[F]>> BufferedMatrix<M, F, B> {
         Ok(())
     }
 
+    fn batch_into<R, O>(
+        &self,
+        rhs: &R,
+        centers: Option<&[F]>,
+        scales: Option<&[F]>,
+        out: &mut O,
+    ) -> Result<(), M::Error>
+    where
+        R: MatrixRead<F> + ?Sized,
+        O: MatrixRead<F> + MatrixWrite<F> + ?Sized,
+    {
+        crate::matmat::validate(self, rhs, out, false);
+        crate::gram::validate_normalization(self.ncols(), centers, scales);
+        if rhs.ncols() == 0 {
+            return Ok(());
+        }
+        crate::matmat::zero(out);
+        self.visit_products(0..self.ncols(), |row, col, block, n, indices| {
+            for k in 0..rhs.ncols() {
+                let product = Product {
+                    transpose: false,
+                    x: &Response(rhs, k),
+                    out: &mut Response(&mut *out, k),
+                    centers,
+                    scales,
+                    row,
+                    col,
+                };
+                product.accumulate_selected(block, n, indices);
+            }
+        })
+    }
+
     fn visit_products(
         &self,
         range: Range<usize>,
@@ -431,6 +462,76 @@ impl<M: ReadBlock<F>, F: Scalar, B: AsMut<[F]>> BufferedMatrix<M, F, B> {
         };
         assert_eq!(input, expected, "product input dimension mismatch");
         output
+    }
+}
+
+// Adapt a single response without copying strided inputs or outputs.
+// Each response uses the same block arithmetic as a vector product.
+struct Response<M>(M, usize);
+
+impl<F: Scalar, M: MatrixRead<F>> VectorView<F> for Response<M> {
+    fn len(&self) -> usize {
+        self.0.nrows()
+    }
+    fn get(&self, i: usize) -> F {
+        self.0.get(i, self.1)
+    }
+}
+
+impl<F: Scalar, M: MatrixRead<F> + MatrixWrite<F>> VectorViewMut<F> for Response<M> {
+    fn set(&mut self, i: usize, value: F) {
+        self.0.set(i, self.1, value);
+    }
+}
+
+impl<M: ReadBlock<F>, F: Scalar, B: AsMut<[F]>> MatMatInto<F> for BufferedMatrix<M, F, B> {
+    fn matmat_into<R, O>(&self, rhs: &R, out: &mut O) -> Result<(), M::Error>
+    where
+        R: MatrixRead<F> + ?Sized,
+        O: MatrixRead<F> + MatrixWrite<F> + ?Sized,
+    {
+        self.batch_into(rhs, None, None, out)
+    }
+
+    fn matmat_normalized_into<R, O>(
+        &self,
+        rhs: &R,
+        centers: Option<&[F]>,
+        scales: Option<&[F]>,
+        out: &mut O,
+    ) -> Result<(), M::Error>
+    where
+        R: MatrixRead<F> + ?Sized,
+        O: MatrixRead<F> + MatrixWrite<F> + ?Sized,
+    {
+        self.matmat_normalized_with_execution(
+            rhs,
+            centers,
+            scales,
+            out,
+            &crate::Execution::default(),
+        )
+    }
+
+    fn matmat_normalized_with_execution<R, O>(
+        &self,
+        rhs: &R,
+        centers: Option<&[F]>,
+        scales: Option<&[F]>,
+        out: &mut O,
+        execution: &crate::Execution,
+    ) -> Result<(), M::Error>
+    where
+        R: MatrixRead<F> + ?Sized,
+        O: MatrixRead<F> + MatrixWrite<F> + ?Sized,
+    {
+        // Scale-only vector products divide the coefficients before the scan.
+        if centers.is_none() && scales.is_some() {
+            return crate::matmat::normalized(self, rhs, centers, scales, out, execution);
+        }
+        crate::execution::with_serial_scope(execution, || {
+            self.batch_into(rhs, centers, scales, out)
+        })
     }
 }
 
@@ -580,6 +681,22 @@ struct Product<'a, N, X, Y> {
 }
 
 impl<N: Scalar, X, Y> Product<'_, N, X, Y> {
+    fn accumulate_selected<F: Scalar>(
+        self,
+        block: DenseBlock<'_, F>,
+        n: usize,
+        indices: Option<&[usize]>,
+    ) where
+        X: VectorView<F>,
+        Y: VectorViewMut<F>,
+    {
+        if let Some(ids) = indices {
+            self.accumulate(block, n, |i| ids[i] - ids[0]);
+        } else {
+            self.accumulate(block, n, |i| i);
+        }
+    }
+
     // Keep the row mapping static in the inner loops. Center before multiplying
     // and add in logical order, including across source block boundaries.
     fn accumulate<F: Scalar>(
