@@ -1,5 +1,46 @@
 # Changelog
 
+## [0.17.0](https://github.com/jolars/lazymatrix/compare/v0.16.2...v0.17.0) (2026-12-25)
+
+### Breaking changes
+
+- process buffered matrices in native block order ([`2f0316d`](https://github.com/jolars/lazymatrix/commit/2f0316d9bfe9ddd4720559b2b1a32038574d9d17))
+
+### Features
+
+- compute paired transpose products over a column range ([`a740d0c`](https://github.com/jolars/lazymatrix/commit/a740d0c32bb70d20ec0c41ead1a0e145e4daa8ee))
+- stream buffered forward products in a single scan ([`7f3035b`](https://github.com/jolars/lazymatrix/commit/7f3035b574a23a6d717cab2177db219fb41323b5))
+- borrow mapped columns through indexed row selections ([`72eb62d`](https://github.com/jolars/lazymatrix/commit/72eb62d2a96690e985e99392ac0053778a3df0f2))
+- add optional read-only mappings for packed binary matrices ([`2baf601`](https://github.com/jolars/lazymatrix/commit/2baf601277b4a9476500213a76e06088db98a867))
+- apply fitted normalization to a caller-supplied column ([`3c28e5e`](https://github.com/jolars/lazymatrix/commit/3c28e5e456a55715e13cd5bfa5a13d22d8f1bfe1))
+- stream selected rows from block readers ([`191aa8c`](https://github.com/jolars/lazymatrix/commit/191aa8cbf111fa8d79e9770e9c758de649ffef3a))
+- read packed integers exactly into double-precision blocks ([`d94892c`](https://github.com/jolars/lazymatrix/commit/d94892c2d6eea4baeccf4851ccd3be1e0b05e051))
+- decode packed byte matrices through a lookup table ([`002539a`](https://github.com/jolars/lazymatrix/commit/002539a52df1cadd6cccc005101378965ac0cb5e))
+- widen f32 blocks in place for f64 computation ([`f80871f`](https://github.com/jolars/lazymatrix/commit/f80871f1dfe45a57bc5a148718cc19893fe0843e))
+- expose optional block access hints for packed files and Zarr ([`8b7432f`](https://github.com/jolars/lazymatrix/commit/8b7432ff2cdcfb822ba27d82b50722583a94f684))
+- read packed binary matrices in bounded blocks ([`e755059`](https://github.com/jolars/lazymatrix/commit/e75505912d5dc00cc335bd7b25638d5166319dba))
+- stream column statistics over buffered reads ([`c0b9672`](https://github.com/jolars/lazymatrix/commit/c0b967249f0e950724e90d84aeeaa07f586bc36b))
+- add buffered matrix products over block readers ([`6da05ab`](https://github.com/jolars/lazymatrix/commit/6da05abd3cb4854c07b7e7684274e6fa7238d5d9))
+
+### Bug Fixes
+
+- preserve nonfinite sparse products and skip empty block visits ([`36bd655`](https://github.com/jolars/lazymatrix/commit/36bd655d2cccb7068de3d9b255c4081816997f20))
+- preserve execution policy and numerical order in buffered products ([`ce25060`](https://github.com/jolars/lazymatrix/commit/ce25060127fb6a31e7a8820a62e508811242513f))
+- restrict full Zarr scans to chunks inside the array bounds ([`0f6699a`](https://github.com/jolars/lazymatrix/commit/0f6699a261f089a689656d31327eb3663ccbaa1e))
+- center buffered entries before summing products ([`3598fa4`](https://github.com/jolars/lazymatrix/commit/3598fa4a1c884448f8bb34935b58348a389807b1))
+
+### Performance Improvements
+
+- prefetch a following column during checked block updates ([`fdaacfd`](https://github.com/jolars/lazymatrix/commit/fdaacfd8db66814fe20f736c21a6c9d4529e3673))
+- reuse supplied columns in paired transpose products ([`c6f8075`](https://github.com/jolars/lazymatrix/commit/c6f80753136a2e3f6989be09e60bc7f24a1ebd4b))
+- locate sorted row spans with binary search ([`9d31c56`](https://github.com/jolars/lazymatrix/commit/9d31c56cab7278f0d2f0a1d3e804e56a69cc4275))
+- use positioned reads for Unix binary matrices ([`7ffac0d`](https://github.com/jolars/lazymatrix/commit/7ffac0dc5befd92f52b7647d1f5509bd6ae68927))
+- borrow indexed columns for paired transpose products ([`74acd80`](https://github.com/jolars/lazymatrix/commit/74acd804805f784f04fa0c6e522b9fd9e5c3d2b0))
+- share buffered scans across two transpose products ([`ebfd926`](https://github.com/jolars/lazymatrix/commit/ebfd92600bac82f6464d7751b3ce3cee73ab04f7))
+- apply buffered products directly to selected rows ([`0b0d527`](https://github.com/jolars/lazymatrix/commit/0b0d5279b0669a7a560544591ac1640a56d2cb1d))
+- process buffered matrices in native block order ([`2f0316d`](https://github.com/jolars/lazymatrix/commit/2f0316d9bfe9ddd4720559b2b1a32038574d9d17))
+- vectorize centered block products and streamline binary reads ([`51c490d`](https://github.com/jolars/lazymatrix/commit/51c490d7cbc6efe3f3bc6a106b6763ed4b7e3a61))
+
 ## [0.16.2](https://github.com/jolars/lazymatrix/compare/v0.16.1...v0.16.2) (2026-12-23)
 
 ### Performance Improvements

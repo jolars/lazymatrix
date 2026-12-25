@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.10.0](https://github.com/jolars/lazymatrix/compare/python-v0.9.2...python-v0.10.0) (2026-12-25)
+
+### Dependencies
+
+- updated lazymatrix to v0.17.0
+
 ## [0.9.2](https://github.com/jolars/lazymatrix/compare/python-v0.9.1...python-v0.9.2) (2026-12-23)
 
 ### Dependencies
