@@ -10,9 +10,11 @@
 
 Keep the adapter and binary reader usable with Rust 1.84 and no optional
 dependencies. Keep solver state, validation policies, and active-column caches
-in shrinkage.
+in Shrinkage.
 
-- [x] Generalize shrinkage's `BufferedDesign` into `BufferedMatrix` over
+### Implemented and measured
+
+- [x] Generalize Shrinkage's `BufferedDesign` into `BufferedMatrix` over
   `ReadBlock`. Support owned and caller-provided buffers, fallible block scans,
   forward and transpose products, and forwarding of existing column statistics.
 - [x] Add rectangular `MatrixTraversal` and streaming `ColumnStats` for readers
@@ -22,7 +24,7 @@ in shrinkage.
 - [x] Add a standard-library `BinaryMatrix` reader for row-major and column-major
   files. Support `f32`, `f64`, byte offsets, and explicit endianness. Check
   offset arithmetic, truncated files, and partial reads.
-- [x] Prototype `BufferedMatrix` in shrinkage's experimental adapter. Compare
+- [x] Prototype `BufferedMatrix` in Shrinkage's experimental adapter. Compare
   file-backed and in-memory fits and verify the R build on Rust 1.84.
 - [x] Preserve packed row-major and column-major order through block reads,
   traversal, fitting, and products. Support direct reads of complete columns
@@ -46,6 +48,27 @@ in shrinkage.
 - [x] Benchmark [read-only mapping against buffered reads](benches/binary_mmap.md)
   for full scans and repeated column access. Require an immutable file for
   the mapping lifetime and copy blocks into caller-provided storage.
+- [x] Borrow compatible mapped columns through indexed row selections and
+  apply fitted normalization to supplied raw columns. Keep ordinary file reads
+  fallible and separate from borrowing.
+- [x] Use positioned reads on Unix so concurrent readers can share a binary
+  file without sharing a seek position.
+- [x] Stream multiple right-hand sides in one forward scan with `MatMatInto`.
+  Compute two transpose products in one scan, reusing supplied columns and
+  reading only the gaps. Support disjoint column ranges so callers can
+  schedule independent scans with private buffers. See the [buffered product
+  tests](tests/buffered.rs) and [binary reader tests](tests/binary.rs).
+
+### Release
+
+- [ ] Review the buffered API and verify the packaged crate with Shrinkage
+  on Rust 1.84 without optional storage dependencies. Check the optional
+  `mmap` feature separately.
+- [ ] Publish the LazyMatrix release containing the buffered APIs before
+  Shrinkage switches from its local Cargo override to the registry.
+
+### Future storage backends
+
 - [ ] Evaluate an optional dense HDF5 reader and fallible sparse column and row
   reads for CSC and CSR datasets in HDF5 and Zarr. Preserve sparsity and
   coalesce duplicates before normalization.
