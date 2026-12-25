@@ -782,3 +782,57 @@ fn additive_batch_accumulates_from_each_output_entry() {
     assert_eq!(out.values, [1., 2., -1., -2.]);
     assert_eq!(source.reads.get(), 2);
 }
+
+#[test]
+fn product_visitors_can_emit_empty_column_major_blocks() {
+    use lazymatrix::{BlockLayout, MatMatInto, ProductBlockVisitor};
+    struct EmptyFirst;
+    impl MatrixShape for EmptyFirst {
+        fn nrows(&self) -> usize {
+            2
+        }
+        fn ncols(&self) -> usize {
+            1
+        }
+    }
+    impl MatrixErrorType for EmptyFirst {
+        type Error = io::Error;
+    }
+    impl ReadBlock<f64> for EmptyFirst {
+        fn read_block<'a>(
+            &self,
+            rows: Range<usize>,
+            _: Range<usize>,
+            buffer: &'a mut [f64],
+        ) -> io::Result<DenseBlock<'a, f64>> {
+            buffer[..rows.len()].fill(3.);
+            Ok(DenseBlock::new(&buffer[..rows.len()], rows.len(), 1))
+        }
+        fn visit_product_block(
+            &self,
+            rows: Range<usize>,
+            cols: Range<usize>,
+            buffer: &mut [f64],
+            visit: &mut ProductBlockVisitor<'_, f64>,
+        ) -> io::Result<()> {
+            visit(
+                DenseBlock::with_layout(&[], 0, 1, BlockLayout::ColumnMajor),
+                None,
+            );
+            visit(self.read_block(rows, cols, buffer)?, None);
+            Ok(())
+        }
+    }
+    let matrix = BufferedMatrix::new(EmptyFirst, [2, 1]);
+    assert_eq!(matrix.matvec(&vec![2.]).unwrap(), [6., 6.]);
+    assert_eq!(matrix.mat_transpose_vec(&vec![1., 2.]).unwrap(), [9.]);
+    let mut out = common::MaterializeOutput {
+        rows: 2,
+        columns: 2,
+        values: vec![0.; 4],
+    };
+    matrix
+        .matmat_into(&DenseBlock::new(&[1., 2.], 1, 2), &mut out)
+        .unwrap();
+    assert_eq!(out.values, [3., 6., 3., 6.]);
+}

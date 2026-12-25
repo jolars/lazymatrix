@@ -226,9 +226,33 @@ impl<C: RawColumn<F>, F: Scalar> LazyColumn<C, F> {
         centered_norm_squared / (self.scale * self.scale)
     }
 
+    fn dot_correction(&self, sum: impl FnOnce() -> F, nonfinite: impl Fn(usize) -> bool) -> F {
+        if self.center != F::zero() {
+            self.center * sum()
+        } else if !self.raw.is_dense() && !sum().is_finite() && self.nonfinite_at_gap(nonfinite) {
+            F::nan()
+        } else {
+            F::zero()
+        }
+    }
+
+    // A nonfinite sum can come from finite inputs overflowing. Only an
+    // actual nonfinite operand at an implicit zero contributes 0 * NaN/Inf.
+    // Stored rows can be unordered or repeated, so count each one only once.
+    #[cold]
+    fn nonfinite_at_gap(&self, nonfinite: impl Fn(usize) -> bool) -> bool {
+        let mut stored = std::collections::HashSet::new();
+        self.raw.for_each_stored(|row, _| {
+            if nonfinite(row) {
+                stored.insert(row);
+            }
+        });
+        (0..self.len()).any(|row| nonfinite(row) && !stored.contains(&row))
+    }
+
     /// Dot product of the logical normalized column with a dense vector.
     ///
-    /// Centered sparse columns need an O(n) vector sum in addition to the
+    /// Sparse columns need an O(n) vector sum in addition to the
     /// O(nnz) stored-entry product. Dense columns skip the vector sum
     /// and subtract the center before accumulating. They scale the result
     /// after summation. Use [`Self::dot_with_sum`] when the vector sum is
@@ -245,8 +269,9 @@ impl<C: RawColumn<F>, F: Scalar> LazyColumn<C, F> {
     /// Dot product using a precomputed sum of the dense vector.
     ///
     /// `vector_sum` must equal `vector.iter().sum()`. Supplying the cached sum
-    /// keeps this operation O(nnz), which is useful when repeatedly taking
-    /// column products with the same vector. Uncentered and dense columns ignore it.
+    /// keeps this operation O(nnz) for finite sums. Dense columns ignore it.
+    /// For an uncentered sparse column, a nonfinite sum triggers an O(n + nnz)
+    /// check for nonfinite operands at implicit zeros.
     ///
     /// # Panics
     ///
@@ -293,21 +318,17 @@ impl<C: RawColumn<F>, F: Scalar> LazyColumn<C, F> {
             });
             return dot / self.scale;
         }
-        let vector_sum = if self.center == F::zero() {
-            F::zero()
-        } else {
-            vector_sum()
-        };
+        let correction = self.dot_correction(vector_sum, |row| !vector.get(row).is_finite());
         let mut raw_dot = F::zero();
         self.raw
             .for_each_stored(|row, value| raw_dot = raw_dot + value * vector.get(row));
-        (raw_dot - self.center * vector_sum) / self.scale
+        (raw_dot - correction) / self.scale
     }
 
     /// Weighted dot product of the logical normalized column with a dense
     /// vector, `sum_i weights[i] * self[i] * vector[i]`.
     ///
-    /// Centered sparse columns need an O(n) weighted vector sum in addition
+    /// Sparse columns need an O(n) weighted vector sum in addition
     /// to the O(nnz) stored-entry product. Dense columns skip this sum
     /// and subtract the center before accumulating. They scale the result
     /// after summation. Use [`Self::weighted_dot_with_sum`] when
@@ -338,9 +359,10 @@ impl<C: RawColumn<F>, F: Scalar> LazyColumn<C, F> {
     /// Weighted dot product using a precomputed weighted vector sum.
     ///
     /// `weighted_vector_sum` must equal
-    /// `sum_i weights[i] * vector[i]`. Supplying it keeps this operation
-    /// O(nnz), which is useful for repeatedly computing weighted correlations
-    /// against different columns. Uncentered and dense columns ignore it.
+    /// `sum_i weights[i] * vector[i]`. Supplying a finite sum keeps this
+    /// operation O(nnz). Dense columns ignore it. For an uncentered sparse
+    /// column, a nonfinite sum triggers an O(n + nnz) check for nonfinite
+    /// operands at implicit zeros.
     ///
     /// # Panics
     ///
@@ -403,16 +425,14 @@ impl<C: RawColumn<F>, F: Scalar> LazyColumn<C, F> {
             });
             return dot / self.scale;
         }
-        let weighted_vector_sum = if self.center == F::zero() {
-            F::zero()
-        } else {
-            weighted_vector_sum()
-        };
+        let correction = self.dot_correction(weighted_vector_sum, |row| {
+            !vector.get(row).is_finite() || !weights.get(row).is_finite()
+        });
         let mut raw_weighted_dot = F::zero();
         self.raw.for_each_stored(|row, value| {
             raw_weighted_dot = raw_weighted_dot + value * weights.get(row) * vector.get(row);
         });
-        (raw_weighted_dot - self.center * weighted_vector_sum) / self.scale
+        (raw_weighted_dot - correction) / self.scale
     }
 
     /// Weighted squared Euclidean norm of the logical normalized column,

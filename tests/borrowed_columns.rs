@@ -751,3 +751,29 @@ fn logical_column_bounds_and_dimensions_panic_even_for_identity_parameters() {
         });
     }
 }
+
+#[test]
+fn uncentered_sparse_dots_distinguish_nonfinite_gaps_from_finite_overflow() {
+    let matrix = Csc {
+        nrows: 3,
+        offsets: &[0, 2],
+        rows: &[0, 0],
+        values: &[0.25, 0.75],
+        scans: Cell::new(0),
+    };
+    let design = LazyMatrix::from_column_parts(matrix, None, None);
+    let col = design.column(0);
+    let ones = vec![1.; 3];
+    for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let v = vec![1., value, 1.];
+        assert!(col.dot(&v).is_nan());
+        assert!(col.dot_with_sum(&v, value).is_nan());
+        assert!(col.weighted_dot(&ones, &v).is_nan());
+        assert!(col.weighted_dot_with_sum(&v, &ones, value).is_nan());
+    }
+    let v = vec![1., f64::MAX, f64::MAX];
+    assert_eq!(col.dot(&v), 1.);
+    assert_eq!(col.weighted_dot(&ones, &v), 1.);
+    assert_eq!(col.dot(&vec![f64::INFINITY, 1., 1.]), f64::INFINITY);
+    assert!(col.dot(&vec![f64::INFINITY, f64::INFINITY, 1.]).is_nan());
+}

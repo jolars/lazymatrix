@@ -345,9 +345,6 @@ impl<M: ReadBlock<F>, F: Scalar, B: AsMut<[F]>> BufferedMatrix<M, F, B> {
         let offset = range.start;
         let scan = |range: Range<usize>, u: &mut [F], v: &mut [F]| {
             self.visit_products(range, |row, col, block, n, indices| {
-                if n == 0 {
-                    return;
-                }
                 let x = &x[row..row + n];
                 let y = &y[row..row + n];
                 let source = |i: usize| indices.map_or(i, |ids| ids[i] - ids[0]);
@@ -497,8 +494,10 @@ impl<M: ReadBlock<F>, F: Scalar, B: AsMut<[F]>> BufferedMatrix<M, F, B> {
                             n <= end - next && block.ncols() == count,
                             "invalid block shape"
                         );
-                        visit(next, col, block, n, indices);
-                        next += n;
+                        if n != 0 {
+                            visit(next, col, block, n, indices);
+                            next += n;
+                        }
                     },
                 )?;
                 assert_eq!(next, end, "incomplete product block");
