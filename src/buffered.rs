@@ -10,6 +10,44 @@ use crate::{
     VectorView, VectorViewMut,
 };
 
+// A product block can span a subset of the source rows, while a borrowed
+// column starts at source row zero. Indices use the corresponding origin.
+fn paired_column<F: Scalar>(
+    values: &[F],
+    rows: Option<(&[usize], usize)>,
+    [x, y]: [&[F]; 2],
+    [mut a, mut b]: [F; 2],
+    center: Option<F>,
+    scale: Option<F>,
+) -> [F; 2] {
+    assert_eq!(x.len(), y.len());
+    let raw = |i| values[rows.map_or(i, |(ids, start)| ids[i] - start)];
+    let mut i = 0;
+    if let (Some(c), Some(s)) = (center, scale) {
+        // Batch independent divisions, then add in logical row order. Multiple
+        // partial sums or multiplying by a reciprocal would change rounding.
+        while i + 8 <= x.len() {
+            let batch: [F; 8] = std::array::from_fn(|k| raw(i + k));
+            let z = batch.map(|value| (value - c) / s);
+            for k in 0..8 {
+                a = a + z[k] * x[i + k];
+                b = b + z[k] * y[i + k];
+            }
+            i += 8;
+        }
+    }
+    for i in i..x.len() {
+        let value = raw(i);
+        let z = center.map_or(value, |c| {
+            let centered = value - c;
+            scale.map_or(centered, |s| centered / s)
+        });
+        a = a + z * x[i];
+        b = b + z * y[i];
+    }
+    [a, b]
+}
+
 /// A synchronous matrix operator that reuses one buffer for raw block reads.
 ///
 /// Wrap an owned reader or a reference to one. Block-based products scan in
@@ -179,7 +217,7 @@ impl<M: ReadBlock<F>, F: Scalar, B: AsMut<[F]>> BufferedMatrix<M, F, B> {
         for i in 0..len {
             out.set(i, F::zero());
         }
-        self.visit_products(0, |row, col, block, n, indices| {
+        self.visit_products(0..self.ncols(), |row, col, block, n, indices| {
             let product = Product {
                 transpose,
                 x,
@@ -217,6 +255,37 @@ impl<M: ReadBlock<F>, F: Scalar, B: AsMut<[F]>> BufferedMatrix<M, F, B> {
         [x, y]: [&[F]; 2],
         [u, v]: [&mut [F]; 2],
     ) -> Result<(), M::Error> {
+        let columns = (0..self.ncols())
+            .take_while(|_| !x.is_empty())
+            .map_while(|j| self.reader.borrow_column(j).map(|column| (j, column)));
+        self.mat_transpose_vec_pair_with_columns(params, [x, y], [u, v], columns)
+    }
+
+    /// Compute paired transpose products using supplied raw columns where available.
+    ///
+    /// Supply `(index, column)` pairs in strictly increasing index order. Each
+    /// column must contain the same raw values in the same logical row order
+    /// as the reader. The caller can reuse previously read columns without
+    /// copying them. Gaps are read as rectangular blocks, so sparse coverage
+    /// can fragment reads on row-major or chunked storage.
+    ///
+    /// Accumulation and normalization follow [`Self::mat_transpose_vec_pair_into`].
+    ///
+    /// # Errors
+    /// Returns the first block read error. Both outputs may be partially written.
+    ///
+    /// # Panics
+    /// Panics on dimension mismatches or unordered, repeated or out-of-range indices.
+    pub fn mat_transpose_vec_pair_with_columns<'a, S: AsRef<[F]>>(
+        &self,
+        params: &crate::ColumnNormalizationParams<F, S>,
+        [x, y]: [&[F]; 2],
+        [u, v]: [&mut [F]; 2],
+        columns: impl IntoIterator<Item = (usize, crate::BlockColumn<'a, F>)>,
+    ) -> Result<(), M::Error>
+    where
+        F: 'a,
+    {
         assert_eq!(
             params.ncols(),
             self.ncols(),
@@ -243,58 +312,68 @@ impl<M: ReadBlock<F>, F: Scalar, B: AsMut<[F]>> BufferedMatrix<M, F, B> {
             }
             None => raw,
         };
-        // A reader may lend only some columns. Stop at the first miss so
-        // the fallback still reads rectangular blocks without rescanning.
-        let mut first = 0;
-        while !x.is_empty() && first < self.ncols() {
-            let Some(column) = self.reader.borrow_column(first) else {
-                break;
-            };
-            assert_eq!(column.len(), x.len(), "invalid column length");
-            let (mut a, mut b) = (F::zero(), F::zero());
-            column.for_each_stored(|i, raw| {
-                let z = entry(raw, first);
-                a = a + z * x[i];
-                b = b + z * y[i];
-            });
-            u[first] = a;
-            v[first] = b;
-            first += 1;
-        }
-        self.visit_products(first, |row, col, block, n, indices| {
-            let x = &x[row..row + n];
-            let y = &y[row..row + n];
-            let source = |i: usize| indices.map_or(i, |ids| ids[i] - ids[0]);
-            match block.layout() {
-                BlockLayout::ColumnMajor => {
-                    for (j, values) in block.values().chunks_exact(block.nrows()).enumerate() {
-                        let j = col + j;
-                        let (mut a, mut b) = (u[j], v[j]);
-                        for i in 0..n {
-                            let z = entry(values[source(i)], j);
-                            a = a + z * x[i];
-                            b = b + z * y[i];
-                        }
-                        u[j] = a;
-                        v[j] = b;
-                    }
+        let scan = |range: Range<usize>, u: &mut [F], v: &mut [F]| {
+            self.visit_products(range, |row, col, block, n, indices| {
+                if n == 0 {
+                    return;
                 }
-                BlockLayout::RowMajor => {
-                    for i in 0..n {
-                        let start = source(i) * block.ncols();
-                        for (j, &raw) in block.values()[start..start + block.ncols()]
-                            .iter()
-                            .enumerate()
-                        {
+                let x = &x[row..row + n];
+                let y = &y[row..row + n];
+                let source = |i: usize| indices.map_or(i, |ids| ids[i] - ids[0]);
+                match block.layout() {
+                    BlockLayout::ColumnMajor => {
+                        for (j, values) in block.values().chunks_exact(block.nrows()).enumerate() {
                             let j = col + j;
-                            let z = entry(raw, j);
-                            u[j] = u[j] + z * x[i];
-                            v[j] = v[j] + z * y[i];
+                            [u[j], v[j]] = paired_column(
+                                values,
+                                indices.map(|ids| (ids, ids[0])),
+                                [x, y],
+                                [u[j], v[j]],
+                                centers.map(|c| c[j]),
+                                scales.map(|s| s[j]),
+                            );
+                        }
+                    }
+                    BlockLayout::RowMajor => {
+                        for i in 0..n {
+                            let start = source(i) * block.ncols();
+                            for (j, &raw) in block.values()[start..start + block.ncols()]
+                                .iter()
+                                .enumerate()
+                            {
+                                let j = col + j;
+                                let z = entry(raw, j);
+                                u[j] = u[j] + z * x[i];
+                                v[j] = v[j] + z * y[i];
+                            }
                         }
                     }
                 }
-            }
-        })?;
+            })
+        };
+        let mut first = 0;
+        for (j, column) in columns {
+            assert!(
+                j >= first && j < self.ncols(),
+                "invalid supplied column index"
+            );
+            scan(first..j, u, v)?;
+            assert_eq!(column.len(), x.len(), "invalid column length");
+            let (values, rows) = match column.indexed_values() {
+                Some((values, ids)) => (values, Some((ids, 0))),
+                None => (column.dense_values().unwrap(), None),
+            };
+            [u[j], v[j]] = paired_column(
+                values,
+                rows,
+                [x, y],
+                [F::zero(); 2],
+                centers.map(|c| c[j]),
+                scales.map(|s| s[j]),
+            );
+            first = j + 1;
+        }
+        scan(first..self.ncols(), u, v)?;
         // Match single products: without centering, divide only after
         // accumulating the full raw dot and only after all reads succeed.
         if centers.is_none() {
@@ -310,18 +389,18 @@ impl<M: ReadBlock<F>, F: Scalar, B: AsMut<[F]>> BufferedMatrix<M, F, B> {
 
     fn visit_products(
         &self,
-        first_col: usize,
+        range: Range<usize>,
         mut visit: impl FnMut(usize, usize, DenseBlock<'_, F>, usize, Option<&[usize]>),
     ) -> Result<(), M::Error> {
-        if first_col == self.ncols() {
+        if range.is_empty() {
             return Ok(());
         }
         let [height, width] = self.block_shape;
         let mut buffer = self.buffer.borrow_mut();
         for row in (0..self.nrows()).step_by(height) {
             let end = row.saturating_add(height).min(self.nrows());
-            for col in (first_col..self.ncols()).step_by(width) {
-                let columns = col..col.saturating_add(width).min(self.ncols());
+            for col in range.clone().step_by(width) {
+                let columns = col..col.saturating_add(width).min(range.end);
                 let count = columns.len();
                 let mut next = row;
                 self.reader.visit_product_block(

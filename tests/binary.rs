@@ -678,6 +678,34 @@ fn selected_rows_keep_column_major_blocks_and_skip_unselected_codes() {
 }
 
 #[test]
+fn paired_column_batches_keep_row_order_across_indexed_blocks() {
+    let mut file = NamedTempFile::new().unwrap();
+    let values: Vec<_> = (0..60).map(|i| (i * 13 % 29) as f32).collect();
+    for value in &values {
+        file.write_all(&value.to_le_bytes()).unwrap();
+    }
+    let reader = BinaryMatrix::<f32>::open(file.path(), [60, 1], ColumnMajor).unwrap();
+    let rows: Vec<_> = (2..60).step_by(2).collect();
+    let selected = lazymatrix::SelectedRows::new(&reader, &rows).with_read_ahead(32);
+    // Both blocks start at a nonzero source row. The second has a scalar tail.
+    let matrix = BufferedMatrix::new(selected, [32, 1]);
+    let params =
+        lazymatrix::ColumnNormalizationParams::from_parts(1, Some(vec![3.25]), Some(vec![-7.]));
+    let x: Vec<_> = (0..rows.len()).map(|i| [1e9, 1., -1e9][i % 3]).collect();
+    let y: Vec<_> = (0..rows.len()).map(|i| i as f32 + 0.125).collect();
+    let expected = |input: &[f32]| {
+        rows.iter()
+            .zip(input)
+            .fold(0., |sum, (&row, &v)| sum + ((values[row] - 3.25) / -7.) * v)
+    };
+    let (mut u, mut v) = ([0.], [0.]);
+    matrix
+        .mat_transpose_vec_pair_into(&params, [&x, &y], [&mut u, &mut v])
+        .unwrap();
+    assert_eq!((u[0], v[0]), (expected(&x), expected(&y)));
+}
+
+#[test]
 fn selected_products_use_logical_order_across_gaps_and_block_edges() {
     use lazymatrix::SelectedRows;
     let ids = [6, 0, 2, 3, 5, 6, 0, 0, 5];

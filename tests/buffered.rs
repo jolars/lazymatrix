@@ -509,6 +509,49 @@ fn paired_transpose_reads_once_and_matches_individual_products() {
 }
 
 #[test]
+fn supplied_columns_skip_only_their_own_reads_and_preserve_both_sums() {
+    use lazymatrix::{BlockColumn, ColumnNormalizationParams};
+    let source = Reader::new([3, 5], (1..=15).map(f64::from).collect());
+    let matrix = BufferedMatrix::new(&source, [2, 4]);
+    let x = [1e16, -1e16, 0.125];
+    let y = [2., -1., 3.];
+    let columns = [
+        (1, BlockColumn::new(&[2., 7., 12.])),
+        (3, BlockColumn::new(&[4., 9., 14.])),
+    ];
+    for centers in [None, Some(vec![1., 2., 3., 4., 5.])] {
+        let params = ColumnNormalizationParams::from_parts(5, centers, Some(vec![-3.; 5]));
+        let (mut u, mut v) = ([0.; 5], [0.; 5]);
+        source.cells.set(0);
+        matrix
+            .mat_transpose_vec_pair_with_columns(&params, [&x, &y], [&mut u, &mut v], columns)
+            .unwrap();
+        assert_eq!(source.cells.get(), 9);
+        let (mut a, mut b) = ([0.; 5], [0.; 5]);
+        matrix
+            .mat_transpose_vec_pair_into(&params, [&x, &y], [&mut a, &mut b])
+            .unwrap();
+        assert_eq!((u, v), (a, b));
+    }
+}
+
+#[test]
+#[should_panic(expected = "invalid supplied column index")]
+fn paired_transpose_rejects_repeated_supplied_columns() {
+    let matrix = BufferedMatrix::new(reader(), [2, 2]);
+    let params = lazymatrix::ColumnNormalizationParams::from_parts(3, None, None);
+    let column = lazymatrix::BlockColumn::new(&[2., 5., 8.]);
+    matrix
+        .mat_transpose_vec_pair_with_columns(
+            &params,
+            [&[1.; 3]; 2],
+            [&mut [0.; 3], &mut [0.; 3]],
+            [(1, column); 2],
+        )
+        .unwrap();
+}
+
+#[test]
 fn paired_transpose_defers_scale_only_corrections_and_recovers_after_failure() {
     let params = lazymatrix::ColumnNormalizationParams::from_parts(3, None, Some(vec![2.; 3]));
     let mut source = reader();
@@ -562,9 +605,9 @@ fn paired_transpose_borrows_indexed_columns_in_logical_order() {
     use lazymatrix::{ColumnNormalizationParams, SelectedRows};
     let mut source = reader();
     source.columns = vec![vec![1., 4., 7.], vec![2., 5., 8.], vec![3., 6., 9.]];
-    let rows = [2, 0, 2, 1, 0];
-    let x = vec![1e16, 1., -1e16, 0.125, -1.];
-    let y = vec![1., -2., 3., 4., 5.];
+    let rows = [2, 0, 2, 1, 0, 1, 2, 0, 2, 1, 2];
+    let x = vec![1e16, 1., -1e16, 0.125, -1., 1e15, -1e15, 0.5, 1., 2., 3.];
+    let y = vec![1., -2., 3., 4., 5., -4., 3., -2., 1., 0.25, 0.5];
     let matrix = BufferedMatrix::new(SelectedRows::new(&source, &rows), [2, 2]);
     for centers in [None, Some(vec![1., 2., 3.])] {
         for scales in [None, Some(vec![3., -7., 13.])] {
