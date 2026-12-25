@@ -15,18 +15,64 @@ use std::{ops::Range, sync::Mutex};
 pub struct BlockColumn<'a, F> {
     values: &'a [F],
     rows: Option<&'a [usize]>,
+    prefetch: Option<&'a [F]>,
 }
 
 impl<'a, F> BlockColumn<'a, F> {
     /// Borrow all values in slice order.
     pub fn new(values: &'a [F]) -> Self {
-        Self { values, rows: None }
+        Self {
+            values,
+            rows: None,
+            prefetch: None,
+        }
+    }
+
+    /// Hint that a checked update will be followed by a read of `next`.
+    ///
+    /// When streaming columns that exceed the CPU cache, this can overlap
+    /// fetching the next column with updating the destination. The hint never
+    /// changes the result. It can slow down small working sets.
+    ///
+    /// Currently only contiguous, zero-offset [checked updates](RawColumn::affine_add_to_checked)
+    /// on x86-64 use the hint, and only for equally long columns of 8-byte values.
+    pub fn with_update_prefetch(mut self, next: &'a [F]) -> Self {
+        self.prefetch = Some(next);
+        self
     }
 }
 
 impl<F: Scalar> RawColumn<F> for BlockColumn<'_, F> {
     fn len(&self) -> usize {
         self.rows.map_or(self.values.len(), <[usize]>::len)
+    }
+
+    fn affine_add_to_checked<V: crate::VectorViewMut<F> + ?Sized>(
+        &self,
+        multiplier: F,
+        offset: F,
+        destination: &mut V,
+    ) -> bool {
+        #[cfg(target_arch = "x86_64")]
+        if let (Some(next), Some(values)) = (self.prefetch, self.dense_values()) {
+            if size_of::<F>() == 8
+                && offset == F::zero()
+                && next.len() == values.len()
+                && destination.len() == values.len()
+            {
+                if let Some(output) = destination.contiguous_values_mut() {
+                    return crate::dense_kernels::add_scaled_checked_prefetch(
+                        values, multiplier, output, next,
+                    );
+                }
+            }
+        }
+        crate::dense_kernels::affine_add_to_checked::<_, _, _, false>(
+            self,
+            multiplier,
+            offset,
+            destination,
+        )
     }
 
     fn stored_len(&self) -> usize {
@@ -162,11 +208,15 @@ impl<M: ReadBlock<F>, F: Scalar> ReadBlock<F> for SelectedRows<'_, M, F> {
     fn borrow_column(&self, j: usize) -> Option<BlockColumn<'_, F>> {
         let column = self.reader.borrow_column(j)?;
         // Composing two index slices would require a gather.
-        let BlockColumn { values, rows: None } = column else {
+        let BlockColumn {
+            values, rows: None, ..
+        } = column
+        else {
             return None;
         };
         assert_eq!(values.len(), self.reader.nrows(), "invalid column length");
         Some(BlockColumn {
+            prefetch: None,
             values,
             rows: Some(self.indices),
         })

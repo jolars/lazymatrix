@@ -182,6 +182,33 @@ unsafe fn weighted_dot_avx2<F: Scalar, const CENTERED: bool>(
     })
 }
 
+#[cfg(target_arch = "x86_64")]
+pub(crate) fn add_scaled_checked_prefetch<F: Scalar>(
+    column: &[F],
+    multiplier: F,
+    output: &mut [F],
+    next: &[F],
+) -> bool {
+    use std::arch::x86_64::{_MM_HINT_T1, _mm_prefetch};
+    // Interleave small batches of L2 hints with the existing checked kernel.
+    // A separate pass over the entire next column delays the current update.
+    let batch = 256;
+    let mut valid = true;
+    for ((values, dst), upcoming) in column
+        .chunks(batch)
+        .zip(output.chunks_mut(batch))
+        .zip(next.chunks(batch))
+    {
+        for line in upcoming.chunks(8) {
+            // SAFETY: SSE is baseline on x86-64 and each line is nonempty.
+            unsafe { _mm_prefetch(line.as_ptr().cast(), _MM_HINT_T1) };
+        }
+        // Finish the update even if an earlier batch overflowed.
+        valid &= add_scaled_checked(values, multiplier, dst);
+    }
+    valid
+}
+
 #[inline]
 pub(crate) fn add_scaled_checked<F: Scalar>(
     column: &[F],

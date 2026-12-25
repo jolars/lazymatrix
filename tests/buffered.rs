@@ -627,3 +627,44 @@ fn paired_transpose_borrows_indexed_columns_in_logical_order() {
     }
     assert_eq!(source.reads.get(), 0);
 }
+
+#[test]
+fn update_prefetch_preserves_checked_updates_and_tails() {
+    use lazymatrix::{BlockColumn, RawColumn};
+    for len in [0, 1, 255, 256, 257, 519] {
+        let mut values = (0..len).map(|i| i as f64 / 3.).collect::<Vec<_>>();
+        let next = vec![f64::NAN; len];
+        for overflow in [false, true] {
+            if overflow && len > 0 {
+                values[0] = f64::MAX;
+            }
+            let raw = BlockColumn::new(&values);
+            for (hint, offset) in [(&next[..], 0.), (&next[..], 1.), (&next[..len / 2], 0.)] {
+                let mut expected = vec![0.25; len];
+                let mut actual = expected.clone();
+                let valid = raw.affine_add_to_checked(2., offset, &mut expected);
+                assert_eq!(
+                    raw.with_update_prefetch(hint)
+                        .affine_add_to_checked(2., offset, &mut actual),
+                    valid
+                );
+                assert_eq!(actual, expected);
+            }
+        }
+    }
+}
+
+#[test]
+fn update_prefetch_respects_selected_rows() {
+    use lazymatrix::{RawColumn, SelectedRows};
+    let mut source = reader();
+    source.columns = vec![vec![1., 4., 7.]];
+    let rows = SelectedRows::new(&source, &[2, 0, 2]);
+    let raw = rows
+        .borrow_column(0)
+        .unwrap()
+        .with_update_prefetch(&[0.; 3]);
+    let mut output = vec![1.; 3];
+    assert!(raw.affine_add_to_checked(2., 0., &mut output));
+    assert_eq!(output, [15., 3., 15.]);
+}
