@@ -1,7 +1,7 @@
 import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { load } from "cheerio";
+import { JSDOM } from "jsdom";
 import TurndownService from "turndown";
 import { tables } from "turndown-plugin-gfm";
 
@@ -30,33 +30,38 @@ async function* pages(directory) {
 
 const routes = {};
 for await (const path of pages(root)) {
-  const $ = load(await readFile(path, "utf8"));
-  const content = $("#VPContent").clone();
-  if (!content.length) throw new Error(`Missing page content in ${path}`);
-  content
-    .find(
-      "script, style, nav, aside, footer, button, svg, .header-anchor, .VPDocFooter, .VPDocAside, .lang",
-    )
-    .remove();
-  content.find(".VPHero .name").append(" ");
-  content.find("select").each((_index, element) => {
-    const selected = $(element).find("option[selected]");
-    $(element).replaceWith(selected.text());
-  });
-  content.find(".bar-label span").append(" ");
-  content.find("label, .bar-label").each((_index, element) => {
-    $(element).replaceWith($("<p>").html($(element).html()));
-  });
-  content.find("pre").each((_index, element) => {
-    const code = $(element).find("code");
-    const language = $(element)
-      .parent()
-      .attr("class")
-      ?.match(/(?:^|\s)language-([\w-]+)/)?.[1];
-    if (language) code.attr("class", `language-${language}`);
-    code.text(code.text());
-  });
-  const markdown = converter.turndown(content.html()) + "\n";
+  const { document } = new JSDOM(await readFile(path, "utf8")).window;
+  const content = document.getElementById("VPContent");
+  if (!content) throw new Error(`Missing page content in ${path}`);
+  for (const element of content.querySelectorAll(
+    "script, style, nav, aside, footer, button, svg, .header-anchor, .VPDocFooter, .VPDocAside, .lang",
+  )) {
+    element.remove();
+  }
+  for (const element of content.querySelectorAll(
+    ".VPHero .name, .bar-label span",
+  )) {
+    element.append(" ");
+  }
+  for (const select of content.querySelectorAll("select")) {
+    select.replaceWith(
+      select.querySelector("option[selected]")?.textContent ?? "",
+    );
+  }
+  for (const label of content.querySelectorAll("label, .bar-label")) {
+    const paragraph = document.createElement("p");
+    paragraph.append(...label.childNodes);
+    label.replaceWith(paragraph);
+  }
+  for (const code of content.querySelectorAll("pre code")) {
+    const language = code
+      .closest("pre")
+      .parentElement.className.match(/(?:^|\s)language-([\w-]+)/)?.[1];
+    if (language) code.className = `language-${language}`;
+    // Strip syntax highlighting while retaining whitespace.
+    code.textContent = code.textContent;
+  }
+  const markdown = converter.turndown(content) + "\n";
   const name = relative(root, path).replace(/\.html$/, ".md");
   const target = join(root, "markdown", name);
   await mkdir(join(target, ".."), { recursive: true });
