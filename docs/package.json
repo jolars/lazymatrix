@@ -21,7 +21,7 @@
     "csv-parse": "^7.0.3",
     "diplodocus": "0.24.0",
     "jsdom": "31.3.0",
-    "katex": "0.19.6",
+    "katex": "0.19.8",
     "prettier": "^3.10.1",
     "turndown": "^7.2.5",
     "turndown-plugin-gfm": "^1.0.2",
